@@ -43,6 +43,14 @@ enable_testing()
 add_executable(vcore_tests tests/core/test_core.cpp)
 target_link_libraries(vcore_tests PRIVATE vcore)
 add_test(NAME core COMMAND vcore_tests)
+# The docs' drift test: the parameter table (docs/parameters.md) against kParams (src/engine.h) and the
+# model tables (docs/models.md) against core/laws.inc, core/filters.inc and core/params.inc. No plugin,
+# no ABI: it reads the source tree at VA_SOURCE_DIR.
+add_executable(docs_tests tests/docs_tests.cpp)
+target_link_libraries(docs_tests PRIVATE vcore)
+target_include_directories(docs_tests PRIVATE src)
+target_compile_definitions(docs_tests PRIVATE VA_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME docs COMMAND docs_tests)
 if(WIN32)
     return()  # shortcut: the ABI tests (dlopen) and the bench (POSIX clocks) are not ported; on Windows only the core's tests build
 endif()
