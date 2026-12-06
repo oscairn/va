@@ -205,7 +205,7 @@ void modelsMatchTheCode() {
     int destinations = 0, rawDestinations = 0;
     for (int d = 0; d < vcore::kDests; ++d) { ++destinations; rawDestinations += va::hasRaw(d); }
     std::string models = readFile(dir + "/docs/models.md");
-    for (auto& ch : models) if (ch == '\n') ch = ' ';
+    for (auto& ch : models) if (ch == '\n' || ch == '\r') ch = ' ';
     for (size_t q; (q = models.find("  ")) != std::string::npos;) models.erase(q, 1);
     auto after = [&](const std::string& marker) {
         size_t p = models.find(marker);
