@@ -17,7 +17,8 @@ CLAP, parameters and state, and the Oscairn instrument contract (`oscairn.sound-
 
 A sound's patch text (sound contexts' `prepare`): `level=`, `pan=`, `polyphony=`, `knob1=`..`knob8=` and
 the core's parameters by id, e.g. `Filter1FilterCutoff=636 Filter1FilterResonance=50`. The CLAP
-parameters and their ids: `docs/parameters.md`.
+parameters and their ids: `docs/parameters.md`; the model's law tables and hidden settings (the raw patch
+parameters): `docs/models.md`. `tests/docs_tests.cpp` fails when either file and the code disagree.
 
 ## Build and test
 

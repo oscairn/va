@@ -1,20 +1,101 @@
-# Models: laws as data, behavior as code
-
-Status: 2026-11-17. A design for the port to Rust ([plan](plan.md), sections 4 and 5). Nothing here is
-built. Today the engine has one model, the reference's, with its laws compiled in as tables
-(`core/laws.inc`, `core/filters.inc`) and a few formulas (`core/laws.cpp`).
+# Models and hidden settings
 
 A **model** is what makes an engine with this wiring and this parameter list behave like one particular
-instrument. It has two halves:
+instrument: how each stored parameter value becomes a physical quantity (its laws, plain data), and how
+things act over time (its behavior, code). The parameters are in [parameters.md](parameters.md).
 
-- its **laws**: how each stored parameter value becomes a physical quantity. Plain data.
-- its **behavior**: how things act over time (how an oscillator is band-limited, where a filter saturates,
-  how an envelope segment curves, how often control values update). Code, chosen at compile time.
+## What exists today
 
-A sound stores its model's id. The player never sees it. An instrument with a different wiring or a
-different parameter list is not a model: it is another plugin built from the same blocks.
+- There is **one model**, the reference's, and it is **compiled in**. Its laws are knot tables
+  (`core/laws.inc`, `core/filters.inc`, `core/curves.inc`) and formulas (`core/laws.cpp`); the engine
+  applies them once per sound at load time (`Core::compile`).
+- There is **no model file format, no model id and no selector**. Nothing in the repository loads a
+  model from a file, and no parameter, state field or layout control chooses one.
+- **No model sets a parameter default.** Every parameter default is the `def` of `kParams`
+  (`src/engine.h`), which `Patch` copies (`src/engine.h:110`); see `docs/parameters.md`.
+- The model's **hidden settings** are the raw patch parameters: 671 values in `core/params.inc`. CLAP
+  parameters show 37 of them (29 controller box destinations, `docs/parameters.md`, and the 8 knobs'
+  values); the other 634 are hidden. A sound's raw values are saved with the patch text and the CLAP
+  state.
+- The plan for a model that is data, with a file format and a selector, is not built: see
+  [plan.md](plan.md) and the sections at the end of this file.
 
-## 1. The law set
+## The law tables
+
+Every named law table of `core/laws.inc` and `core/filters.inc` has a row. `tests/docs_tests.cpp`
+fails if a table is added to or removed from either file without a row here. `core/laws.cpp` holds
+further tables and formulas (the LFO laws, the drift, the saturator, the pan, the velocity
+sensitivities); they are not listed one by one, and their sources and fit errors are in
+[coverage.md](coverage.md).
+
+"Measured range" is the raw range the table was measured over (`lo..hi` of the `Law`, or the first and
+last x of the table). "Effect" is what the engine uses the table for.
+
+| table | file | type | measured range | source | effect |
+|---|---|---|---|---|---|
+| `kOscLevel` | `core/laws.inc` | `Law` (knots) | 80..511 | the file's comment: our own recordings of the reference's audio output, measurement runs conv-laws (2026-11-13) and va-core (2026-11-14), outside this repository | oscillator out level (raw) to linear amplitude |
+| `kAmpLevel` | `core/laws.inc` | `Law` (knots) | 56..511 | the same | amplitude level (raw) to dB |
+| `kAmpAttack` | `core/laws.inc` | `Law` (knots) | 100..255 | the same | amplitude EG attack to a time constant (s), charging toward 1.5 and stopping at 1 |
+| `kAmpDecay` | `core/laws.inc` | `Law` (knots) | 100..255 | the same | amplitude EG decay to a time constant (s) |
+| `kAmpRelease` | `core/laws.inc` | `Law` (knots) | 112..255 | the same | amplitude EG release (above the low-release threshold) to a time constant (s) |
+| `kFegDecay` | `core/laws.inc` | `Law` (knots) | 144..208 | the same | filter EG decay to a time constant (s) |
+| `kFegRelease` | `core/laws.inc` | `Law` (knots) | 128..208 | the same | filter EG release to a time constant (s) |
+| `kShortAttack` | `core/laws.inc` | `Law` (knots) | 0..96 | the file's comment: onset-to-90 % times averaged over 5 or more renders per knot | EG attack under the attack table to a time constant (s) |
+| `kPitchCents` | `core/laws.inc` | `Law` (knots) | 0..504 | the file's comment: fit within 0.04 cents | oscillator pitch, distance from 504, to cents (symmetric) |
+| `kFc` | `core/filters.inc` | `float kFcX[]` / `kFcY[]` | 0..1023 | the file's comment: measurement run va-round5, batches F1-F3 (a held saw through each filter against the same saw through thru) | filter cutoff (raw) to Hz, log-frequency between knots |
+| `kResGain` | `core/filters.inc` | `float kResGainX[]` / `kResGainY[]` | 0..255 | the same | resonance to the pass-band gain (dB) |
+| `kHp24` | `core/filters.inc` | `float kHp24X[]` / `kHp24Y[]` | 16.542..159.788 | the same | HPF24's output gain (dB) by log2 fc x 12 |
+| `kHp18` | `core/filters.inc` | `float kHp18X[]` / `kHp18Y[]` | 69.155..159.788 | the same | HPF18's output gain (dB) by log2 fc x 12 |
+| `kHp12` | `core/filters.inc` | `float kHp12X[]` / `kHp12Y[]` | 16.542..165.645 | the same | HPF12's output gain (dB) by log2 fc x 12 |
+| `kHp6` | `core/filters.inc` | `float kHp6X[]` / `kHp6Y[]` | 69.155..159.788 | the same | HPF6's output gain (dB) by log2 fc x 12 |
+| `kKeyFollowSemis` | `core/filters.inc` | `float[6]` | 6 entries | the file's comment: F2, 1/3, 1/2, 2/3, 1 and 2 octaves an octave, keys 36-96, within 0.03 semitone | semitones the cutoff moves for each key away from key 60, by the key-follow setting 0-5 (`core/laws.cpp`) |
+| `kVel` | `core/filters.inc` | `float kVelX[]` | 1..127 | the file's comment: F2, key 60, sensitivities -255..+255 at velocities 1/32/64/96/127, within 1.1 semitone | the velocity values the cutoff velocity law is measured at |
+| `kVelCut` | `core/filters.inc` | `float[5]` | 5 entries | the same | the cutoff's velocity sensitivity (semitones) at those velocities |
+| `kVelFeg` | `core/filters.inc` | `float kVelFegX[]` / `kVelFeg[]` | 1..127 | the same: +-128 and +255 at velocities 1/64/127, within 0.012 | the filter EG depth's velocity multiplier at those velocities |
+
+## Hidden settings: the raw patch parameters
+
+The engine's input is a `vcore::Patch`: one `int16_t` per raw parameter. Every one is listed in
+`core/params.inc` as `X(id, "name", lo, hi, def)`, and that file is the source of every range and
+default; they are not repeated here. The file's own comment names the source: the reference analog
+model's published parameter interface (names, raw ranges and defaults, as its MIDI parameter tables
+document them), reproduced so that a patch carries the reference's raw values.
+
+| file | entries | type | range and default | source | effect |
+|---|---|---|---|---|---|
+| `core/params.inc` | 671 | `int16_t` | one `lo..hi` and one `def` a line, in the file | the reference's published parameter interface (the file's comment) | the sound the engine plays: the core applies its measured laws to these values, and `vcore::notCovered` reports every value the engine does not reproduce by a measured law |
+
+The shell exposes 29 of them as controller box destinations (35 destinations, ids 14-37, 40-43, 45-51 of
+`docs/parameters.md`; ids 35-37, 45, 46 and 51 have no raw parameter) and saves the rest with the patch text (`vcore-patch/1`) and the CLAP state
+(`oscairn-va-state 5`); the knobs (ids 3-10) are the raw `PartAssignableKnobNValue` over 1023.
+
+## How to make your own
+
+There is no model file to write and no model to select: a model here is a source change and a rebuild.
+
+1. **Change a law**: edit its table in `core/laws.inc` or `core/filters.inc`, or its formula in
+   `core/laws.cpp`. Take the values from a source you can name and say which in a comment next to
+   them, as the tables do; a measured law keeps its measured points and is not replaced by a fit.
+2. **Add a raw parameter**: add its `X(...)` line to `core/params.inc` (the id, name, range and
+   default), give it a use in `core/laws.cpp` or report it from `vcore::notCovered`
+   (`core/patch.cpp`), and record it in [coverage.md](coverage.md). The parameter count in this file
+   and the table above are checked by `tests/docs_tests.cpp`.
+3. **Expose it to the host** (optional): add a `ParamInfo` to `kParams` (`src/engine.h`) and, if it is
+   a controller box destination, to `kDestRaw`/`destOf`; then add its row to
+   [parameters.md](parameters.md). `tests/docs_tests.cpp` checks that table against `kParams`.
+4. **Build and test**: `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build && ctest
+   --test-dir build --output-on-failure`. The core's own tests (`vcore_tests`) and the ABI tests
+   (`va_tests`) run; `tests/docs_tests.cpp` fails if a table above is stale.
+
+## The plan (not built)
+
+The rest of this file is the design for the port to Rust ([plan.md](plan.md), sections 4 and 5). It
+describes a model that is data with a file format and a selector; none of it is built today.
+
+In that design a sound stores its model's id and the player never sees it. An instrument with a different
+wiring or a different parameter list is not a model: it is another plugin built from the same blocks.
+
+### 1. The law set
 
 One value of one type holds every law of a model. It is `const`, has no pointers into code, and can be
 written out and read back as JSON or TOML unchanged, so a tool can check it, plot it or generate it from
@@ -83,7 +164,7 @@ use its law set is expanded once into flat tables indexed by raw value (one entr
 `LawTables` is today), kept for the process. Evaluating a law afterwards is one array read. So laws being
 data costs nothing in the audio loop, and the same numbers give the same result wherever they are stored.
 
-## 2. The behavior
+### 2. The behavior
 
 Behavior is a trait with one implementation per model. Its associated types pick the variant of each block,
 so the choice is made when the plugin is compiled.
@@ -133,7 +214,7 @@ match sound.model {
 
 A model no sound uses allocates no voices.
 
-## 3. Where things live
+### 3. Where things live
 
 ```
 blocks/                  the shared library (its own repository once a second engine uses it)
@@ -152,7 +233,7 @@ plugin/                  the plugin shell: parameters, state, the host's extensi
 One file answers "what makes model A model A". The blocks know nothing about any model; the engine knows
 only the trait.
 
-## 4. Adding or changing a model
+### 4. Adding or changing a model
 
 To change a law: edit its entry in the model's file. The checks below say what moved.
 
@@ -168,7 +249,7 @@ To add a model:
 To add a law to every model: add the field to `LawSet`. Each model then fails to compile until it supplies
 the law, so none is forgotten.
 
-## 5. Checks
+### 5. Checks
 
 - **The data is well formed** (a unit test over every model): knots ascending, pieces cover the parameter's
   whole raw range with no gap, every parameter in the parameter table is either read by a law or marked as
@@ -179,7 +260,7 @@ the law, so none is forgotten.
 - **Cost**: the cost gate runs per model.
 - **Saved sounds**: a sound with no model id loads as the first model, unchanged.
 
-## 6. What this does not cover
+### 6. What this does not cover
 
 - An instrument whose controls differ from this parameter list. That is another plugin on the same blocks.
 - Loading a law set from a file at run time. The law set is plain data so that this stays a small step,
@@ -187,7 +268,7 @@ the law, so none is forgotten.
   plugin's version. Not planned.
 - Law values as plugin parameters. Parameters are what a player changes.
 
-## 7. Before the port
+### 7. Before the port
 
 New laws added to the C++ engine are written as knot tables with their thresholds beside them, not as
 formulas or numbers in code, so the law set does not gain new special cases to untangle later.

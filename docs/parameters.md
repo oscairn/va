@@ -1,28 +1,94 @@
 # CLAP parameters
 
-Per sound (a parameter event with a channel reaches the sounds that channel selects; without one, every
-selected sound). The ids are stable: a new parameter gets a new id, an id is never reused or renumbered.
+Every CLAP parameter of every plugin in this repository (one plugin, `org.oscairn.va`), one row each:
+id, name, patch-text key, range, default, stepped or not, unit or value labels, module, whether a model
+sets the default, and what it does. The table is generated from the code's parameter list (`kParams`,
+`src/engine.h`) and checked against it by `tests/docs_tests.cpp`: the ids, names, patch-text keys,
+minimums, maximums, defaults, stepped flags and modules must match, or the test fails. The "Unit /
+value labels" column of a destination that has a raw patch parameter must name it, "Model default"
+must say No, and "What it does" must be a whole sentence (ending in a full stop, brackets and code
+spans closed); the rest of those two columns is free text and is not checked.
 
-| id | name | patch-text key | range | default | what it does |
-|---|---|---|---|---|---|
-| 0 | Level | `level` | 0..1 | 1 | the sound's level, linear (1 = the patch's own level) |
-| 1 | Pan | `pan` | -1..1 | 0 | equal-power pan |
-| 2 | Polyphony Limit | `polyphony` | 1..64, stepped | 64 | the most voices the sound keeps (a unison note counts as its 2 or 4 voices; a limit under one note's voices keeps that one note) |
-| 3-10 | Knob 1-8 | `knob1`..`knob8` | 0..1 | the patch's own value (raw `PartAssignableKnobNValue` / 1023; model default 512) | the part's knob N, live |
-| 11 | Ribbon | `ribbon` | 0..1 | 0 | the ribbon as a controller box source (source 6), live; the box sees v = round(value x 127) through the 7-bit map (below) |
-| 12, 13 | Switch 1, Switch 2 | `switch1`, `switch2` | 0 or 1, stepped | 0 | switches 1-2 as box sources (16, 17): 0 or 1024 |
-| 14-37 | the controller box destinations | none (the raw patch's own parameters) | the raw parameter's range | the model's default; shows the sound's own value | below; modulatable |
-| 38 | Foot Controller 2 | `foot2` | 0..1 | 1 | foot controller 2 as a box source (4), as the ribbon; not saved (a performance controller, as the MIDI ones) |
-| 39 | Foot Switch | `footswitch` | 0 or 1, stepped | 0 | the foot switch as a box source (5): 0 or 1024; not saved |
-| 40-42 | Osc 1-3 Wave | none (the raw patch's own parameters) | 0..4, stepped | the model's default; shows the sound's own value | controller box destinations, as ids 14-37 (below); modulatable |
-| 43 | Portamento Time | none (the raw patch's own parameter) | 0..127 | as ids 14-37 | a controller box destination (below); modulatable |
-| 44 | Output Bus | `bus` | 0..8, stepped | 0 | the output port the sound plays on: 0 main, n sound bus n (see [Output ports](#output-ports)); the output bus role |
-| 45 | Pitch (cents) | none (an offset from 0) | -8192..8192 | 0 | a controller box destination (below); modulatable |
-| 46 | LFO Speed (all) | none (an offset from 0) | -415..415 | 0 | a controller box destination (below); modulatable |
-| 47 | Amp LFO Depth | none (the raw patch's own parameter) | 1..255 | as ids 14-37 | a controller box destination (below); modulatable |
-| 48, 49 | Unison Detune, Unison Spread | none (the raw patch's own parameters) | 0..15, stepped | as ids 14-37 | controller box destinations (below); modulatable |
-| 50 | Mono/Poly | none (the raw patch's own parameter) | 0 or 1, stepped | as ids 14-37 | a controller box destination (below); modulatable |
-| 51 | Balance | none (an offset from 0) | -64..64 | 0 | a controller box destination (below); modulatable |
+A parameter's id is its index in `kParams` and never moves: host automation and saved states point at
+it. New parameters go at the end.
+
+## How the host sees a parameter
+
+- Every parameter is automatable (`CLAP_PARAM_IS_AUTOMATABLE`). A stepped parameter also carries
+  `CLAP_PARAM_IS_STEPPED` and takes whole numbers (`paramInfo`, `src/plugin.cpp`).
+- A parameter whose `destOf` is not -1 also carries `CLAP_PARAM_IS_MODULATABLE` (ids 14-37, 40-43,
+  45-51): a `CLAP_EVENT_PARAM_MOD` adds raw steps to the destination together with its boxes.
+- The CLAP `module` string of every parameter is empty (`paramInfo` leaves it zeroed). The grouping a
+  user sees comes from the `oscairn.ui` hints (`paramHint`), not from the parameter list.
+- A value event is clamped to the range and rounded for a stepped parameter (`clampParam`); a value
+  outside the range cannot reach the engine. `paramText` shows a stepped or destination parameter as
+  an integer and the others with three decimals; `paramFromText` reads a decimal.
+- The shell's values (ids 0-13), the raw patch and the Output Bus are saved (`oscairn-va-state 5`,
+  `oscairn-va-contexts/5`); ids 38-39 are performance controllers and are not saved. A state 4 (no
+  Output Bus) still loads, on Main; older formats are not read (`kStateHeader4`, `src/plugin.cpp`).
+
+## The table
+
+"Model default" says whether a model sets the parameter's default. No model does: the engine is the
+reference's model with its laws compiled in, and every default is the `def` of `kParams`
+(`src/engine.h`), which `Patch` copies into every value it holds (`src/engine.h:110`). The knobs'
+`512/1023` is the reference's default knob value, a constant in the code (`kKnobDefault`), not a
+model. See [models.md](models.md).
+
+| id | name | patch-text key | min | max | default | stepped | unit / value labels | module | model default | what it does |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | Level | `level` | 0 | 1 | 1 | no | linear gain, 1 = the patch's own level | none | No | The sound's output level (`setGain`, `src/core_engine.cpp`); 0 is silent. |
+| 1 | Pan | `pan` | -1 | 1 | 0 | no | -1 left, 1 right | none | No | The sound's output pan (`setGain`, `src/core_engine.cpp`). |
+| 2 | Polyphony Limit | `polyphony` | 1 | 64 | 64 | yes | engine voices, 1 to 64 | none | No | The most engine voices the sound keeps; a unison note counts as its 2 or 4 voices (`soundLimits`, `src/plugin.cpp`). |
+| 3 | Knob 1 | `knob1` | 0 | 1 | 512/1023 | no | 0..1, the raw knob value / 1023 | none | No | The part's knob 1 as a controller box source (`setKnob`); a sound starts at its patch's own knob value. |
+| 4 | Knob 2 | `knob2` | 0 | 1 | 512/1023 | no | 0..1, the raw knob value / 1023 | none | No | The part's knob 2 as a controller box source (`setKnob`). |
+| 5 | Knob 3 | `knob3` | 0 | 1 | 512/1023 | no | 0..1, the raw knob value / 1023 | none | No | The part's knob 3 as a controller box source (`setKnob`). |
+| 6 | Knob 4 | `knob4` | 0 | 1 | 512/1023 | no | 0..1, the raw knob value / 1023 | none | No | The part's knob 4 as a controller box source (`setKnob`). |
+| 7 | Knob 5 | `knob5` | 0 | 1 | 512/1023 | no | 0..1, the raw knob value / 1023 | none | No | The part's knob 5 as a controller box source (`setKnob`). |
+| 8 | Knob 6 | `knob6` | 0 | 1 | 512/1023 | no | 0..1, the raw knob value / 1023 | none | No | The part's knob 6 as a controller box source (`setKnob`). |
+| 9 | Knob 7 | `knob7` | 0 | 1 | 512/1023 | no | 0..1, the raw knob value / 1023 | none | No | The part's knob 7 as a controller box source (`setKnob`). |
+| 10 | Knob 8 | `knob8` | 0 | 1 | 512/1023 | no | 0..1, the raw knob value / 1023 | none | No | The part's knob 8 as a controller box source (`setKnob`). |
+| 11 | Ribbon | `ribbon` | 0 | 1 | 0 | no | 0..1, as a 7-bit controller (0..127) | none | No | The ribbon as controller box source 6 (`setPanel`, `src/core_engine.cpp`). |
+| 12 | Switch 1 | `switch1` | 0 | 1 | 0 | yes | 0 off, 1 on | none | No | Switch 1 as controller box source 16 (`setPanel`). |
+| 13 | Switch 2 | `switch2` | 0 | 1 | 0 | yes | 0 off, 1 on | none | No | Switch 2 as controller box source 17 (`setPanel`). |
+| 14 | Osc 1 Pitch LFO Depth | none | 0 | 494 | 247 | no | raw steps of `Osc1OscillatorPitchLFODepth` | none | No | Controller box destination: oscillator 1's pitch LFO depth (`setDestination`; a modulation adds raw steps, `modulateDestination`). |
+| 15 | Osc 2 Pitch LFO Depth | none | 0 | 494 | 247 | no | raw steps of `Osc2OscillatorPitchLFODepth` | none | No | Controller box destination: oscillator 2's pitch LFO depth. |
+| 16 | Osc 1 Level | none | 0 | 511 | 511 | no | raw steps of `Osc1OscillatorOutLevel` | none | No | Controller box destination: oscillator 1's out level (an oscillator at level 0 in the patch stays off). |
+| 17 | Osc 2 Level | none | 0 | 511 | 0 | no | raw steps of `Osc2OscillatorOutLevel` | none | No | Controller box destination: oscillator 2's out level (the raw parameter's own default is 511, this parameter's is 0). |
+| 18 | Cutoff | none | 0 | 1023 | 1023 | no | raw steps of `Filter1FilterCutoff` | none | No | Controller box destination: filter 1's cutoff (the part's cutoff offset is added, as to the patch's value). |
+| 19 | Filter EG Depth | none | 64 | 448 | 256 | no | raw steps of `Filter1FilterCutoffEGDepth` | none | No | Controller box destination: filter 1's envelope depth. |
+| 20 | Resonance | none | 0 | 255 | 0 | no | raw steps of `Filter1FilterResonance` | none | No | Controller box destination: filter 1's resonance. |
+| 21 | Filter EG Attack | none | 0 | 255 | 0 | no | raw steps of `FilterCutoffEGAttackTime` | none | No | Controller box destination: the filter envelope's attack time. |
+| 22 | Filter EG Decay | none | 0 | 255 | 160 | no | raw steps of `FilterCutoffEGDecayTime` | none | No | Controller box destination: the filter envelope's decay time. |
+| 23 | Filter EG Release | none | 0 | 255 | 160 | no | raw steps of `FilterCutoffEGReleaseTime` | none | No | Controller box destination: the filter envelope's release time. |
+| 24 | Amp EG Attack | none | 0 | 255 | 0 | no | raw steps of `AmplitudeEGAttackTime` | none | No | Controller box destination: the amplitude envelope's attack time. |
+| 25 | Amp EG Decay | none | 0 | 255 | 115 | no | raw steps of `AmplitudeEGDecayTime` | none | No | Controller box destination: the amplitude envelope's decay time. |
+| 26 | Amp EG Release | none | 0 | 255 | 160 | no | raw steps of `AmplitudeEGReleaseTime` | none | No | Controller box destination: the amplitude envelope's release time. |
+| 27 | Osc 3 Pitch LFO Depth | none | 0 | 494 | 247 | no | raw steps of `Osc3OscillatorPitchLFODepth` | none | No | Controller box destination: oscillator 3's pitch LFO depth. |
+| 28 | Filter 2 Cutoff | none | 0 | 1023 | 0 | no | raw steps of `Filter2FilterCutoff` | none | No | Controller box destination: filter 2's cutoff (the part's cutoff offset is not added: on filter 2 it is not measured). |
+| 29 | Filter 2 EG Depth | none | 64 | 448 | 256 | no | raw steps of `Filter2FilterCutoffEGDepth` | none | No | Controller box destination: filter 2's envelope depth. |
+| 30 | Filter 2 Resonance | none | 0 | 255 | 0 | no | raw steps of `Filter2FilterResonance` | none | No | Controller box destination: filter 2's resonance. |
+| 31 | Osc 1 Pulse Width | none | 0 | 255 | 128 | no | raw steps of `Osc1OscillatorPulseWidth` | none | No | Controller box destination: oscillator 1's pulse width (a moved width plays the pulse as two table reads). |
+| 32 | Osc 2 Pulse Width | none | 0 | 255 | 128 | no | raw steps of `Osc2OscillatorPulseWidth` | none | No | Controller box destination: oscillator 2's pulse width. |
+| 33 | Filter LFO Depth | none | 64 | 448 | 256 | no | raw steps of `Filter1FilterCutoffLFODepth` | none | No | Controller box destination: filter 1's cutoff LFO depth. |
+| 34 | Pitch LFO Speed | none | 0 | 415 | 208 | no | raw steps of `PitchLFOSpeed` | none | No | Controller box destination: the pitch LFO's speed. |
+| 35 | Osc 1 Frequency (cents) | none | -3600 | 3600 | 0 | no | cents, an offset from 0 | none | No | Controller box destination: oscillator 1's frequency offset (no raw patch parameter; not saved with the patch). |
+| 36 | Osc 2 Frequency (cents) | none | -3600 | 3600 | 0 | no | cents, an offset from 0 | none | No | Controller box destination: oscillator 2's frequency offset. |
+| 37 | Osc 3 Frequency (cents) | none | -3600 | 3600 | 0 | no | cents, an offset from 0 | none | No | Controller box destination: oscillator 3's frequency offset. |
+| 38 | Foot Controller 2 | `foot2` | 0 | 1 | 1 | no | 0..1, as a 7-bit controller (0..127) | none | No | Foot controller 2 as controller box source 4 (`setPanel`); not saved (a performance controller, as the MIDI ones). |
+| 39 | Foot Switch | `footswitch` | 0 | 1 | 0 | yes | 0 off, 1 on | none | No | The foot switch as controller box source 5 (`setPanel`); not saved. |
+| 40 | Osc 1 Wave | none | 0 | 4 | 0 | yes | `Osc1OscillatorWave`: 0 saw, 1 saw 2, 2 square or pulse, 3 triangle, 4 sine (`waveTable`, `core/laws.cpp`) | none | No | Controller box destination: oscillator 1's wave (`Osc1OscillatorWave`; the box sum's steps rounded half away from zero; the table changes at the next control step). |
+| 41 | Osc 2 Wave | none | 0 | 4 | 0 | yes | `Osc2OscillatorWave`: 0 saw, 1 saw 2, 2 square or pulse, 3 triangle, 4 sine (`waveTable`, `core/laws.cpp`) | none | No | Controller box destination: oscillator 2's wave. |
+| 42 | Osc 3 Wave | none | 0 | 4 | 0 | yes | `Osc3OscillatorWave`: 0 saw, 1 saw 2, 2 square or pulse, 3 triangle, 4 sine (`waveTable`, `core/laws.cpp`) | none | No | Controller box destination: oscillator 3's wave. |
+| 43 | Portamento Time | none | 0 | 127 | 64 | no | raw steps of `PartPortamentoTime` | none | No | Controller box destination: the portamento time (a glide under way follows it; in time modes 1 and 3 a box on it is reported). |
+| 44 | Output Bus | `bus` | 0 | 8 | 0 | yes | 0 main, n sound bus n | none | No | The output port the sound plays on (see [Output ports](#output-ports)); the output bus role. |
+| 45 | Pitch (cents) | none | -8192 | 8192 | 0 | no | cents, an offset from 0 | none | No | Controller box destination: the part's pitch, an offset from 0 in cents on every oscillator (no raw patch parameter; not saved with the patch). |
+| 46 | LFO Speed (all) | none | -415 | 415 | 0 | no | raw speed steps, an offset from 0 | none | No | Controller box destination: raw speed steps added to every LFO's speed, the pitch LFO's after its own destination (id 34), each within 0-415 (not saved with the patch). |
+| 47 | Amp LFO Depth | none | 1 | 255 | 128 | no | raw steps of `AmplitudeLevelLFODepth` | none | No | Controller box destination: the amplitude LFO's depth. |
+| 48 | Unison Detune | none | 0 | 15 | 0 | yes | raw steps of `UnisonDetune` | none | No | Controller box destination: the unison detune (sounding notes follow; with unison off nothing moves). |
+| 49 | Unison Spread | none | 0 | 15 | 0 | yes | raw steps of `UnisonSpread` | none | No | Controller box destination: the unison spread. |
+| 50 | Mono/Poly | none | 0 | 1 | 1 | yes | 0 mono, 1 poly (`PartMonoPolyMode`) | none | No | Controller box destination: mono/poly (a box sum past half a full box either way switches it, not exactly half; read at each note-on). |
+| 51 | Balance | none | -64 | 64 | 0 | no | the pan box's steps, -64 to 64 | none | No | Controller box destination: the pan box's steps, a balance (the near side at its level, the far side down by a measured table, silent from 63; with the sound's own pan; not saved with the patch). |
 
 The knobs, the ribbon and the switches are what the reference's controller boxes read (box sources 8-15 = knobs 1-8). A change takes
 effect at the next control step of the core (at most 16 frames). Whatever the boxes add, the cutoff stops at the
@@ -131,8 +197,8 @@ static cutoff this map predicts at 11 values from 16 to 96 within 1e-5 of F, whe
 more and misses by 0.4-1.9 % (the earlier "within 0.3 cent" check through the pitch LFO's depth could not tell the two apart). The
 14-bit bend / 16 is not re-measured.
 
-The box law (va-round3 R1, `docs/coverage.md`): a box's output is (c + o - 1024) x ratio / 8 within +-8192, c its curve at
-the source's value, o 1024 unipolar or 512 bipolar, ratio the raw value - 128 (raw 255: +128); a destination's outputs are
+The box law (va-round3 R1, `docs/coverage.md`): a box's output is (c + o - 1024) x ratio / 8 within +-8192, c its curve at the
+source's value, o 1024 unipolar or 512 bipolar, ratio the raw value - 128 (raw 255: +128); a destination's outputs are
 summed and the sum clamped to +-8192; the destination's raw value moves by the sum x span / 8192 steps, toward zero, and
 stays within its range. The truncation comes once, after the sum (va-round5 C1: three +1 boxes from the wheel at 127 on cutoff 600,
 15.98 steps each, sound as the static 647 within 1e-5 of F; truncating each box first would give 645). This differs from what the
