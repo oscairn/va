@@ -150,9 +150,7 @@ sounds without events, and tests that render mixed plans shared and separate sam
 
 ## Control rate against the reference
 
-The reference model's code processes in pages of 64 samples (its per-module page-size accessor
-returns 64) and computes the filter coefficients in a vector loop per page; whether that loop runs
-over the page's samples or over voices was not established from the code. By measurement: the
+Whether the reference updates its filter coefficients in pages of samples, or per sample, is not known here. By measurement: the
 fastest filter sweep available (filter EG release over 17 semitones, `G_d288`) and the amplitude
 attack and decay of probe A show no periodic artefact at lags 16, 32 or 64 samples above the high
 band's own content (-55 dB re the signal); the reference either computes the control values per
