@@ -5,23 +5,29 @@
   "mode": "full",
   "min": {
    "width": 640,
-   "height": 360
+   "height": 340
+  },
+  "grid": {
+   "columns": 12,
+   "rows": 8
   }
  },
  "pages": [
   {
-   "id": "osc",
-   "title": "Oscillators",
+   "id": "osc1",
+   "title": "Osc 1",
    "elements": [
-    {
-     "element": "label",
-     "text": "Oscillator 1"
-    },
     {
      "element": "list",
      "label": "Wave",
      "parameter": {
       "id": 40
+     },
+     "place": {
+      "x": 0,
+      "y": 0,
+      "w": 12,
+      "h": 1
      }
     },
     {
@@ -29,6 +35,12 @@
      "label": "Tune (cents)",
      "parameter": {
       "id": 35
+     },
+     "place": {
+      "x": 0,
+      "y": 1,
+      "w": 4,
+      "h": 1
      }
     },
     {
@@ -36,6 +48,12 @@
      "label": "Level",
      "parameter": {
       "id": 16
+     },
+     "place": {
+      "x": 4,
+      "y": 1,
+      "w": 4,
+      "h": 1
      }
     },
     {
@@ -43,6 +61,12 @@
      "label": "Pulse Width",
      "parameter": {
       "id": 31
+     },
+     "place": {
+      "x": 8,
+      "y": 1,
+      "w": 4,
+      "h": 1
      }
     },
     {
@@ -50,6 +74,12 @@
      "label": "Sync Pitch",
      "parameter": {
       "id": 52
+     },
+     "place": {
+      "x": 0,
+      "y": 2,
+      "w": 4,
+      "h": 1
      }
     },
     {
@@ -57,6 +87,12 @@
      "label": "FM Level",
      "parameter": {
       "id": 61
+     },
+     "place": {
+      "x": 4,
+      "y": 2,
+      "w": 4,
+      "h": 1
      }
     },
     {
@@ -64,17 +100,31 @@
      "label": "Ring Level",
      "parameter": {
       "id": 65
+     },
+     "place": {
+      "x": 8,
+      "y": 2,
+      "w": 4,
+      "h": 1
      }
-    },
-    {
-     "element": "label",
-     "text": "Oscillator 2"
-    },
+    }
+   ]
+  },
+  {
+   "id": "osc2",
+   "title": "Osc 2",
+   "elements": [
     {
      "element": "list",
      "label": "Wave",
      "parameter": {
       "id": 41
+     },
+     "place": {
+      "x": 0,
+      "y": 0,
+      "w": 12,
+      "h": 1
      }
     },
     {
@@ -82,6 +132,12 @@
      "label": "Tune (cents)",
      "parameter": {
       "id": 36
+     },
+     "place": {
+      "x": 0,
+      "y": 1,
+      "w": 4,
+      "h": 1
      }
     },
     {
@@ -89,6 +145,12 @@
      "label": "Level",
      "parameter": {
       "id": 17
+     },
+     "place": {
+      "x": 4,
+      "y": 1,
+      "w": 4,
+      "h": 1
      }
     },
     {
@@ -96,6 +158,12 @@
      "label": "Pulse Width",
      "parameter": {
       "id": 32
+     },
+     "place": {
+      "x": 8,
+      "y": 1,
+      "w": 4,
+      "h": 1
      }
     },
     {
@@ -103,6 +171,12 @@
      "label": "Sync Pitch",
      "parameter": {
       "id": 53
+     },
+     "place": {
+      "x": 0,
+      "y": 2,
+      "w": 4,
+      "h": 1
      }
     },
     {
@@ -110,6 +184,12 @@
      "label": "FM Level",
      "parameter": {
       "id": 62
+     },
+     "place": {
+      "x": 4,
+      "y": 2,
+      "w": 4,
+      "h": 1
      }
     },
     {
@@ -117,17 +197,31 @@
      "label": "Ring Level",
      "parameter": {
       "id": 66
+     },
+     "place": {
+      "x": 8,
+      "y": 2,
+      "w": 4,
+      "h": 1
      }
-    },
-    {
-     "element": "label",
-     "text": "Oscillator 3"
-    },
+    }
+   ]
+  },
+  {
+   "id": "osc3",
+   "title": "Osc 3",
+   "elements": [
     {
      "element": "list",
      "label": "Wave",
      "parameter": {
       "id": 42
+     },
+     "place": {
+      "x": 0,
+      "y": 0,
+      "w": 12,
+      "h": 1
      }
     },
     {
@@ -135,6 +229,12 @@
      "label": "Tune (cents)",
      "parameter": {
       "id": 37
+     },
+     "place": {
+      "x": 0,
+      "y": 1,
+      "w": 3,
+      "h": 1
      }
     },
     {
@@ -142,24 +242,38 @@
      "label": "Sync Pitch",
      "parameter": {
       "id": 54
+     },
+     "place": {
+      "x": 3,
+      "y": 1,
+      "w": 3,
+      "h": 1
      }
     },
     {
-     "element": "label",
-     "text": "Noise"
-    },
-    {
      "element": "knob",
-     "label": "Level",
+     "label": "Noise Level",
      "parameter": {
       "id": 63
+     },
+     "place": {
+      "x": 6,
+      "y": 1,
+      "w": 3,
+      "h": 1
      }
     },
     {
      "element": "knob",
-     "label": "Tone",
+     "label": "Noise Tone",
      "parameter": {
       "id": 64
+     },
+     "place": {
+      "x": 9,
+      "y": 1,
+      "w": 3,
+      "h": 1
      }
     }
    ]
@@ -169,60 +283,327 @@
    "title": "Filter",
    "elements": [
     {
-     "element": "label",
-     "text": "Filter 1"
-    },
-    {
      "element": "knob",
-     "label": "Cutoff",
+     "label": "Cutoff 1",
      "parameter": {
       "id": 18
+     },
+     "place": {
+      "x": 0,
+      "y": 0,
+      "w": 3,
+      "h": 1
      }
     },
     {
      "element": "knob",
-     "label": "Resonance",
+     "label": "Reso 1",
      "parameter": {
       "id": 20
+     },
+     "place": {
+      "x": 3,
+      "y": 0,
+      "w": 3,
+      "h": 1
      }
     },
     {
      "element": "knob",
-     "label": "EG Depth",
+     "label": "EG Depth 1",
      "parameter": {
       "id": 19
+     },
+     "place": {
+      "x": 6,
+      "y": 0,
+      "w": 3,
+      "h": 1
      }
     },
     {
      "element": "knob",
-     "label": "LFO Depth",
+     "label": "LFO Depth 1",
      "parameter": {
       "id": 33
+     },
+     "place": {
+      "x": 9,
+      "y": 0,
+      "w": 3,
+      "h": 1
      }
     },
     {
-     "element": "label",
-     "text": "Filter 2"
-    },
-    {
      "element": "knob",
-     "label": "Cutoff",
+     "label": "Cutoff 2",
      "parameter": {
       "id": 28
+     },
+     "place": {
+      "x": 0,
+      "y": 1,
+      "w": 3,
+      "h": 1
      }
     },
     {
      "element": "knob",
-     "label": "Resonance",
+     "label": "Reso 2",
      "parameter": {
       "id": 30
+     },
+     "place": {
+      "x": 3,
+      "y": 1,
+      "w": 3,
+      "h": 1
      }
     },
     {
      "element": "knob",
-     "label": "EG Depth",
+     "label": "EG Depth 2",
      "parameter": {
       "id": 29
+     },
+     "place": {
+      "x": 6,
+      "y": 1,
+      "w": 3,
+      "h": 1
+     }
+    }
+   ]
+  },
+  {
+   "id": "envelopes",
+   "title": "Envelopes",
+   "elements": [
+    {
+     "element": "knob",
+     "label": "Filter Attack",
+     "parameter": {
+      "id": 21
+     },
+     "place": {
+      "x": 0,
+      "y": 0,
+      "w": 4,
+      "h": 1
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Filter Decay",
+     "parameter": {
+      "id": 22
+     },
+     "place": {
+      "x": 4,
+      "y": 0,
+      "w": 4,
+      "h": 1
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Filter Release",
+     "parameter": {
+      "id": 23
+     },
+     "place": {
+      "x": 8,
+      "y": 0,
+      "w": 4,
+      "h": 1
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Amp Attack",
+     "parameter": {
+      "id": 24
+     },
+     "place": {
+      "x": 0,
+      "y": 1,
+      "w": 4,
+      "h": 1
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Amp Decay",
+     "parameter": {
+      "id": 25
+     },
+     "place": {
+      "x": 4,
+      "y": 1,
+      "w": 4,
+      "h": 1
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Amp Release",
+     "parameter": {
+      "id": 26
+     },
+     "place": {
+      "x": 8,
+      "y": 1,
+      "w": 4,
+      "h": 1
+     }
+    },
+    {
+     "element": "slider",
+     "label": "Sync EG Osc 1",
+     "parameter": {
+      "id": 55
+     },
+     "place": {
+      "x": 0,
+      "y": 2,
+      "w": 4,
+      "h": 1
+     }
+    },
+    {
+     "element": "slider",
+     "label": "Sync EG Osc 2",
+     "parameter": {
+      "id": 56
+     },
+     "place": {
+      "x": 4,
+      "y": 2,
+      "w": 4,
+      "h": 1
+     }
+    },
+    {
+     "element": "slider",
+     "label": "Sync EG Osc 3",
+     "parameter": {
+      "id": 57
+     },
+     "place": {
+      "x": 8,
+      "y": 2,
+      "w": 4,
+      "h": 1
+     }
+    }
+   ]
+  },
+  {
+   "id": "lfo",
+   "title": "LFOs",
+   "elements": [
+    {
+     "element": "knob",
+     "label": "Pitch LFO Speed",
+     "parameter": {
+      "id": 34
+     },
+     "place": {
+      "x": 0,
+      "y": 0,
+      "w": 6,
+      "h": 1
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Speed (all)",
+     "parameter": {
+      "id": 46
+     },
+     "place": {
+      "x": 6,
+      "y": 0,
+      "w": 6,
+      "h": 1
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Pitch Osc 1",
+     "parameter": {
+      "id": 14
+     },
+     "place": {
+      "x": 0,
+      "y": 1,
+      "w": 4,
+      "h": 1
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Pitch Osc 2",
+     "parameter": {
+      "id": 15
+     },
+     "place": {
+      "x": 4,
+      "y": 1,
+      "w": 4,
+      "h": 1
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Pitch Osc 3",
+     "parameter": {
+      "id": 27
+     },
+     "place": {
+      "x": 8,
+      "y": 1,
+      "w": 4,
+      "h": 1
+     }
+    },
+    {
+     "element": "slider",
+     "label": "Sync LFO Osc 1",
+     "parameter": {
+      "id": 58
+     },
+     "place": {
+      "x": 0,
+      "y": 2,
+      "w": 4,
+      "h": 1
+     }
+    },
+    {
+     "element": "slider",
+     "label": "Sync LFO Osc 2",
+     "parameter": {
+      "id": 59
+     },
+     "place": {
+      "x": 4,
+      "y": 2,
+      "w": 4,
+      "h": 1
+     }
+    },
+    {
+     "element": "slider",
+     "label": "Sync LFO Osc 3",
+     "parameter": {
+      "id": 60
+     },
+     "place": {
+      "x": 8,
+      "y": 2,
+      "w": 4,
+      "h": 1
      }
     }
    ]
@@ -236,6 +617,12 @@
      "label": "Level",
      "parameter": {
       "id": 0
+     },
+     "place": {
+      "x": 0,
+      "y": 0,
+      "w": 3,
+      "h": 1
      }
     },
     {
@@ -243,6 +630,12 @@
      "label": "Pan",
      "parameter": {
       "id": 1
+     },
+     "place": {
+      "x": 3,
+      "y": 0,
+      "w": 3,
+      "h": 1
      }
     },
     {
@@ -250,6 +643,12 @@
      "label": "Balance",
      "parameter": {
       "id": 51
+     },
+     "place": {
+      "x": 6,
+      "y": 0,
+      "w": 3,
+      "h": 1
      }
     },
     {
@@ -257,192 +656,25 @@
      "label": "LFO Depth",
      "parameter": {
       "id": 47
+     },
+     "place": {
+      "x": 9,
+      "y": 0,
+      "w": 3,
+      "h": 1
      }
-    },
-    {
-     "element": "stepper",
-     "label": "Output Bus",
-     "parameter": {
-      "id": 44
-     }
-    }
-   ]
-  },
-  {
-   "id": "envelopes",
-   "title": "Envelopes",
-   "elements": [
-    {
-     "element": "label",
-     "text": "Filter envelope"
-    },
-    {
-     "element": "knob",
-     "label": "Attack",
-     "parameter": {
-      "id": 21
-     }
-    },
-    {
-     "element": "knob",
-     "label": "Decay",
-     "parameter": {
-      "id": 22
-     }
-    },
-    {
-     "element": "knob",
-     "label": "Release",
-     "parameter": {
-      "id": 23
-     }
-    },
-    {
-     "element": "label",
-     "text": "Amp envelope"
-    },
-    {
-     "element": "knob",
-     "label": "Attack",
-     "parameter": {
-      "id": 24
-     }
-    },
-    {
-     "element": "knob",
-     "label": "Decay",
-     "parameter": {
-      "id": 25
-     }
-    },
-    {
-     "element": "knob",
-     "label": "Release",
-     "parameter": {
-      "id": 26
-     }
-    },
-    {
-     "element": "label",
-     "text": "Sync EG depth"
-    },
-    {
-     "element": "knob",
-     "label": "Osc 1",
-     "parameter": {
-      "id": 55
-     }
-    },
-    {
-     "element": "knob",
-     "label": "Osc 2",
-     "parameter": {
-      "id": 56
-     }
-    },
-    {
-     "element": "knob",
-     "label": "Osc 3",
-     "parameter": {
-      "id": 57
-     }
-    }
-   ]
-  },
-  {
-   "id": "lfo",
-   "title": "LFOs",
-   "elements": [
-    {
-     "element": "label",
-     "text": "LFO"
-    },
-    {
-     "element": "knob",
-     "label": "Pitch LFO Speed",
-     "parameter": {
-      "id": 34
-     }
-    },
-    {
-     "element": "knob",
-     "label": "Speed (all)",
-     "parameter": {
-      "id": 46
-     }
-    },
-    {
-     "element": "label",
-     "text": "Pitch depth"
-    },
-    {
-     "element": "knob",
-     "label": "Osc 1",
-     "parameter": {
-      "id": 14
-     }
-    },
-    {
-     "element": "knob",
-     "label": "Osc 2",
-     "parameter": {
-      "id": 15
-     }
-    },
-    {
-     "element": "knob",
-     "label": "Osc 3",
-     "parameter": {
-      "id": 27
-     }
-    },
-    {
-     "element": "label",
-     "text": "Sync LFO depth"
-    },
-    {
-     "element": "knob",
-     "label": "Osc 1",
-     "parameter": {
-      "id": 58
-     }
-    },
-    {
-     "element": "knob",
-     "label": "Osc 2",
-     "parameter": {
-      "id": 59
-     }
-    },
-    {
-     "element": "knob",
-     "label": "Osc 3",
-     "parameter": {
-      "id": 60
-     }
-    }
-   ]
-  },
-  {
-   "id": "unison",
-   "title": "Unison and mod",
-   "elements": [
-    {
-     "element": "label",
-     "text": "Voice"
     },
     {
      "element": "switch",
      "label": "Mono/Poly",
      "parameter": {
       "id": 50
-     }
-    },
-    {
-     "element": "knob",
-     "label": "Portamento Time",
-     "parameter": {
-      "id": 43
+     },
+     "place": {
+      "x": 0,
+      "y": 1,
+      "w": 6,
+      "h": 1
      }
     },
     {
@@ -450,102 +682,213 @@
      "label": "Polyphony Limit",
      "parameter": {
       "id": 2
+     },
+     "place": {
+      "x": 6,
+      "y": 1,
+      "w": 6,
+      "h": 1
      }
     },
     {
-     "element": "knob",
+     "element": "stepper",
+     "label": "Unison Detune",
+     "parameter": {
+      "id": 48
+     },
+     "place": {
+      "x": 0,
+      "y": 2,
+      "w": 6,
+      "h": 1
+     }
+    },
+    {
+     "element": "stepper",
+     "label": "Unison Spread",
+     "parameter": {
+      "id": 49
+     },
+     "place": {
+      "x": 6,
+      "y": 2,
+      "w": 6,
+      "h": 1
+     }
+    },
+    {
+     "element": "slider",
+     "label": "Portamento Time",
+     "parameter": {
+      "id": 43
+     },
+     "place": {
+      "x": 0,
+      "y": 3,
+      "w": 6,
+      "h": 1
+     }
+    },
+    {
+     "element": "slider",
      "label": "Pitch (cents)",
      "parameter": {
       "id": 45
-     }
-    },
-    {
-     "element": "label",
-     "text": "Unison"
-    },
-    {
-     "element": "stepper",
-     "label": "Detune",
-     "parameter": {
-      "id": 48
+     },
+     "place": {
+      "x": 6,
+      "y": 3,
+      "w": 6,
+      "h": 1
      }
     },
     {
      "element": "stepper",
-     "label": "Spread",
+     "label": "Output Bus",
      "parameter": {
-      "id": 49
+      "id": 44
+     },
+     "place": {
+      "x": 0,
+      "y": 4,
+      "w": 6,
+      "h": 1
      }
-    },
+    }
+   ]
+  },
+  {
+   "id": "controllers",
+   "title": "Controllers",
+   "elements": [
     {
-     "element": "label",
-     "text": "Knobs"
-    },
-    {
-     "element": "knob",
+     "element": "slider",
      "label": "Knob 1",
      "parameter": {
       "id": 3
+     },
+     "place": {
+      "x": 0,
+      "y": 0,
+      "w": 6,
+      "h": 1
      }
     },
     {
-     "element": "knob",
+     "element": "slider",
      "label": "Knob 2",
      "parameter": {
       "id": 4
+     },
+     "place": {
+      "x": 6,
+      "y": 0,
+      "w": 6,
+      "h": 1
      }
     },
     {
-     "element": "knob",
+     "element": "slider",
      "label": "Knob 3",
      "parameter": {
       "id": 5
+     },
+     "place": {
+      "x": 0,
+      "y": 1,
+      "w": 6,
+      "h": 1
      }
     },
     {
-     "element": "knob",
+     "element": "slider",
      "label": "Knob 4",
      "parameter": {
       "id": 6
+     },
+     "place": {
+      "x": 6,
+      "y": 1,
+      "w": 6,
+      "h": 1
      }
     },
     {
-     "element": "knob",
+     "element": "slider",
      "label": "Knob 5",
      "parameter": {
       "id": 7
+     },
+     "place": {
+      "x": 0,
+      "y": 2,
+      "w": 6,
+      "h": 1
      }
     },
     {
-     "element": "knob",
+     "element": "slider",
      "label": "Knob 6",
      "parameter": {
       "id": 8
+     },
+     "place": {
+      "x": 6,
+      "y": 2,
+      "w": 6,
+      "h": 1
      }
     },
     {
-     "element": "knob",
+     "element": "slider",
      "label": "Knob 7",
      "parameter": {
       "id": 9
+     },
+     "place": {
+      "x": 0,
+      "y": 3,
+      "w": 6,
+      "h": 1
      }
     },
     {
-     "element": "knob",
+     "element": "slider",
      "label": "Knob 8",
      "parameter": {
       "id": 10
+     },
+     "place": {
+      "x": 6,
+      "y": 3,
+      "w": 6,
+      "h": 1
      }
     },
     {
-     "element": "label",
-     "text": "Performance"
-    },
-    {
-     "element": "knob",
+     "element": "slider",
      "label": "Ribbon",
      "parameter": {
       "id": 11
+     },
+     "place": {
+      "x": 0,
+      "y": 4,
+      "w": 6,
+      "h": 1
+     }
+    },
+    {
+     "element": "slider",
+     "label": "Foot Controller 2",
+     "parameter": {
+      "id": 38
+     },
+     "place": {
+      "x": 6,
+      "y": 4,
+      "w": 6,
+      "h": 1
      }
     },
     {
@@ -553,6 +896,12 @@
      "label": "Switch 1",
      "parameter": {
       "id": 12
+     },
+     "place": {
+      "x": 0,
+      "y": 5,
+      "w": 6,
+      "h": 1
      }
     },
     {
@@ -560,13 +909,12 @@
      "label": "Switch 2",
      "parameter": {
       "id": 13
-     }
-    },
-    {
-     "element": "knob",
-     "label": "Foot Controller 2",
-     "parameter": {
-      "id": 38
+     },
+     "place": {
+      "x": 6,
+      "y": 5,
+      "w": 6,
+      "h": 1
      }
     },
     {
@@ -574,6 +922,12 @@
      "label": "Foot Switch",
      "parameter": {
       "id": 39
+     },
+     "place": {
+      "x": 0,
+      "y": 6,
+      "w": 6,
+      "h": 1
      }
     }
    ]
