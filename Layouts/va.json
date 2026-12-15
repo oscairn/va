@@ -46,6 +46,27 @@
      }
     },
     {
+     "element": "knob",
+     "label": "Sync Pitch",
+     "parameter": {
+      "id": 52
+     }
+    },
+    {
+     "element": "knob",
+     "label": "FM Level",
+     "parameter": {
+      "id": 61
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Ring Level",
+     "parameter": {
+      "id": 65
+     }
+    },
+    {
      "element": "label",
      "text": "Oscillator 2"
     },
@@ -78,6 +99,27 @@
      }
     },
     {
+     "element": "knob",
+     "label": "Sync Pitch",
+     "parameter": {
+      "id": 53
+     }
+    },
+    {
+     "element": "knob",
+     "label": "FM Level",
+     "parameter": {
+      "id": 62
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Ring Level",
+     "parameter": {
+      "id": 66
+     }
+    },
+    {
      "element": "label",
      "text": "Oscillator 3"
     },
@@ -93,6 +135,31 @@
      "label": "Tune (cents)",
      "parameter": {
       "id": 37
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Sync Pitch",
+     "parameter": {
+      "id": 54
+     }
+    },
+    {
+     "element": "label",
+     "text": "Noise"
+    },
+    {
+     "element": "knob",
+     "label": "Level",
+     "parameter": {
+      "id": 63
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Tone",
+     "parameter": {
+      "id": 64
      }
     }
    ]
@@ -254,6 +321,31 @@
      "parameter": {
       "id": 26
      }
+    },
+    {
+     "element": "label",
+     "text": "Sync EG depth"
+    },
+    {
+     "element": "knob",
+     "label": "Osc 1",
+     "parameter": {
+      "id": 55
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Osc 2",
+     "parameter": {
+      "id": 56
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Osc 3",
+     "parameter": {
+      "id": 57
+     }
     }
    ]
   },
@@ -302,6 +394,31 @@
      "label": "Osc 3",
      "parameter": {
       "id": 27
+     }
+    },
+    {
+     "element": "label",
+     "text": "Sync LFO depth"
+    },
+    {
+     "element": "knob",
+     "label": "Osc 1",
+     "parameter": {
+      "id": 58
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Osc 2",
+     "parameter": {
+      "id": 59
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Osc 3",
+     "parameter": {
+      "id": 60
      }
     }
    ]
