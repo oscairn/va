@@ -14,8 +14,8 @@ things act over time (its behavior, code). The parameters are in [parameters.md]
 - **No model sets a parameter default.** Every parameter default is the `def` of `kParams`
   (`src/engine.h`), which `Patch` copies (`src/engine.h:110`); see `docs/parameters.md`.
 - The model's **hidden settings** are the raw patch parameters: 671 values in `core/params.inc`. CLAP
-  parameters show 48 of them (40 controller box destinations, `docs/parameters.md`, and the 8 knobs'
-  values); the other 623 are hidden. A sound's raw values are saved with the patch text and the CLAP
+  parameters show 50 of them (42 controller box destinations, `docs/parameters.md`, and the 8 knobs'
+  values); the other 621 are hidden. A sound's raw values are saved with the patch text and the CLAP
   state.
 - The plan for a model that is data, with a file format and a selector, is not built: see
   [plan.md](plan.md) and the sections at the end of this file.
@@ -47,6 +47,10 @@ last x of the table). "Effect" is what the engine uses the table for.
 | `kSyncEg` | `core/laws.inc` | `Law` (knots) | 192..448 | the same | sync EG depth (raw) to sync pitch steps at the oscillator EG's top |
 | `kSyncLfo` | `core/laws.inc` | `Law` (knots) | 224..448 | the same | sync LFO depth (raw) to sync pitch steps at the oscillator LFO's peak |
 | `kFmIndex` | `core/laws.inc` | `Law` (knots) | 8..255 | the file's comment: measurement run va-units-2026-12-14 (a sine carrier at key 60, a sine modulator at 622 Hz, the index from the sidebands) | FM level (raw) to log2 of the phase modulation index (radians, a full-scale sine modulator) |
+| `kNoiseLevel` | `core/laws.inc` | `Law` (knots) | 8..511 | the file's comment: measurement run va-units-2026-12-14 (oscillators off, filters thru; Welch spectra and RMS) | noise out level (raw) to dB re 511 |
+| `kNoiseLow` | `core/laws.inc` | `Law` (knots) | 0..127 | the same | noise tone (raw) to the shelf's gain under its corner (dB) |
+| `kNoiseHigh` | `core/laws.inc` | `Law` (knots) | 0..127 | the same | noise tone (raw) to the shelf's gain over its corner (dB) |
+| `kNoiseCorner` | `core/laws.inc` | `Law` (knots) | 0..127 | the same | noise tone (raw) to the shelf's corner (Hz) |
 | `kFc` | `core/filters.inc` | `float kFcX[]` / `kFcY[]` | 0..1023 | the file's comment: measurement run va-round5, batches F1-F3 (a held saw through each filter against the same saw through thru) | filter cutoff (raw) to Hz, log-frequency between knots |
 | `kResGain` | `core/filters.inc` | `float kResGainX[]` / `kResGainY[]` | 0..255 | the same | resonance to the pass-band gain (dB) |
 | `kHp24` | `core/filters.inc` | `float kHp24X[]` / `kHp24Y[]` | 16.542..159.788 | the same | HPF24's output gain (dB) by log2 fc x 12 |
@@ -70,7 +74,7 @@ document them), reproduced so that a patch carries the reference's raw values.
 |---|---|---|---|---|---|
 | `core/params.inc` | 671 | `int16_t` | one `lo..hi` and one `def` a line, in the file | the reference's published parameter interface (the file's comment) | the sound the engine plays: the core applies its measured laws to these values, and `vcore::notCovered` reports every value the engine does not reproduce by a measured law |
 
-The shell exposes 40 of them as controller box destinations (46 destinations, ids 14-37, 40-43, 45-62 of
+The shell exposes 42 of them as controller box destinations (48 destinations, ids 14-37, 40-43, 45-64 of
 `docs/parameters.md`; ids 35-37, 45, 46 and 51 have no raw parameter) and saves the rest with the patch text (`vcore-patch/1`) and the CLAP state
 (`oscairn-va-state 5`); the knobs (ids 3-10) are the raw `PartAssignableKnobNValue` over 1023.
 

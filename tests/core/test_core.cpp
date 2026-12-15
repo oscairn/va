@@ -133,7 +133,7 @@ static void testCoverage() {
     CHECK(notCovered(p, g, 64) == 1 && g[0].param == Box3ControllerSetDestination);
     // classified: an effect's parameter or a send is the host's; a box on a unit out of scope says so
     for (int d : {1, 34, 50, 51, 356, 369}) { p.set(Box3ControllerSetDestination, d); CHECK(notCovered(p, g, 64) == 1 && std::strstr(g[0].why, "the host's")); }
-    for (int d : {131, 135, 138, 406}) { p.set(Box3ControllerSetDestination, d); CHECK(notCovered(p, g, 64) == 1 && std::strstr(g[0].why, "out of scope")); }
+    for (int d : {131, 135, 406}) { p.set(Box3ControllerSetDestination, d); CHECK(notCovered(p, g, 64) == 1 && std::strstr(g[0].why, "out of scope")); }
     p.set(Box3ControllerSetRatio, 128);  // ratio 0 drives nothing, whatever the destination
     CHECK(notCovered(p, g, 64) == 0);
     CHECK(keySounds(probeA(), 84, 100) && keySounds(probeA(), 96, 1) && !keySounds(probeA(), 60, 100) && !keySounds(probeA(), 97, 100));
@@ -1456,8 +1456,44 @@ static void testFm() {
     CHECK(notCovered(p, g, 64) == 1 && g[0].param == Osc1OscillatorFMLevel);
 }
 
+// Noise against the reference (va-units-2026-12-14 U, V: oscillators off, filters thru, the reference's RMS over 0.8-2.2 s, the engine's over 3 s): the level law (256: -12.04 dB re
+// 511), the level against a full-scale sine (-2.68 dB at tone 64), the tone's overall level (0: -10.38 dB, 127: -0.73 re 64), out select 1
+// past the filters (LPF24 at 300: the unfiltered level; 0: filtered), two voices' noises independent (+3.01 dB). Coverage.
+static void testNoise() {
+    std::vector<float> L, R;
+    auto rms = [&](const std::string& extra, int keys = 1) {
+        const std::string t = std::string("vcore-patch/1 VoltageDrift=0 AmplitudeEGSustainLevel=511 AmplitudeEGDecayTime=255 Filter1FilterType=0 Filter2FilterType=0 "
+                                          "Osc1OscillatorOutLevel=0 Osc2OscillatorOutLevel=0 Osc3OscillatorOutLevel=0 ") + extra;
+        Patch p; char e[200]; if (!readPatch(t.c_str(), p, e, sizeof e)) { std::printf("noise: %s\n", e); ++failures; return 0.0; }
+        auto core = std::make_unique<Core>(); core->prepare(44100); core->load(0, p); core->setGain(0, 1, 0);
+        for (int k = 0; k < keys; ++k) core->noteOn(uint32_t(k), 0, 0, 60 + 7 * k, 0.8f);
+        L.assign(154350, 0.f); R.assign(L.size(), 0.f); core->render(L.data(), R.data(), uint32_t(L.size()));  // 3 s read: tone 0 is a narrow band
+        double sum = 0; for (size_t i = 22050; i < L.size(); ++i) sum += double(L[i]) * L[i];
+        return 10 * std::log10(sum / double(L.size() - 22050));
+    };
+    const std::string n = "NoiseGeneratorOutLevel=511 ";
+    const double full = rms(n), sine = rms("Osc1OscillatorWave=4 Osc1OscillatorOutLevel=511");
+    const struct { const char* what; double got, ref, tol; } cases[] = {
+        {"level 256 re 511", rms("NoiseGeneratorOutLevel=256") - full, -12.04, 0.1},
+        {"tone 64 at 511 re a sine at 511", full - sine, -2.68, 0.15},
+        {"tone 0 re 64", rms(n + "NoiseGeneratorTone=0") - full, -10.38, 0.5},
+        {"tone 127 re 64", rms(n + "NoiseGeneratorTone=127") - full, -0.73, 0.3},
+        {"out select 1 through LPF24 at 300 re unfiltered", rms(n + "NoiseGeneratorOutSelect=1 Filter1FilterType=1 Filter1FilterCutoff=300") - full, -0.01, 0.1},
+        {"out select 0 through LPF24 at 300 re unfiltered", rms(n + "Filter1FilterType=1 Filter1FilterCutoff=300") - full, -30.36, 0.6},
+        {"two voices re one", rms(n, 2) - full, 3.01, 0.3}};
+    for (const auto& c : cases) {
+        std::printf("noise %s: %+.2f dB (reference %+.2f)\n", c.what, c.got, c.ref);
+        CHECK(std::fabs(c.got - c.ref) < c.tol);
+    }
+    Gap g[64];
+    Patch p = plain(); p.set(NoiseGeneratorOutLevel, 300); p.set(NoiseGeneratorTone, 20);
+    CHECK(notCovered(p, g, 64) == 0 && describe(p).noise);
+    p.set(NoiseGeneratorOutLevelVelocitySensitivity, 300);
+    CHECK(notCovered(p, g, 64) == 1 && g[0].param == NoiseGeneratorOutLevelVelocitySensitivity);
+}
+
 int main() {
-    testText(); testCoverage(); testCutoffAgainstReference(); testFilterTypes(); testCalibration(); testOscLevel(); testAlias(); testReleaseThreshold(); testQuietEnd(); testLongSegment(); testBoxLaw(); testPitchDepthKnots(); testCurves();testFegDepthZero(); testTimeLaws(); testDrift(); testInterleaveIdentical(); testVoiceLifetime(); testPitchLfo(); testBoxDestinations(); testAgeing(); testPressureSource(); testWaveBox(); testWaves(); testSaturators(); testVelocitySensitivity(); testPanBox(); testKeyFollow(); testOutLevel(); testPortamento(); testPortamentoBox(); testMonoAndSingle(); testUnison(); testUnisonNotes(); testStatistics(); testSync(); testFm();
+    testText(); testCoverage(); testCutoffAgainstReference(); testFilterTypes(); testCalibration(); testOscLevel(); testAlias(); testReleaseThreshold(); testQuietEnd(); testLongSegment(); testBoxLaw(); testPitchDepthKnots(); testCurves();testFegDepthZero(); testTimeLaws(); testDrift(); testInterleaveIdentical(); testVoiceLifetime(); testPitchLfo(); testBoxDestinations(); testAgeing(); testPressureSource(); testWaveBox(); testWaves(); testSaturators(); testVelocitySensitivity(); testPanBox(); testKeyFollow(); testOutLevel(); testPortamento(); testPortamentoBox(); testMonoAndSingle(); testUnison(); testUnisonNotes(); testStatistics(); testSync(); testFm(); testNoise();
     std::printf("%s: %d failure(s)\n", failures ? "FAILED" : "ok", failures);
     return failures ? 1 : 0;
 }

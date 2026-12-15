@@ -77,3 +77,20 @@ constexpr Law kSyncLfo{kSyncLfoX, kSyncLfoY, 2, 224, 448};
 constexpr float kFmIndexX[] = {8, 16, 24, 32, 48, 64, 80, 96, 128, 160, 192, 224, 255};
 constexpr float kFmIndexY[] = {-11.347f, -9.761f, -8.762f, -8.025f, -6.762f, -5.823f, -5.043f, -4.259f, -2.699f, -1.145f, 0.407f, 1.959f, 3.464f};
 constexpr Law kFmIndex{kFmIndexX, kFmIndexY, 13, 8, 255};
+
+// Noise (measurement run va-units-2026-12-14: oscillators off, filters thru; Welch spectra of 2.2 s, RMS). Out level -> dB re 511
+// (40 log10(level / 511) within 0.03 dB at every reading); under 8 linear in amplitude to 0; measured 8..511
+constexpr float kNoiseLevelX[] = {8, 16, 32, 64, 96, 128, 160, 192, 256, 320, 384, 448, 480, 511};
+constexpr float kNoiseLevelY[] = {-72.22f, -60.18f, -48.16f, -36.10f, -29.03f, -24.04f, -20.18f, -17.04f, -12.04f, -8.13f, -4.96f, -2.28f, -1.08f, 0};
+constexpr Law kNoiseLevel{kNoiseLevelX, kNoiseLevelY, 14, 8, 511};
+// tone -> the engine's first-order shelf on the white source (high x + (low - high) x a one-pole low-pass y += c (x - y), c = 1 - e^(-2 pi
+// corner / rate)): the gain under the corner (dB), over it (dB; -120 for none) and the corner (Hz), fitted with this digital response at
+// 44.1 kHz to each tone's 1/6-octave bands 100 Hz-18 kHz within 0.24-0.56 dB rms (near 64 the shelf only carries the reference's roll-off
+// at the top of the band); measured 0..127
+constexpr float kNoiseToneX[] = {0, 2, 4, 8, 12, 16, 24, 32, 40, 48, 56, 60, 62, 64, 66, 68, 72, 80, 88, 96, 104, 112, 120, 124, 127};
+constexpr float kNoiseLowY[] = {8.36f, 7.14f, 7.54f, 7.01f, 6.17f, 5.52f, 4.46f, 4.02f, 2.73f, 1.78f, 0.98f, 0.33f, 0.38f, 0.23f, 0.28f, 0.25f, -0.50f, -1.72f, -1.88f, -2.53f, -3.26f, -5.12f, -7.51f, -10.05f, -14.48f};
+constexpr Law kNoiseLow{kNoiseToneX, kNoiseLowY, 25, 0, 127};
+constexpr float kNoiseHighY[] = {-120, -28.04f, -21.46f, -15.74f, -12.63f, -10.60f, -7.35f, -5.40f, -3.39f, -2.43f, -1.65f, -4.30f, -3.55f, -10.70f, -13.53f, -25.81f, 0.25f, 0.60f, 1.28f, 1.84f, 2.75f, 3.41f, 4.38f, 4.71f, 4.79f};
+constexpr Law kNoiseHigh{kNoiseToneX, kNoiseHighY, 25, 0, 127};
+constexpr float kNoiseCornerY[] = {170, 214, 214, 254, 319, 390, 464, 494, 633, 910, 1798, 7865, 7618, 13550, 14780, 17120, 421, 862, 1357, 1782, 2819, 3738, 5296, 6117, 6863};
+constexpr Law kNoiseCorner{kNoiseToneX, kNoiseCornerY, 25, 0, 127};

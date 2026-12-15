@@ -34,12 +34,12 @@ constexpr uint32_t kPorts = kContexts + 1;  // stereo output ports: main and a s
 // box destinations the core moves (vcore::Dest order), in the patch's raw units: a value event sets the destination, a
 // modulation adds raw steps to it with its boxes (docs/parameters.md); their values live in the raw patch.
 enum Param : uint32_t { kLevel, kPan, kPolyphony, kKnob1, kKnob8 = kKnob1 + 7, kRibbon, kSwitch1, kSwitch2, kStateCount,
-                        kDest0 = kStateCount, kDestLast = kDest0 + vcore::DFreq3, kFoot2, kFootSwitch, kWave1, kWave3 = kWave1 + 2, kPortaTime, kBus, kPitch, kLfoAll, kAmpLfo, kUniDet, kUniSpread, kMono, kBalance, kSync1, kSync3 = kSync1 + 2, kSyncEg1, kSyncEg3 = kSyncEg1 + 2, kSyncLfo1, kSyncLfo3 = kSyncLfo1 + 2, kFm1, kFm2, kParamCount };
+                        kDest0 = kStateCount, kDestLast = kDest0 + vcore::DFreq3, kFoot2, kFootSwitch, kWave1, kWave3 = kWave1 + 2, kPortaTime, kBus, kPitch, kLfoAll, kAmpLfo, kUniDet, kUniSpread, kMono, kBalance, kSync1, kSync3 = kSync1 + 2, kSyncEg1, kSyncEg3 = kSyncEg1 + 2, kSyncLfo1, kSyncLfo3 = kSyncLfo1 + 2, kFm1, kFm2, kNoise, kNoiseTone, kParamCount };
 // A parameter's destination (vcore::Dest; -1: not a destination) and a destination's parameter: ids 14-37, then the oscillators' waves
-// (40-42) and the portamento time (43), added after the foot controls, the part's pitch, every LFO's speed, the amplitude LFO's depth, the unison detune and spread, mono/poly and the pan box's balance (45-51), after the output bus, then the oscillators' sync pitch, sync EG depth and sync LFO depth (52-60), oscillators 1-2's FM level (61-62) (ids are never
+// (40-42) and the portamento time (43), added after the foot controls, the part's pitch, every LFO's speed, the amplitude LFO's depth, the unison detune and spread, mono/poly and the pan box's balance (45-51), after the output bus, then the oscillators' sync pitch, sync EG depth and sync LFO depth (52-60), oscillators 1-2's FM level (61-62), the noise level and tone (63-64) (ids are never
 // renumbered).
 constexpr int destOf(uint32_t p) {
-    return p >= kDest0 && p <= kDestLast ? int(p - kDest0) : p >= kWave1 && p <= kWave3 ? int(vcore::DWave1 + (p - kWave1)) : p == kPortaTime ? int(vcore::DPorta) : p == kPitch ? int(vcore::DPitch) : p == kLfoAll ? int(vcore::DLfoAll) : p >= kAmpLfo && p <= kUniSpread ? int(vcore::DAmpLfo + (p - kAmpLfo)) : p == kMono ? int(vcore::DMono) : p == kBalance ? int(vcore::DPan) : p >= kSync1 && p <= kFm2 ? int(vcore::DSync1 + (p - kSync1)) : -1;
+    return p >= kDest0 && p <= kDestLast ? int(p - kDest0) : p >= kWave1 && p <= kWave3 ? int(vcore::DWave1 + (p - kWave1)) : p == kPortaTime ? int(vcore::DPorta) : p == kPitch ? int(vcore::DPitch) : p == kLfoAll ? int(vcore::DLfoAll) : p >= kAmpLfo && p <= kUniSpread ? int(vcore::DAmpLfo + (p - kAmpLfo)) : p == kMono ? int(vcore::DMono) : p == kBalance ? int(vcore::DPan) : p >= kSync1 && p <= kNoiseTone ? int(vcore::DSync1 + (p - kSync1)) : -1;
 }
 constexpr uint32_t paramOf(int d) {
     return d >= vcore::DSync1 ? uint32_t(kSync1 + (d - vcore::DSync1)) : d == vcore::DPan ? uint32_t(kBalance) : d == vcore::DMono ? uint32_t(kMono) : d <= vcore::DFreq3 ? kDest0 + uint32_t(d) : d == vcore::DPorta ? uint32_t(kPortaTime) : d == vcore::DPitch ? uint32_t(kPitch) : d == vcore::DLfoAll ? uint32_t(kLfoAll) : d >= vcore::DAmpLfo && d <= vcore::DUniSpread ? uint32_t(kAmpLfo + (d - vcore::DAmpLfo)) : kWave1 + uint32_t(d - vcore::DWave1);
@@ -56,7 +56,7 @@ inline constexpr vcore::Param kDestRaw[vcore::kDests] = {  // each destination p
     vcore::Osc1OscillatorSelfSyncPitch, vcore::Osc2OscillatorSelfSyncPitch, vcore::Osc3OscillatorSelfSyncPitch,
     vcore::Osc1OscillatorSelfSyncEGDepth, vcore::Osc2OscillatorSelfSyncEGDepth, vcore::Osc3OscillatorSelfSyncEGDepth,
     vcore::Osc1OscillatorSelfSyncLFODepth, vcore::Osc2OscillatorSelfSyncLFODepth, vcore::Osc3OscillatorSelfSyncLFODepth,
-    vcore::Osc1OscillatorFMLevel, vcore::Osc2OscillatorFMLevel};
+    vcore::Osc1OscillatorFMLevel, vcore::Osc2OscillatorFMLevel, vcore::NoiseGeneratorOutLevel, vcore::NoiseGeneratorTone};
 // Whether a destination parameter is a raw patch parameter (saved with the patch); the frequency offsets, the pitch, every LFO's speed and the balance are not (they
 // start at 0).
 constexpr bool hasRaw(int d) { return kDestRaw[d] != vcore::kParamCount; }
@@ -86,7 +86,8 @@ inline constexpr ParamInfo kParams[] = {
     {"Osc 1 Sync Pitch", "", 0, 192, 0, false}, {"Osc 2 Sync Pitch", "", 0, 192, 0, false}, {"Osc 3 Sync Pitch", "", 0, 192, 0, false},
     {"Osc 1 Sync EG Depth", "", 64, 448, 256, false}, {"Osc 2 Sync EG Depth", "", 64, 448, 256, false}, {"Osc 3 Sync EG Depth", "", 64, 448, 256, false},
     {"Osc 1 Sync LFO Depth", "", 64, 448, 256, false}, {"Osc 2 Sync LFO Depth", "", 64, 448, 256, false}, {"Osc 3 Sync LFO Depth", "", 64, 448, 256, false},
-    {"Osc 1 FM Level", "", 0, 255, 0, false}, {"Osc 2 FM Level", "", 0, 255, 0, false}};
+    {"Osc 1 FM Level", "", 0, 255, 0, false}, {"Osc 2 FM Level", "", 0, 255, 0, false},
+    {"Noise Level", "", 0, 511, 0, false}, {"Noise Tone", "", 0, 127, 64, false}};
 static_assert(sizeof kParams / sizeof kParams[0] == kParamCount, "one entry a parameter");
 
 // A float that can be copied (a Patch is copied) and read by one thread while another writes it.

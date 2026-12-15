@@ -27,6 +27,9 @@ float at(const Law& l, float x) {
 // one constant (dB), fitted on one held saw (key 60, out level 511, filters thru, amplitude level 511; measurement run va-round5
 // V1, three takes within 0.01 dB). The earlier constant (-15.96) was fitted on recordings at part volume 100, 4.12 dB down.
 constexpr double kCalibrationDb = -11.40;
+// The noise generator's white source (uniform, U: kurtosis 1.82 at tone 64) to the oscillators' scale (va-units-2026-12-14: tone 64,
+// level 511 -2.68 dB RMS under the sine at 511, the engine's render matched to it)
+constexpr float kNoiseGain = 1.1375f;
 
 // Release laws (measured on sine probes at release 160 with sustain 140-511, on probe A, and at
 // release 145 on 78 notes of 0.005-1 s at sustains 140-511, decays 120-180 and attack 80): the law is
@@ -379,6 +382,11 @@ static bool buildLaws() {
     for (int i = 0; i < 256; ++i) gLaw.lfoAmp[i] = lfoAmpLaw(i - 128);
     // the FM level's index in table units: radians over 2 pi and the sine table's peak (the modulator is oscillator 3's table value)
     for (int i = 0; i < 256; ++i) gLaw.fmIdx[i] = float((i >= 8 ? std::exp2(at(kFmIndex, float(i))) : std::exp2(at(kFmIndex, 8)) * std::max(0, i - 4) / 4) / (2 * kPi * 2 / kPi * 1.832));
+    for (int i = 0; i < 512; ++i) gLaw.noiseLevel[i] = float(i >= 8 ? std::pow(10.0, at(kNoiseLevel, float(i)) / 20) : std::pow(10.0, at(kNoiseLevel, 8) / 20) * i / 8);
+    for (int i = 0; i < 128; ++i) {
+        gLaw.noiseLow[i] = float(std::pow(10.0, at(kNoiseLow, float(i)) / 20)); gLaw.noiseHigh[i] = float(std::pow(10.0, at(kNoiseHigh, float(i)) / 20));
+        gLaw.noiseCorner[i] = at(kNoiseCorner, float(i));
+    }
     for (int i = 0; i <= 64; ++i) gLaw.panFar[i] = kPanDb[i] <= -200 ? 0.f : float(std::pow(10.0, kPanDb[i] / 20.0));
     for (int i = 0; i < 256; ++i) {
         gLaw.resGain[i] = float(std::pow(10.0, at(Law{kResGainX, kResGainY, kResGainN, 0, 255}, float(i)) / 20));
@@ -439,7 +447,8 @@ const DestDef kDestDefs[kDests] = {
     {1, 0, 1},  // va-coverage-2026-11-22 F: mono/poly (53, 0 mono, 1 poly), moved by a box sum past half a full box (boxRaw), read at a note-on
     {192, 0, 192}, {192, 0, 192}, {192, 0, 192},  // va-units-2026-12-14 S: each oscillator's sync pitch (128), 192 at a full box within 0-192
     {192, 64, 448}, {192, 64, 448}, {192, 64, 448}, {192, 64, 448}, {192, 64, 448}, {192, 64, 448},  // V: its EG and LFO depths (129, 130)
-    {255, 0, 255}, {255, 0, 255}};  // V: oscillators 1-2's FM level (134), 255 at a full box within 0-255 (+16 / +32 / +16 at half the wheel / -32 within a step)
+    {255, 0, 255}, {255, 0, 255},  // V: oscillators 1-2's FM level (134), 255 at a full box within 0-255 (+16 / +32 / +16 at half the wheel / -32 within a step)
+    {511, 0, 511}, {127, 0, 127}};  // U: the noise level (138, +16 / +32 / -32 from 256 -> 383 / 511 / silent) and tone (137, +16 from 64 sounds as 96)
 
 // The destinations' raw values with the boxes at these source values (src: s 0..1023 per source; knobs 0..1).
 void boxRaw(const Sound& s, const float* src, const float* knob, int16_t* raw, const int16_t* stored, const float* mod) {
@@ -593,6 +602,7 @@ void applyLaws(Sound& s, const Patch& q, double sr) {
         for (int n = 0; n < 3; ++n) s.stored[DWave1 + n] = int16_t(q[Param(Osc1OscillatorWave + n * stride)]);
         s.stored[DPorta] = int16_t(q[PartPortamentoTime]);
         s.stored[DAmpLfo] = int16_t(q[AmplitudeLevelLFODepth]);
+        s.stored[DNoise] = int16_t(q[NoiseGeneratorOutLevel]); s.stored[DNoiseTone] = int16_t(q[NoiseGeneratorTone]);
         s.stored[DMono] = int16_t(q[PartMonoPolyMode]);
         s.stored[DUniDet] = int16_t(q[UnisonDetune]); s.stored[DUniSpread] = int16_t(q[UnisonSpread]);
     }
@@ -636,6 +646,8 @@ void applyLaws(Sound& s, const Patch& q, double sr) {
         case kDestSyncEg: for (int n = 0; n < 3; ++n) if (oscOn(n)) aim(Dest(DSyncEg1 + n)); break;
         case kDestSyncLfo: for (int n = 0; n < 3; ++n) if (oscOn(n)) aim(Dest(DSyncLfo1 + n)); break;
         case kDestFm: for (int n = 0; n < 2; ++n) if (oscOn(n)) aim(Dest(DFm1 + n)); break;
+        case kDestNoise: aim(DNoise); break;
+        case kDestNoiseTone: aim(DNoiseTone); break;
         default: break;
         }
         if (s.targets == before) continue;
@@ -668,6 +680,10 @@ void applyLaws(Sound& s, const Patch& q, double sr) {
     // the synced sound's high-pass (va-units-2026-12-14 S: the windowed slave's waveform at sync 4-64 fits within 1e-5 of its energy only
     // through a first-order high-pass at 17 Hz, 16.8-17.5 at sync 4-12 and 64)
     s.hpK = float(1 - std::exp(-2 * kPi * 17 / sr));
+    // noise: out select 1 skips the filters (U: through LPF24 at 300, select 0 -54.5 dB, 1 as unfiltered); the white source's gain puts
+    // tone 64 at level 511 at the reference's -2.68 dB under a full-scale sine (RMS, U N_l511 against CAL_a)
+    s.noiseSel = q[NoiseGeneratorOutSelect] != 0;
+    s.noiseGain = kNoiseGain;
     s.satK = float(1 - std::exp(-2 * kPi * 5 / sr));  // shortcut: the 5 Hz corner of the DC removal is not measured (only that no DC remains)
     s.level = float(std::pow(10.0, db / 20) * g);
 }
