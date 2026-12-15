@@ -29,6 +29,7 @@ struct Ctl {  // one sound's constants for one control step of n frames
     float portaRate;                          // the glide's rate (semitones a frame; time modes 0 and 2)
     float lk[8];                              // the envelopes' per-frame log2 coefficients (ka..frl over a frame)
     float sync[3], syncEg[3], syncLfo[3];     // each oscillator's sync pitch (S, 0-192), EG depth (S at EG 1), LFO depth (S at LFO 1), with the boxes
+    float fm[2];                              // oscillators 1-2's phase modulation: cycles a unit of oscillator 3's table value
     float ok[3][4];                           // the oscillators' EG coefficients over n frames (attack, decay, release, low release)
     alignas(16) float bend[16];               // semitones per channel
 };
@@ -108,8 +109,9 @@ VC_INLINE void oscillators(const Lane& l, const Ctl& c, int n, vf* buf) {
 // restarts at each master period at the master's fraction past it (x R); the slave's output is windowed by the master's phase p:
 // 1 - d + d W, W 0 at the restart, rising as 2 x^2 then 1 - 2 (1 - x)^2 over the period's first and last quarter (x = 4 min(p, 1 - p)),
 // 1 between; d the same curve of S / 4 (sync 1 and 2 fit at depths 0.108 and 0.462: 0.125 and 0.5; full from 4).
-template <bool Sync, bool Pulse>
-VC_INLINE void oscRun(const Lane& l, int o, const float* t, float amp, int n, vf* buf) {
+// Mod: the phase read is moved by fmK x the modulator's table value m (oscillator 3, phase modulation, va-units-2026-12-14 V).
+template <bool Sync, bool Pulse, bool Mod = false>
+VC_INLINE void oscRun(const Lane& l, int o, const float* t, float amp, int n, vf* buf, const vf* mod = nullptr, float fmK = 0) {
     vf p = l(PH1 + o), i = l(INC1 + 2 * o), w = l(TW1 + 4 * o);
     const vf di = l(DINC1 + 2 * o), dw = l(DTW1 + 4 * o), oa = l(TA1 + 4 * o), ob = l(TB1 + 4 * o), a = splat(amp), one = splat(1.f), N = splat(float(kTabN));
     vf pw = splat(0.f), dpw = pw, ps = pw, R = pw, dR = pw, d = pw;
@@ -129,6 +131,7 @@ VC_INLINE void oscRun(const Lane& l, int o, const float* t, float amp, int n, vf
             const vf W = sel(x < splat(0.5f), splat(2.f) * x * x, fma(splat(-2.f) * y, y, one));
             g = a * fma(d, W - one, one);
         }
+        if constexpr (Mod) { q = fma(splat(fmK), mod[k], q); q = q - vfloor(q); }
         vf v = tabRead(t, q * N, oa, ob, w);
         if constexpr (Pulse) {
             pw = pw + dpw;
@@ -142,14 +145,27 @@ VC_INLINE void oscRun(const Lane& l, int o, const float* t, float amp, int n, vf
     if constexpr (Sync) { l.set(PS1 + o, ps); l.set(SR1 + 2 * o, R); }
 }
 // The sync kernels' oscillators: each one's loop chosen once a step, then the sound's high-pass (y - its one-pole low-pass).
+// Oscillator 3 first when it modulates (its table values in m, at any out level), then 1-2 reading it.
 VC_NOINLINE void oscillatorsX(const Lane& l, const Sound& s, const Ctl& c, int n, vf* buf) {
     for (int k = 0; k < n; ++k) buf[k] = splat(0.f);
-    for (int o = 0; o < 3; ++o) {
+    vf m[kSub];
+    if (s.plan.mod3) {
+        for (int k = 0; k < n; ++k) m[k] = splat(0.f);
+        if (s.plan.sync[2]) oscRun<true, false>(l, 2, c.tab[2], 1.f, n, m); else oscRun<false, false>(l, 2, c.tab[2], 1.f, n, m);
+        if (s.plan.osc[2] != Wave::Off) { const vf a = splat(c.osc[2]); for (int k = 0; k < n; ++k) buf[k] = fma(a, m[k], buf[k]); }
+    }
+    for (int o = 0; o < (s.plan.mod3 ? 2 : 3); ++o) {
         if (s.plan.osc[o] == Wave::Off) continue;
-        const bool pulse = s.plan.osc[o] == Wave::Pulse, sync = s.plan.sync[o];
-        if (sync) { if (pulse) oscRun<true, true>(l, o, c.tab[o], c.osc[o], n, buf); else oscRun<true, false>(l, o, c.tab[o], c.osc[o], n, buf); }
-        else if (pulse) oscRun<false, true>(l, o, c.tab[o], c.osc[o], n, buf);
-        else oscRun<false, false>(l, o, c.tab[o], c.osc[o], n, buf);
+        const bool pulse = s.plan.osc[o] == Wave::Pulse, sync = s.plan.sync[o], mod = o < 2 && s.plan.fm[o];
+        const float* t = c.tab[o]; const float a = c.osc[o];
+        if (mod) {
+            const float k = c.fm[o];
+            if (sync) { if (pulse) oscRun<true, true, true>(l, o, t, a, n, buf, m, k); else oscRun<true, false, true>(l, o, t, a, n, buf, m, k); }
+            else if (pulse) oscRun<false, true, true>(l, o, t, a, n, buf, m, k);
+            else oscRun<false, false, true>(l, o, t, a, n, buf, m, k);
+        } else if (sync) { if (pulse) oscRun<true, true>(l, o, t, a, n, buf); else oscRun<true, false>(l, o, t, a, n, buf); }
+        else if (pulse) oscRun<false, true>(l, o, t, a, n, buf);
+        else oscRun<false, false>(l, o, t, a, n, buf);
     }
     vf lp = l(HPL);
     const vf k = splat(s.hpK);
@@ -535,7 +551,7 @@ template <bool LP, bool HP> constexpr Kernel kKX{&Plan<Wave::Saw, Wave::Saw, Wav
 const Kernel* const kKernelsX[4] = {&kKX<false, false>, &kKX<false, true>, &kKX<true, false>, &kKX<true, true>};
 // A table read for every wave (a square of width 0.5 has its own tables); two reads for any other pulse (describe()).
 const Kernel* kernelFor(const Sound& s) {
-    if (s.plan.sync[0] || s.plan.sync[1] || s.plan.sync[2]) return kKernelsX[(s.plan.filter[0] != 0) * 2 + (s.plan.filter[1] != 0)];
+    if (s.plan.sync[0] || s.plan.sync[1] || s.plan.sync[2] || s.plan.mod3) return kKernelsX[(s.plan.filter[0] != 0) * 2 + (s.plan.filter[1] != 0)];
     return kKernels[((int(s.plan.osc[0]) * 3 + int(s.plan.osc[1])) * 2 + (s.plan.osc[2] != Wave::Off)) * 4 + (s.plan.filter[0] != 0) * 2 + (s.plan.filter[1] != 0)];
 }
 
@@ -562,7 +578,7 @@ void quietEnds(Pool& p, const Sound& s, const Ctl& c) {
     float osc = 0;  // the oscillators' loudest sum: a pulse is two table reads
     for (int o = 0; o < 3; ++o)
         if (s.plan.osc[o] != Wave::Off) osc += (o < 2 ? t.oscLevel[511] : s.osc[2]) * (s.plan.osc[o] == Wave::Pulse ? 2.f : 1.f) * kTabPeak;
-    if (s.plan.sync[0] || s.plan.sync[1] || s.plan.sync[2]) osc *= 2;  // the sync kernels' high-pass: y - its mean, at most twice the peak
+    if (s.plan.sync[0] || s.plan.sync[1] || s.plan.sync[2] || s.plan.mod3) osc *= 2;  // the sync kernels' high-pass: y - its mean, at most twice the peak
     float hp[2] = {1, 1};  // a high-pass's output gain at its loudest cutoff
     for (int f = 0; f < 2; ++f)
         if (s.flt[f].type >= 5) { hp[f] = 0; for (float g : t.hpGain[s.flt[f].type - 5]) hp[f] = g > hp[f] ? g : hp[f]; }
@@ -790,7 +806,7 @@ void Core::noteOn(uint32_t v, uint32_t si, int ch, int key, float vel) {
             p.f[DS1][i] = s.driftMean + (rnd() * 2 - 1) * s.driftStatic; p.f[DS2][i] = s.driftMean + (rnd() * 2 - 1) * s.driftStatic;
             p.f[DA1][i] = rnd() * 2 - 1; p.f[DB1][i] = rnd() * 2 - 1; p.f[DP1][i] = rnd();
             p.f[DA2][i] = rnd() * 2 - 1; p.f[DB2][i] = rnd() * 2 - 1; p.f[DP2][i] = rnd();
-            if (s.plan.osc[2] != Wave::Off) {
+            if (s.plan.osc[2] != Wave::Off || s.plan.mod3) {
                 p.f[PH3][i] = rnd();
                 p.f[DS3][i] = s.driftMean + (rnd() * 2 - 1) * s.driftStatic;
                 p.f[DA3][i] = rnd() * 2 - 1; p.f[DB3][i] = rnd() * 2 - 1; p.f[DP3][i] = rnd();
@@ -995,6 +1011,8 @@ void Core::render(float* const* L, float* const* R, uint32_t frames, uint32_t on
         };
         const bool sy = s.plan.sync[0] || s.plan.sync[1] || s.plan.sync[2];
         if (sy) syncAt(s.stored);
+        const LawTables& lt = lawTables();
+        if (s.plan.mod3) for (int o = 0; o < 2; ++o) c.fm[o] = lt.fmIdx[s.stored[DFm1 + o]];
         if (s.boxes || live_[si]) {  // the destinations the boxes (or the host) move, at the sources' values now (tables: no libm)
             int16_t raw[kDests];
             float src[kSources];
@@ -1018,6 +1036,7 @@ void Core::render(float* const* L, float* const* R, uint32_t frames, uint32_t on
                 if (raw[DWave1 + o] != s.stored[DWave1 + o]) { c.tab[o] = waveTable(raw[DWave1 + o], true); c.stride[o] = raw[DWave1 + o] == 4 ? 0.f : float(kTabN + 1); }
             if (raw[DAmpLfo] != s.stored[DAmpLfo]) c.lfoAmp = t.lfoAmp[raw[DAmpLfo]];
             if (sy) syncAt(raw);
+            if (s.plan.mod3) for (int o = 0; o < 2; ++o) c.fm[o] = t.fmIdx[raw[DFm1 + o]];
             if (raw[DPan]) { const int a = raw[DPan] < 0 ? -raw[DPan] : raw[DPan]; (raw[DPan] > 0 ? c.balL : c.balR) = t.panFar[a]; }
             if (raw[DUniDet] != s.stored[DUniDet] || raw[DUniSpread] != s.stored[DUniSpread]) uni(raw[DUniDet], raw[DUniSpread]);
             if (raw[DPorta] != s.stored[DPorta]) c.portaRate = t.portaRate[raw[DPorta]] * float(1 / sr_);
@@ -1095,7 +1114,7 @@ namespace vcore {
 Cost estimateCost(const PlanDesc& d) {
     constexpr double kBase = 3010, kRead = 1670, kOsc3 = 2225, kTwoSections = 2810, kOneSection = 2175, kLfo = 130, kOscLfo = 416, kBox = 47, kRest = 216,
                      kSat = 228,  // the saturators' stage (round 7 plan 15 against plan 10: 1.8k a block at 8 voices)
-                     kSyncKernel = 900, kSync = 1050;  // the sync kernels (their per-oscillator loops, the high-pass) and each synced oscillator with
+                     kSyncKernel = 900, kSync = 1050, kFm = 235;  // the sync kernels (their per-oscillator loops, the high-pass) and each synced oscillator with
                                                        // its EG (va-units-2026-12-14: plans 17 and 18 against probe A, +2.36k and +3.41k a voice)
     double v = kBase + kBox * d.boxes;  // the boxes run once per sound a step: their share at 8 voices
     for (int n = 0; n < 2; ++n) v += d.osc[n] == Wave::Saw ? kRead : d.osc[n] == Wave::Pulse ? 2 * kRead : 0;
@@ -1107,8 +1126,10 @@ Cost estimateCost(const PlanDesc& d) {
     for (int f = 0; f < 2; ++f) if (d.filter[f]) v += d.filter[f] == 1 || d.filter[f] == 5 ? kTwoSections : kOneSection;
     for (bool l : d.lfo) v += l ? kLfo : 0;
     if (d.sat) v += kSat;
-    if (d.sync[0] || d.sync[1] || d.sync[2]) v += kSyncKernel;
+    if (d.sync[0] || d.sync[1] || d.sync[2] || d.mod3) v += kSyncKernel;
     for (bool x : d.sync) v += x ? kSync : 0;
+    if (d.mod3 && d.osc[2] == Wave::Off) v += kOsc3;  // oscillator 3 runs as the modulator (plan 19: +3.36k a voice with the kernels)
+    for (bool x : d.fm) v += x ? kFm : 0;
     return {v, kRest};  // rest: the whole core with no voice sounding (a sound adds nothing at rest)
 }
 }  // namespace vcore

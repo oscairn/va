@@ -133,7 +133,7 @@ static void testCoverage() {
     CHECK(notCovered(p, g, 64) == 1 && g[0].param == Box3ControllerSetDestination);
     // classified: an effect's parameter or a send is the host's; a box on a unit out of scope says so
     for (int d : {1, 34, 50, 51, 356, 369}) { p.set(Box3ControllerSetDestination, d); CHECK(notCovered(p, g, 64) == 1 && std::strstr(g[0].why, "the host's")); }
-    for (int d : {131, 134, 135, 138, 406}) { p.set(Box3ControllerSetDestination, d); CHECK(notCovered(p, g, 64) == 1 && std::strstr(g[0].why, "out of scope")); }
+    for (int d : {131, 135, 138, 406}) { p.set(Box3ControllerSetDestination, d); CHECK(notCovered(p, g, 64) == 1 && std::strstr(g[0].why, "out of scope")); }
     p.set(Box3ControllerSetRatio, 128);  // ratio 0 drives nothing, whatever the destination
     CHECK(notCovered(p, g, 64) == 0);
     CHECK(keySounds(probeA(), 84, 100) && keySounds(probeA(), 96, 1) && !keySounds(probeA(), 60, 100) && !keySounds(probeA(), 97, 100));
@@ -1415,8 +1415,49 @@ static void testStatistics() {
     std::printf("statistics: %zu windows, worst relative difference %.2e (tolerance %.0e)\n", rms.size(), worst, kTolerance);
 }
 
+// FM against the reference (va-units-2026-12-14 V: a sine carrier on oscillator 1 at key 60, oscillator 3 a sine at octave 4 and
+// +300 cents, 622.3 Hz, at out level 0): phase modulation by oscillator 3, the index from the first sidebands against the carrier (J1 /
+// J0); a saw modulator's sidebands 1-4 either side; a box (+16 from 64: 127). Coverage: FM is played; FM on a synced oscillator is not.
+static double besselJ(int n, double x) {
+    double s = 0, t = std::pow(x / 2, n); for (int k = 1; k <= n; ++k) t /= k;
+    for (int k = 0; k < 60; ++k) { s += t; t *= -(x / 2) * (x / 2) / ((k + 1) * (k + 1 + n)); }
+    return s;
+}
+static void testFm() {
+    const std::string mod = "Osc3OscillatorWave=4 Osc3OscillatorOctave=4 Osc3OscillatorPitch=848 ";
+    const double fc = 440 * std::exp2(-9 / 12.0) / 44100, fm = fc * 2 * std::exp2(3 / 12.0);
+    std::vector<float> L, R;
+    auto index = [&](const std::string& extra) {
+        renderSine((mod + extra).c_str(), 60, L, R, 44100);
+        auto amp = [&](double f) { return std::pow(10, dftDb(L, 22050, 22050, f) / 20); };  // dftDb: 20 log10 of the amplitude
+        const double r = (amp(fc + fm) + amp(fm - fc)) / 2 / amp(fc);
+        double lo = 0, hi = 2.2;  // J1 / J0 rises to 1.6 at 2.0
+        for (int i = 0; i < 60; ++i) { const double m = (lo + hi) / 2; (besselJ(1, m) / besselJ(0, m) < r ? lo : hi) = m; }
+        return lo;
+    };
+    for (const auto& c : {std::pair<int, double>{8, 0.00038378}, {64, 0.017664}, {128, 0.15397}, {192, 1.3263}}) {
+        const double b = index("Osc1OscillatorFMLevel=" + std::to_string(c.first));
+        std::printf("FM level %d: index %.5g (reference %.5g)\n", c.first, b, c.second);
+        CHECK(std::fabs(b / c.second - 1) < 0.01);
+    }
+    const double b = index("Osc1OscillatorFMLevel=64 Box1ControllerSetSwitch=1 Box1ControllerSetSource=8 Box1ControllerSetDestination=134 Box1ControllerSetRatio=144 PartAssignableKnob1Value=1023");
+    std::printf("FM box +16 from 64: index %.5g (reference 0.14898)\n", b);
+    CHECK(std::fabs(b / 0.14898 - 1) < 0.01);
+    static const double kSaw[4] = {-46.1, -52.2, -55.7, -58.3};  // the saw modulator at 64: sidebands 1-4 below the carrier, dB re it
+    renderSine((mod + "Osc1OscillatorFMLevel=64 Osc3OscillatorWave=0").c_str(), 60, L, R, 44100);
+    double worst = 0;
+    for (int n = 1; n <= 4; ++n) worst = std::fmax(worst, std::fabs(dftDb(L, 22050, 22050, std::fabs(fc - n * fm)) - dftDb(L, 22050, 22050, fc) - kSaw[n - 1]));
+    std::printf("FM by a saw at 64: sidebands 1-4 within %.2f dB\n", worst);
+    CHECK(worst < 0.5);
+    Gap g[64];
+    Patch p = plain(); p.set(Osc1OscillatorFMLevel, 100); p.set(Osc2OscillatorFMLevel, 200); p.set(Osc3OscillatorFMLevel, 50);
+    CHECK(notCovered(p, g, 64) == 0 && describe(p).mod3 && describe(p).fm[0] && describe(p).fm[1]);
+    p.set(Osc1OscillatorSelfSyncPitch, 40);
+    CHECK(notCovered(p, g, 64) == 1 && g[0].param == Osc1OscillatorFMLevel);
+}
+
 int main() {
-    testText(); testCoverage(); testCutoffAgainstReference(); testFilterTypes(); testCalibration(); testOscLevel(); testAlias(); testReleaseThreshold(); testQuietEnd(); testLongSegment(); testBoxLaw(); testPitchDepthKnots(); testCurves();testFegDepthZero(); testTimeLaws(); testDrift(); testInterleaveIdentical(); testVoiceLifetime(); testPitchLfo(); testBoxDestinations(); testAgeing(); testPressureSource(); testWaveBox(); testWaves(); testSaturators(); testVelocitySensitivity(); testPanBox(); testKeyFollow(); testOutLevel(); testPortamento(); testPortamentoBox(); testMonoAndSingle(); testUnison(); testUnisonNotes(); testStatistics(); testSync();
+    testText(); testCoverage(); testCutoffAgainstReference(); testFilterTypes(); testCalibration(); testOscLevel(); testAlias(); testReleaseThreshold(); testQuietEnd(); testLongSegment(); testBoxLaw(); testPitchDepthKnots(); testCurves();testFegDepthZero(); testTimeLaws(); testDrift(); testInterleaveIdentical(); testVoiceLifetime(); testPitchLfo(); testBoxDestinations(); testAgeing(); testPressureSource(); testWaveBox(); testWaves(); testSaturators(); testVelocitySensitivity(); testPanBox(); testKeyFollow(); testOutLevel(); testPortamento(); testPortamentoBox(); testMonoAndSingle(); testUnison(); testUnisonNotes(); testStatistics(); testSync(); testFm();
     std::printf("%s: %d failure(s)\n", failures ? "FAILED" : "ok", failures);
     return failures ? 1 : 0;
 }

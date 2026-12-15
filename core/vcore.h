@@ -58,6 +58,8 @@ struct PlanDesc {
     bool oscLfo[2];          // oscillators 1-2: their own LFO runs (it moves the pulse width or the sync pitch)
     bool sync[3];            // the oscillator is synced (its sync pitch, EG or LFO depth, or a box on it): the sync kernels
     bool oscEg[3];           // its own EG runs (it moves the sync pitch)
+    bool fm[2];              // oscillators 1-2: phase modulated by oscillator 3 (its FM level, or a box on it)
+    bool mod3;               // oscillator 3 runs as a modulator (at any out level)
     uint8_t filter[2];       // each filter's type (Filter1FilterType's numbers; 0 thru: no stage; the band-passes are not built)
     bool lfo[3];             // the pitch, filter and amplitude LFOs (control rate; absent: not computed)
     uint8_t boxes;           // controller boxes switched on (control rate, once per sound)

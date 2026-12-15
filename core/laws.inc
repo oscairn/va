@@ -69,3 +69,11 @@ constexpr Law kSyncEg{kSyncEgX, kSyncEgY, 2, 192, 448};
 constexpr float kSyncLfoX[] = {64, 448};
 constexpr float kSyncLfoY[] = {-96, 96};
 constexpr Law kSyncLfo{kSyncLfoX, kSyncLfoY, 2, 224, 448};
+
+// FM level -> log2 of the phase modulation index (radians, a sine modulator at full scale) that oscillator 3's waveform drives oscillator
+// 1 or 2's phase with (measurement run va-units-2026-12-14: a sine carrier at key 60 and a sine modulator at 622 Hz, the index from the
+// first sidebands or a Bessel fit; the same with the modulator at 156 and 1245 Hz, at keys 36 and 84 and on oscillator 2: phase
+// modulation, key independent); under 8 the index falls linearly to 0 at 4 (4: under the readings' floor, 1e-6); measured 8..255
+constexpr float kFmIndexX[] = {8, 16, 24, 32, 48, 64, 80, 96, 128, 160, 192, 224, 255};
+constexpr float kFmIndexY[] = {-11.347f, -9.761f, -8.762f, -8.025f, -6.762f, -5.823f, -5.043f, -4.259f, -2.699f, -1.145f, 0.407f, 1.959f, 3.464f};
+constexpr Law kFmIndex{kFmIndexX, kFmIndexY, 13, 8, 255};

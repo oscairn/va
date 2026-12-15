@@ -141,6 +141,12 @@ oscillator's loop chosen once a step, the slave's phase and window per sample, t
 oscillator, the oscillator LFO's 0.42k). Every earlier plan renders bit for bit as on main. `core.cpp` text 303,876 bytes (main
 264,892: +39 KB, the four sync kernels and their control steps). No table bytes added.
 
+**FM** (after 0.11.8; va-units-2026-12-14): 1 held 45,282, 8 held 90,906 (main 90,702: +0.2 %), the pattern 54,164. A sound with FM
+runs the sync kernels with oscillator 3 as the modulator (its table read and control step at any out level, one multiply-add and a
+floor a sample on the carrier's phase): plan 19 (probe A, oscillator 1 at FM 128 from a sine on oscillator 3 at level 0) 117,789 a
+block, **14.7k a voice** (gate 15k), +3.36k a voice over probe A (`estimateCost`: the kernels 0.90k, oscillator 3 2.23k, 0.24k an FM
+oscillator); plan 17 (sync) 111,091. `core.cpp` text 308,156 bytes.
+
 **0.11.0** (the control constants once a render call, the quiet end of a release, the shell's per-sound trims): rest 211, 1 held
 44,509, 4 held 44,533, 8 held 89,829 (**11.2k a voice**), 16 held 174,366, 8 held one lane at a time 83,805, the pattern 53,309 (notes
 also end at their quiet end); hosted rest 667, hosted 8 held 92,110 (+2.5 % over the core), hosted pattern 54,889; plans per voice at

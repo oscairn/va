@@ -377,6 +377,8 @@ static bool buildLaws() {
     for (int i = 0; i <= 415; ++i) gLaw.lfoHz[i] = float(lfoHz(i));
     for (int i = 0; i < 128; ++i) gLaw.portaRate[i] = float(portaRate(i));
     for (int i = 0; i < 256; ++i) gLaw.lfoAmp[i] = lfoAmpLaw(i - 128);
+    // the FM level's index in table units: radians over 2 pi and the sine table's peak (the modulator is oscillator 3's table value)
+    for (int i = 0; i < 256; ++i) gLaw.fmIdx[i] = float((i >= 8 ? std::exp2(at(kFmIndex, float(i))) : std::exp2(at(kFmIndex, 8)) * std::max(0, i - 4) / 4) / (2 * kPi * 2 / kPi * 1.832));
     for (int i = 0; i <= 64; ++i) gLaw.panFar[i] = kPanDb[i] <= -200 ? 0.f : float(std::pow(10.0, kPanDb[i] / 20.0));
     for (int i = 0; i < 256; ++i) {
         gLaw.resGain[i] = float(std::pow(10.0, at(Law{kResGainX, kResGainY, kResGainN, 0, 255}, float(i)) / 20));
@@ -436,7 +438,8 @@ const DestDef kDestDefs[kDests] = {
     {4, 0, 4}, {4, 0, 4}, {4, 0, 4},
     {1, 0, 1},  // va-coverage-2026-11-22 F: mono/poly (53, 0 mono, 1 poly), moved by a box sum past half a full box (boxRaw), read at a note-on
     {192, 0, 192}, {192, 0, 192}, {192, 0, 192},  // va-units-2026-12-14 S: each oscillator's sync pitch (128), 192 at a full box within 0-192
-    {192, 64, 448}, {192, 64, 448}, {192, 64, 448}, {192, 64, 448}, {192, 64, 448}, {192, 64, 448}};  // V: its EG and LFO depths (129, 130)
+    {192, 64, 448}, {192, 64, 448}, {192, 64, 448}, {192, 64, 448}, {192, 64, 448}, {192, 64, 448},  // V: its EG and LFO depths (129, 130)
+    {255, 0, 255}, {255, 0, 255}};  // V: oscillators 1-2's FM level (134), 255 at a full box within 0-255 (+16 / +32 / +16 at half the wheel / -32 within a step)
 
 // The destinations' raw values with the boxes at these source values (src: s 0..1023 per source; knobs 0..1).
 void boxRaw(const Sound& s, const float* src, const float* knob, int16_t* raw, const int16_t* stored, const float* mod) {
@@ -482,7 +485,7 @@ void applyLaws(Sound& s, const Patch& q, double sr) {
         const int level = P(Osc1OscillatorOutLevel), wave = P(Osc1OscillatorWave);
         s.osc[n] = oscLevel(level);
         s.pw[n] = pulseWidth(float(P(Osc1OscillatorPulseWidth)));
-        s.tab[n] = waveTable(wave, s.plan.osc[n] == Wave::Saw);
+        s.tab[n] = waveTable(wave, n == 2 || s.plan.osc[n] == Wave::Saw);  // oscillator 3: one read always (also as a modulator at level 0)
         s.stride[n] = wave == 4 ? 0.f : float(kTabN + 1);
         // Self sync (va-units-2026-12-14 S, V: a sine and a saw at keys 24-108, sync 0-192): the slave's ratio 2^(S / 48); the EG depth adds
         // depth - 256 steps of S at EG level 1, the LFO depth (depth - 256) / 2 at LFO value 1; above the frequency of key 72 at octave 3
@@ -492,6 +495,7 @@ void applyLaws(Sound& s, const Patch& q, double sr) {
         envelope(s.oscEg[n], attackTau(P(Osc1OscillatorEGAttackTime)), fegDecayTau(P(Osc1OscillatorEGDecayTime)), P(Osc1OscillatorEGSustainLevel) / 511.0,
                  fegReleaseTau(P(Osc1OscillatorEGReleaseTime)), sr);
         s.stored[DSync1 + n] = int16_t(P(Osc1OscillatorSelfSyncPitch));
+        if (n < 2) s.stored[DFm1 + n] = int16_t(P(Osc1OscillatorFMLevel));
         if (n < 2) {
             s.pwRaw[n] = float(P(Osc1OscillatorPulseWidth)); s.pwDepth[n] = float(P(Osc1OscillatorPulseWidthLFODepth) - 128);
             lfoLaws(s.oscLfo[n], P(Osc1OscillatorLFOWave), P(Osc1OscillatorLFOSpeed), P(Osc1OscillatorLFOKeyOnReset), P(Osc1OscillatorLFOPhase),
@@ -631,6 +635,7 @@ void applyLaws(Sound& s, const Patch& q, double sr) {
         case kDestSync: for (int n = 0; n < 3; ++n) if (oscOn(n)) aim(Dest(DSync1 + n)); break;
         case kDestSyncEg: for (int n = 0; n < 3; ++n) if (oscOn(n)) aim(Dest(DSyncEg1 + n)); break;
         case kDestSyncLfo: for (int n = 0; n < 3; ++n) if (oscOn(n)) aim(Dest(DSyncLfo1 + n)); break;
+        case kDestFm: for (int n = 0; n < 2; ++n) if (oscOn(n)) aim(Dest(DFm1 + n)); break;
         default: break;
         }
         if (s.targets == before) continue;
