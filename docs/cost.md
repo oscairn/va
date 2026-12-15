@@ -132,6 +132,15 @@ layout 2: 81,913 against 82,889): the interleaved filter loop of two lanes no lo
 
 ## Instructions per block (aarch64, NEON, two lanes interleaved)
 
+**Self sync** (after 0.11.8; va-units-2026-12-14; the same container measured origin/main alongside): rest 211, 1 held 45,167 (main
+45,078), 4 held 45,191, 8 held 90,791 (main 90,702: +0.1 %, the sync destinations in the box sum), 16 held 175,936, the pattern 54,045
+(main 53,913); hosted 8 held 92,906 (+2.3 % over the core); `cg.sh check` passes. A sound with sync runs its own kernels (every
+oscillator's loop chosen once a step, the slave's phase and window per sample, the oscillator EG and the 17 Hz high-pass): plan 17
+(probe A, oscillator 1 synced with its EG and LFO) 109,710 a block, **13.7k a voice**; plan 18 (oscillators 1 and 2 synced, both EGs)
+118,083, **14.8k a voice** (gate 15k); against probe A +2.36k and +3.41k a voice (`estimateCost`: 0.90k for the kernels, 1.05k a synced
+oscillator, the oscillator LFO's 0.42k). Every earlier plan renders bit for bit as on main. `core.cpp` text 303,876 bytes (main
+264,892: +39 KB, the four sync kernels and their control steps). No table bytes added.
+
 **0.11.0** (the control constants once a render call, the quiet end of a release, the shell's per-sound trims): rest 211, 1 held
 44,509, 4 held 44,533, 8 held 89,829 (**11.2k a voice**), 16 held 174,366, 8 held one lane at a time 83,805, the pattern 53,309 (notes
 also end at their quiet end); hosted rest 667, hosted 8 held 92,110 (+2.5 % over the core), hosted pattern 54,889; plans per voice at

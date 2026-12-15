@@ -40,14 +40,14 @@ struct Lfo {
 // Controller box destinations the core moves (an oscillator's own destination is one entry per oscillator).
 enum Dest : uint8_t { DPitchDepth1, DPitchDepth2, DOscLevel1, DOscLevel2, DCutoff, DFegDepth, DReso, DFegAttack, DFegDecay,
                       DFegRelease, DAmpAttack, DAmpDecay, DAmpRelease, DPitchDepth3, DCutoff2, DFegDepth2, DReso2,
-                      DPw1, DPw2, DLfoCutDepth, DLfoSpeed, DFreq1, DFreq2, DFreq3, DPorta, DPitch, DLfoAll, DAmpLfo, DUniDet, DUniSpread, DPan, DWave1, DWave2, DWave3, DMono, kDests };  // DFreq, DPitch: cents, no patch parameter
+                      DPw1, DPw2, DLfoCutDepth, DLfoSpeed, DFreq1, DFreq2, DFreq3, DPorta, DPitch, DLfoAll, DAmpLfo, DUniDet, DUniSpread, DPan, DWave1, DWave2, DWave3, DMono, DSync1, DSync2, DSync3, DSyncEg1, DSyncEg2, DSyncEg3, DSyncLfo1, DSyncLfo2, DSyncLfo3, kDests };  // DFreq, DPitch: cents, no patch parameter
 // Box sources: the reference's numbers 0-17 (0 pitch bend, 1 mod wheel, 2 aftertouch, 3-4 foot controllers, 5 foot switch,
 // 6 ribbon, 7 breath, 8-15 knobs 1-8, 16-17 switches 1-2); a channel keeps kSources values.
 constexpr int kSources = 18;
 // The reference's destination numbers the core takes.
 constexpr int kDestPitchDepth = 124, kDestOscLevel = 136, kDestFegAttack = 139, kDestFegDecay = 140, kDestFegRelease = 141,
               kDestCutoff = 142, kDestFegDepth = 143, kDestReso = 145, kDestAmpAttack = 147, kDestAmpDecay = 148, kDestAmpRelease = 149,
-              kDestFreq = 123, kDestPw = 125, kDestLfoCutDepth = 144, kDestPitchLfoSpeed = 401, kDestWave = 122, kDestPorta = 52, kDestPitch = 54, kDestLfoAll = 119, kDestAmpLfo = 150, kDestUniDet = 375, kDestUniSpread = 376, kDestMono = 53, kDestPan = 118;
+              kDestFreq = 123, kDestPw = 125, kDestLfoCutDepth = 144, kDestPitchLfoSpeed = 401, kDestWave = 122, kDestPorta = 52, kDestPitch = 54, kDestLfoAll = 119, kDestAmpLfo = 150, kDestUniDet = 375, kDestUniSpread = 376, kDestMono = 53, kDestPan = 118, kDestSync = 128, kDestSyncEg = 129, kDestSyncLfo = 130;
 struct DestDef { int16_t span, lo, hi; };
 extern const DestDef kDestDefs[kDests];
 // An oscillator's table set for a wave (raw 0-4); the pulse reads the square's set (width 0.5) or, any other width, the saw's twice.
@@ -140,6 +140,14 @@ struct Sound {
     uint8_t unison = 1;
     float uniMul[4] = {};
     float uniGain[16][2][4];
+    // Self sync (laws.cpp syncLaws; plan.sync[n]): the slave runs at 2^(S / 48) times the oscillator's frequency and restarts at each of
+    // its periods, windowed by the master's phase (core.cpp); S = (the sync pitch + (EG depth - 256) x the oscillator's EG + (LFO depth -
+    // 256) / 2 x its LFO, within 0-192) x the key scale (1 up to the oscillator's frequency syncF0, falling by 1 / 4 an octave above it);
+    // boxes move the pitch and both depths (DSync, DSyncEg, DSyncLfo). The synced sound's oscillators pass a one-pole high-pass (hpK a frame).
+    float syncLg0 = 0;      // log2 of syncF0's phase increment
+    float syncOct = 0, syncKey = 0, syncEgStep = 0, syncLfoStep = 0;  // the laws' slopes (laws.inc kSyncOct, kSyncKey, kSyncEg, kSyncLfo)
+    Env oscEg[3]{};
+    float hpK = 0;
 };
 // The destinations' raw values with the boxes at the given source values (src: 0..1023 per source; knob: 0..1).
 // stored: each destination's value before the boxes (null: the sound's own); mod: added to each destination's box sum before
@@ -156,6 +164,8 @@ enum Field {
     AENV, ASTG, AEND, ALOW, FENV, FSTG, FEND, FLOW,
     LP0, LP1, LP2, LR0, LR1, LR2, LT,
     KEY, GOFF, GRATE, DS1, DS2, DS3, DA1, DB1, DP1, DA2, DB2, DP2, DA3, DB3, DP3, DCUT, DCUT2, VFEG, VFEG2, VRES, VRES2, VOL, VELG, FADE, DFADE, FRESH, SATC, SDC, UC,
+    PS1, PS2, PS3, SR1, DSR1, SR2, DSR2, SR3, DSR3, SD1, SD2, SD3,  // sync: the slave's phase, its ratio (ramped) and the window's depth
+    OE1, OS1, OEND1, OLOW1, OE2, OS2, OEND2, OLOW2, OE3, OS3, OEND3, OLOW3, HPL,  // the oscillators' EGs; the high-pass's low-pass state
     QEND,  // released: the amplitude envelope level at or under which the note's output gain is below -96 dBFS (0: none; the end test only)
     NFIELDS
 };

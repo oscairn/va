@@ -434,7 +434,9 @@ const DestDef kDestDefs[kDests] = {
     {128, -64, 64},  // va-coverage-2026-11-22 P: the pan (118), 128 steps at a full box within +-64
     // va-round7 A2: the oscillators' wave (4 steps at a full box, rounded half away from zero: boxRaw)
     {4, 0, 4}, {4, 0, 4}, {4, 0, 4},
-    {1, 0, 1}};  // va-coverage-2026-11-22 F: mono/poly (53, 0 mono, 1 poly), moved by a box sum past half a full box (boxRaw), read at a note-on
+    {1, 0, 1},  // va-coverage-2026-11-22 F: mono/poly (53, 0 mono, 1 poly), moved by a box sum past half a full box (boxRaw), read at a note-on
+    {192, 0, 192}, {192, 0, 192}, {192, 0, 192},  // va-units-2026-12-14 S: each oscillator's sync pitch (128), 192 at a full box within 0-192
+    {192, 64, 448}, {192, 64, 448}, {192, 64, 448}, {192, 64, 448}, {192, 64, 448}, {192, 64, 448}};  // V: its EG and LFO depths (129, 130)
 
 // The destinations' raw values with the boxes at these source values (src: s 0..1023 per source; knobs 0..1).
 void boxRaw(const Sound& s, const float* src, const float* knob, int16_t* raw, const int16_t* stored, const float* mod) {
@@ -448,11 +450,13 @@ void boxRaw(const Sound& s, const float* src, const float* knob, int16_t* raw, c
     }
     for (int t = 0; t < s.targets; ++t) total[s.target[t].dest] += out[s.target[t].box];
     if (mod) for (int d = 0; d < kDests; ++d) total[d] += mod[d];
-    for (int d = 0; d < DWave1; ++d) {
+    auto linear = [&](int d) {
         const float tt = total[d] < -8192.f ? -8192.f : total[d] > 8192.f ? 8192.f : total[d];
         int v = stored[d] + int(tt * float(kDestDefs[d].span) * (1.f / 8192));  // toward zero, as the reference
         raw[d] = int16_t(v < kDestDefs[d].lo ? kDestDefs[d].lo : v > kDestDefs[d].hi ? kDestDefs[d].hi : v);
-    }
+    };
+    for (int d = 0; d < DWave1; ++d) linear(d);
+    for (int d = DSync1; d < kDests; ++d) linear(d);  // the sync pitch and depths (the waves and mono/poly below)
     for (int d = DWave1; d <= DWave3; ++d) {  // the wave rounded half away from zero (va-round7 A2: +-1024 of a box moves it a step)
         const float tt = total[d] < -8192.f ? -8192.f : total[d] > 8192.f ? 8192.f : total[d], x = tt * (4.f / 8192);
         const int v = stored[d] + int(x + (x < 0 ? -0.5f : 0.5f));
@@ -480,6 +484,14 @@ void applyLaws(Sound& s, const Patch& q, double sr) {
         s.pw[n] = pulseWidth(float(P(Osc1OscillatorPulseWidth)));
         s.tab[n] = waveTable(wave, s.plan.osc[n] == Wave::Saw);
         s.stride[n] = wave == 4 ? 0.f : float(kTabN + 1);
+        // Self sync (va-units-2026-12-14 S, V: a sine and a saw at keys 24-108, sync 0-192): the slave's ratio 2^(S / 48); the EG depth adds
+        // depth - 256 steps of S at EG level 1, the LFO depth (depth - 256) / 2 at LFO value 1; above the frequency of key 72 at octave 3
+        // the whole S scales by 1 - octaves / 4 (keys 78-108 and two octave shifts within 0.4 S); the oscillator's EG has the filter EG's
+        // laws (attack 128 / 192, decay 192, release 128 / 192 within 1-2 % of the attack, filter decay and filter release laws).
+        s.stored[DSyncEg1 + n] = int16_t(P(Osc1OscillatorSelfSyncEGDepth)); s.stored[DSyncLfo1 + n] = int16_t(P(Osc1OscillatorSelfSyncLFODepth));
+        envelope(s.oscEg[n], attackTau(P(Osc1OscillatorEGAttackTime)), fegDecayTau(P(Osc1OscillatorEGDecayTime)), P(Osc1OscillatorEGSustainLevel) / 511.0,
+                 fegReleaseTau(P(Osc1OscillatorEGReleaseTime)), sr);
+        s.stored[DSync1 + n] = int16_t(P(Osc1OscillatorSelfSyncPitch));
         if (n < 2) {
             s.pwRaw[n] = float(P(Osc1OscillatorPulseWidth)); s.pwDepth[n] = float(P(Osc1OscillatorPulseWidthLFODepth) - 128);
             lfoLaws(s.oscLfo[n], P(Osc1OscillatorLFOWave), P(Osc1OscillatorLFOSpeed), P(Osc1OscillatorLFOKeyOnReset), P(Osc1OscillatorLFOPhase),
@@ -490,6 +502,9 @@ void applyLaws(Sound& s, const Patch& q, double sr) {
         s.pitch[n] = float(std::log2(440.0 / sr) - 69.0 / 12 + (P(Osc1OscillatorOctave) - 3) + cents / 1200);
     }
     s.tabU = float(4 * std::log2(kTabF / sr));
+    s.syncLg0 = float(std::log2(440.0 * std::exp2(3.0 / 12) / sr));  // key 72: 523.25 Hz
+    s.syncOct = at(kSyncOct, 192) / 192; s.syncKey = (at(kSyncKey, 0) - at(kSyncKey, 4)) / 4;  // the tables are straight lines
+    s.syncEgStep = (at(kSyncEg, 448) - at(kSyncEg, 64)) / 384; s.syncLfoStep = (at(kSyncLfo, 448) - at(kSyncLfo, 64)) / 384;
     lfoLaws(s.lfo[0], q[PitchLFOWave], q[PitchLFOSpeed], q[PitchLFOKeyOnReset], q[PitchLFOPhase], q[PitchLFODelayTime], q[PitchLFOFadeInTime], sr);
     lfoLaws(s.lfo[1], q[FilterCutoffLFOWave], q[FilterCutoffLFOSpeed], q[FilterCutoffLFOKeyOnReset], q[FilterCutoffLFOPhase], q[FilterCutoffLFODelayTime], q[FilterCutoffLFOFadeInTime], sr);
     lfoLaws(s.lfo[2], q[AmplitudeLFOWave], q[AmplitudeLFOSpeed], q[AmplitudeLFOKeyOnReset], q[AmplitudeLFOPhase], q[AmplitudeLFODelayTime], q[AmplitudeLFOFadeInTime], sr);
@@ -613,6 +628,9 @@ void applyLaws(Sound& s, const Patch& q, double sr) {
         case kDestUniSpread: if (s.unison > 1) aim(DUniSpread); break;
         case kDestMono: aim(DMono); break;
         case kDestPan: aim(DPan); break;
+        case kDestSync: for (int n = 0; n < 3; ++n) if (oscOn(n)) aim(Dest(DSync1 + n)); break;
+        case kDestSyncEg: for (int n = 0; n < 3; ++n) if (oscOn(n)) aim(Dest(DSyncEg1 + n)); break;
+        case kDestSyncLfo: for (int n = 0; n < 3; ++n) if (oscOn(n)) aim(Dest(DSyncLfo1 + n)); break;
         default: break;
         }
         if (s.targets == before) continue;
@@ -642,6 +660,9 @@ void applyLaws(Sound& s, const Patch& q, double sr) {
     const double ca = ia > 0 ? kSatAmpA2[ia] * g : 0;
     if (ia > 0) g *= std::pow(10.0, kSatAmpDb[ia] / 20);
     s.sat = c != 0 || ca != 0; s.satC = float(c / kSatUnit); s.satCa = float(ca / kSatUnit);
+    // the synced sound's high-pass (va-units-2026-12-14 S: the windowed slave's waveform at sync 4-64 fits within 1e-5 of its energy only
+    // through a first-order high-pass at 17 Hz, 16.8-17.5 at sync 4-12 and 64)
+    s.hpK = float(1 - std::exp(-2 * kPi * 17 / sr));
     s.satK = float(1 - std::exp(-2 * kPi * 5 / sr));  // shortcut: the 5 Hz corner of the DC removal is not measured (only that no DC remains)
     s.level = float(std::pow(10.0, db / 20) * g);
 }

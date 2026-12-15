@@ -48,3 +48,24 @@ constexpr Law kShortAttack{kShortAttackX, kShortAttackY, 9, 0, 96};
 constexpr float kPitchCentsX[] = {0, 80, 124, 294, 394, 454, 504};
 constexpr float kPitchCentsY[] = {0, 8, 30, 200, 400, 700, 1200};
 constexpr Law kPitchCents{kPitchCentsX, kPitchCentsY, 7, 0, 504};
+
+// Self sync (measurement run va-units-2026-12-14, outside this repository: sines and saws at keys 24-108, the slave's ratio fitted per
+// period through the window and the high-pass, or from harmonics 1-16 at high keys).
+// sync pitch -> the slave's octaves over its oscillator: 2^(S / 48) within 0.4 % at 4-64, exact at 96-192; measured 0..192
+constexpr float kSyncOctX[] = {0, 192};
+constexpr float kSyncOctY[] = {0, 4};
+constexpr Law kSyncOct{kSyncOctX, kSyncOctY, 2, 0, 192};
+// the oscillator's octaves over key 72 at octave 3 (523.25 Hz) -> the factor the whole sync pitch is scaled by (1 below); keys 72-108
+// and two octave shifts within 0.4 steps; measured 0..3
+constexpr float kSyncKeyX[] = {0, 4};
+constexpr float kSyncKeyY[] = {1, 0};
+constexpr Law kSyncKey{kSyncKeyX, kSyncKeyY, 2, 0, 3};
+// sync EG depth -> sync pitch steps at the oscillator EG's top: depths 192-448 at sustain 511 (448 at 256 and 128), box 129 within
+// 0.1 step; measured 192..448
+constexpr float kSyncEgX[] = {64, 448};
+constexpr float kSyncEgY[] = {-192, 192};
+constexpr Law kSyncEg{kSyncEgX, kSyncEgY, 2, 192, 448};
+// sync LFO depth -> sync pitch steps at the LFO's peak: 224 and 288 (+-15.85 for 16), 320, box 130 (+-48); measured 224..448
+constexpr float kSyncLfoX[] = {64, 448};
+constexpr float kSyncLfoY[] = {-96, 96};
+constexpr Law kSyncLfo{kSyncLfoX, kSyncLfoY, 2, 224, 448};
