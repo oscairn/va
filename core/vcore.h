@@ -161,7 +161,8 @@ private:
     uint32_t changes_ = 0;
     int interleave_ = 2;
     // each sound's own, so that its notes draw the same whatever other sounds play beside it (parts sharing an instance)
-    uint32_t rng_[kMaxSounds] = {0x9e3779b9u, 0x9e3779b9u, 0x9e3779b9u, 0x9e3779b9u, 0x9e3779b9u, 0x9e3779b9u, 0x9e3779b9u, 0x9e3779b9u};
+    static constexpr uint32_t kSeed = 0x9e3779b9u;
+    uint32_t rng_[kMaxSounds] = {kSeed, kSeed, kSeed, kSeed, kSeed, kSeed, kSeed, kSeed};
     static_assert(kMaxSounds == 8, "a seed for each sound above");
     float bend_[16] = {};
     float knob_[kMaxSounds][8] = {};

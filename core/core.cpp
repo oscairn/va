@@ -687,6 +687,7 @@ void Core::install(uint32_t i, const Sound& in) {
     for (float x : mod_[i]) m |= x != 0.f;
     live_[i] = m;
     requiet_[i] = true;
+    rng_[i] = kSeed;  // a loaded sound draws as a fresh instance's does, whatever it played before
 }
 
 // A 7-bit controller value v (0..127) as a box source (va-round5 C1: the mod wheel through a cutoff box lands on the static cutoff of
@@ -974,6 +975,7 @@ void Core::reset() {
     for (auto& b : bend_) b = 0;
     for (uint32_t si = 0; si < kMaxSounds; ++si) { nheld_[si] = 0; lastVoice_[si] = -1; lastKey_[si] = 0; }
     for (int ch = 0; ch < 16; ++ch) resetControllers(ch);
+    seed(kSeed);  // as a fresh instance
 }
 void Core::resetControllers(int ch) {
     if (ch < 0 || ch >= 16) return;

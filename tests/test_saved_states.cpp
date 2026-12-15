@@ -63,3 +63,52 @@ TEST(saved_states_of_every_published_version_open) {
     }
     CHECK(opened >= 3);
 }
+
+// A state loaded into an instance that has played sounds as a fresh instance given it (docs/plugin-porting.md): the sound's
+// random sequences start again, by the sound-contexts snapshot and by the CLAP state.
+TEST(a_loaded_state_sounds_as_a_fresh_instance) {
+    for (const auto& dir : std::filesystem::directory_iterator(VA_STATES_DIR)) {
+        if (!dir.is_directory()) continue;
+        for (const auto& s : kSaved) {
+            const std::string data = slurp(dir.path() / (std::string(s.name) + ".state"));
+            Inst fresh; Stream in; in.data = data;
+            if (!fresh.contexts->state->load(fresh.p, &in.in)) { ++g_failures; continue; }
+            const std::string clap = fresh.save();
+            fresh.clearAudio(); play(fresh); play(fresh);
+            for (int path = 0; path < 2; ++path) {
+                Inst used;
+                play(used); play(used);  // draws from its random sequences
+                Stream again; again.data = data;
+                if (path) used.p->reset(used.p);  // a host resets an instance it gives another state
+                CHECK(path ? used.load(clap) : used.contexts->state->load(used.p, &again.in));
+                used.clearAudio(); play(used); play(used);
+                CHECK(peak(fresh.L) > 1e-4f);
+                CHECK(used.L == fresh.L && used.R == fresh.R);
+            }
+        }
+    }
+}
+
+// The first render after loading a saved state is the one 0.11.8 gave (every version's states of one name are one sound): sixteen
+// samples of it, from that build, hold for a fresh instance and for one that has played (to a tolerance, as platforms round differently).
+TEST(first_render_after_loading_is_the_published_one) {
+    static const float kRef[3][16] = {
+        {-0.017657f, 0.042866f, -0.122545f, -0.060050f, -0.000418f, 0.061221f, 0.120923f, -0.043567f, 0.017290f, 0.078285f, -0.086585f, -0.026116f, 0.034941f, -0.129875f, -0.068428f, -0.008521f},
+        {-0.012774f, 0.031013f, -0.088660f, -0.043445f, -0.000302f, 0.044293f, 0.087487f, -0.031520f, 0.012509f, 0.056638f, -0.062643f, -0.018894f, 0.025279f, -0.093963f, -0.049507f, -0.006165f},
+        {0.071713f, -0.054485f, 0.001100f, 0.059009f, -0.058096f, 0.019301f, -0.010306f, -0.017542f, 0.052078f, -0.046895f, 0.011829f, 0.027576f, -0.037771f, 0.028721f, -0.016199f, -0.007643f}};
+    for (const auto& dir : std::filesystem::directory_iterator(VA_STATES_DIR)) {
+        if (!dir.is_directory()) continue;
+        for (int n = 0; n < 3; ++n) {
+            const std::string data = slurp(dir.path() / (std::string(kSaved[n].name) + ".state"));
+            for (int used = 0; used < 2; ++used) {
+                Inst a;
+                if (used) { play(a); play(a); }
+                Stream in; in.data = data;
+                CHECK(a.contexts->state->load(a.p, &in.in));
+                a.clearAudio(); play(a);
+                for (int k = 0; k < 16; ++k)
+                    if (a.L.size() < 9728 || std::fabs(a.L[300 + 600 * k] - kRef[n][k]) > 1e-3f) { std::printf("  %s %s (%s) sample %d\n", dir.path().string().c_str(), kSaved[n].name, used ? "used" : "fresh", k); ++g_failures; break; }
+            }
+        }
+    }
+}
