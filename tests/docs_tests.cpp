@@ -236,7 +236,7 @@ void layoutNamesRealParameters() {
         }
     }
     check(named == 2, "Layouts/va.json: format oscairn.layout, version 1");
-    check(pages == 6, "Layouts/va.json has " + std::to_string(pages) + " pages, expected 6");
+    check(pages == 8, "Layouts/va.json has " + std::to_string(pages) + " pages, expected 8");
 }
 
 }  // namespace
