@@ -94,3 +94,10 @@ constexpr float kNoiseHighY[] = {-120, -28.04f, -21.46f, -15.74f, -12.63f, -10.6
 constexpr Law kNoiseHigh{kNoiseToneX, kNoiseHighY, 25, 0, 127};
 constexpr float kNoiseCornerY[] = {170, 214, 214, 254, 319, 390, 464, 494, 633, 910, 1798, 7865, 7618, 13550, 14780, 17120, 421, 862, 1357, 1782, 2819, 3738, 5296, 6117, 6863};
 constexpr Law kNoiseCorner{kNoiseToneX, kNoiseCornerY, 25, 0, 127};
+
+// ring level -> the share of the product with oscillator 3's waveform (unit for a full-scale sine), the oscillator's own output keeping
+// 1 - it (measurement run va-units-2026-12-14: a sine at key 60 and a sine on oscillator 3 at 622 Hz; the carrier and both product lines
+// at 9 levels 16-255, within 0.03 dB of the line); measured 16..255
+constexpr float kRingX[] = {0, 255};
+constexpr float kRingY[] = {0, 1};
+constexpr Law kRing{kRingX, kRingY, 2, 16, 255};

@@ -10,6 +10,7 @@ constexpr int kSub = 16;
 // Band-limited oscillator tables: kLevels levels of kTabN samples (plus one guard sample each).
 constexpr int kTabN = 2048, kLevels = 41;
 constexpr float kTabPeak = 1.281f;  // the largest |sample| of any table (test_core checks it)
+constexpr float kSinePeak = 1.16628f;  // the sine table's peak (2 / pi x 1.832, laws.cpp): a ring modulator's unit
 // The table sets (laws.cpp bandTables): saw, square (width 0.5), triangle, saw 2, each kLevels levels; then the sine, one level.
 enum TabSet { TSaw, TSquare, TTriangle, TSaw2, TSine };  // control rate: at most this many frames between two control steps
 
@@ -40,14 +41,14 @@ struct Lfo {
 // Controller box destinations the core moves (an oscillator's own destination is one entry per oscillator).
 enum Dest : uint8_t { DPitchDepth1, DPitchDepth2, DOscLevel1, DOscLevel2, DCutoff, DFegDepth, DReso, DFegAttack, DFegDecay,
                       DFegRelease, DAmpAttack, DAmpDecay, DAmpRelease, DPitchDepth3, DCutoff2, DFegDepth2, DReso2,
-                      DPw1, DPw2, DLfoCutDepth, DLfoSpeed, DFreq1, DFreq2, DFreq3, DPorta, DPitch, DLfoAll, DAmpLfo, DUniDet, DUniSpread, DPan, DWave1, DWave2, DWave3, DMono, DSync1, DSync2, DSync3, DSyncEg1, DSyncEg2, DSyncEg3, DSyncLfo1, DSyncLfo2, DSyncLfo3, DFm1, DFm2, DNoise, DNoiseTone, kDests };  // DFreq, DPitch: cents, no patch parameter
+                      DPw1, DPw2, DLfoCutDepth, DLfoSpeed, DFreq1, DFreq2, DFreq3, DPorta, DPitch, DLfoAll, DAmpLfo, DUniDet, DUniSpread, DPan, DWave1, DWave2, DWave3, DMono, DSync1, DSync2, DSync3, DSyncEg1, DSyncEg2, DSyncEg3, DSyncLfo1, DSyncLfo2, DSyncLfo3, DFm1, DFm2, DNoise, DNoiseTone, DRing1, DRing2, kDests };  // DFreq, DPitch: cents, no patch parameter
 // Box sources: the reference's numbers 0-17 (0 pitch bend, 1 mod wheel, 2 aftertouch, 3-4 foot controllers, 5 foot switch,
 // 6 ribbon, 7 breath, 8-15 knobs 1-8, 16-17 switches 1-2); a channel keeps kSources values.
 constexpr int kSources = 18;
 // The reference's destination numbers the core takes.
 constexpr int kDestPitchDepth = 124, kDestOscLevel = 136, kDestFegAttack = 139, kDestFegDecay = 140, kDestFegRelease = 141,
               kDestCutoff = 142, kDestFegDepth = 143, kDestReso = 145, kDestAmpAttack = 147, kDestAmpDecay = 148, kDestAmpRelease = 149,
-              kDestFreq = 123, kDestPw = 125, kDestLfoCutDepth = 144, kDestPitchLfoSpeed = 401, kDestWave = 122, kDestPorta = 52, kDestPitch = 54, kDestLfoAll = 119, kDestAmpLfo = 150, kDestUniDet = 375, kDestUniSpread = 376, kDestMono = 53, kDestPan = 118, kDestSync = 128, kDestSyncEg = 129, kDestSyncLfo = 130, kDestFm = 134, kDestNoiseTone = 137, kDestNoise = 138;
+              kDestFreq = 123, kDestPw = 125, kDestLfoCutDepth = 144, kDestPitchLfoSpeed = 401, kDestWave = 122, kDestPorta = 52, kDestPitch = 54, kDestLfoAll = 119, kDestAmpLfo = 150, kDestUniDet = 375, kDestUniSpread = 376, kDestMono = 53, kDestPan = 118, kDestSync = 128, kDestSyncEg = 129, kDestSyncLfo = 130, kDestFm = 134, kDestRing = 135, kDestNoiseTone = 137, kDestNoise = 138;
 struct DestDef { int16_t span, lo, hi; };
 extern const DestDef kDestDefs[kDests];
 // An oscillator's table set for a wave (raw 0-4); the pulse reads the square's set (width 0.5) or, any other width, the saw's twice.
@@ -68,7 +69,7 @@ enum TauKind { TAttack, TAmpDecay, TAmpRelease, TFegDecay, TFegRelease, kTaus };
 constexpr int kHpN = 182;
 constexpr float kTopSemi = 173.2756f;
 constexpr int kFilterTypes = 9;  // thru, LPF24, LPF18, LPF12, LPF6, HPF24, HPF18, HPF12, HPF6 (the band-passes are not built)
-struct LawTables { float cutSemi[1024], hpGain[4][kHpN], pitchSemi[495], oscLevel[512], resGain[256], invTau[kTaus][256], lfoHz[416], portaRate[128], lfoAmp[256], panFar[65], fmIdx[256], noiseLevel[512], noiseLow[128], noiseHigh[128], noiseCorner[128]; };
+struct LawTables { float cutSemi[1024], hpGain[4][kHpN], pitchSemi[495], oscLevel[512], resGain[256], invTau[kTaus][256], lfoHz[416], portaRate[128], lfoAmp[256], panFar[65], fmIdx[256], ringMix[256], noiseLevel[512], noiseLow[128], noiseHigh[128], noiseCorner[128]; };
 const LawTables& lawTables();
 
 struct Kernel;  // core.cpp

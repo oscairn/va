@@ -141,6 +141,11 @@ oscillator's loop chosen once a step, the slave's phase and window per sample, t
 oscillator, the oscillator LFO's 0.42k). Every earlier plan renders bit for bit as on main. `core.cpp` text 303,876 bytes (main
 264,892: +39 KB, the four sync kernels and their control steps). No table bytes added.
 
+**Ring** (after 0.11.8; va-units-2026-12-14): 1 held 45,383, 8 held 91,007 (main 90,702: +0.3 %), the pattern 54,270; hosted 8 held
+93,121. Ring shares FM's modulated read (one multiply-add a sample more): plan 21 (probe A, oscillator 1 at ring 128 from a sine on
+oscillator 3 at level 0) 118,313 a block, **14.8k a voice**, as plan 19 (FM, 118,297); plans 17 / 18 / 20 at the same run 110,760 /
+119,149 (14.9k a voice) / 106,505. `core.cpp` text 311,272 bytes.
+
 **Noise** (after 0.11.8; va-units-2026-12-14): 1 held 45,332, 8 held 90,956 (main 90,702: +0.3 %), the pattern 54,217; hosted 8 held
 93,061. A sound with noise runs the sync kernels and a noise stage (a vector xorshift, the shelf's one-pole and two multiply-adds a
 sample): plan 20 (probe A with noise at 300, tone 40) 106,982 a block, **13.4k a voice**, +2.0k over probe A (`estimateCost`: the kernels

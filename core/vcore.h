@@ -59,6 +59,7 @@ struct PlanDesc {
     bool sync[3];            // the oscillator is synced (its sync pitch, EG or LFO depth, or a box on it): the sync kernels
     bool oscEg[3];           // its own EG runs (it moves the sync pitch)
     bool fm[2];              // oscillators 1-2: phase modulated by oscillator 3 (its FM level, or a box on it)
+    bool ring[2];            // oscillators 1-2: ring modulated by oscillator 3 (its ring level, or a box on it)
     bool mod3;               // oscillator 3 runs as a modulator (at any out level)
     bool noise;              // the noise generator sounds (its level, or a box on it)
     uint8_t filter[2];       // each filter's type (Filter1FilterType's numbers; 0 thru: no stage; the band-passes are not built)

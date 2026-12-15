@@ -133,7 +133,7 @@ static void testCoverage() {
     CHECK(notCovered(p, g, 64) == 1 && g[0].param == Box3ControllerSetDestination);
     // classified: an effect's parameter or a send is the host's; a box on a unit out of scope says so
     for (int d : {1, 34, 50, 51, 356, 369}) { p.set(Box3ControllerSetDestination, d); CHECK(notCovered(p, g, 64) == 1 && std::strstr(g[0].why, "the host's")); }
-    for (int d : {131, 135, 406}) { p.set(Box3ControllerSetDestination, d); CHECK(notCovered(p, g, 64) == 1 && std::strstr(g[0].why, "out of scope")); }
+    for (int d : {131, 406}) { p.set(Box3ControllerSetDestination, d); CHECK(notCovered(p, g, 64) == 1 && std::strstr(g[0].why, "out of scope")); }
     p.set(Box3ControllerSetRatio, 128);  // ratio 0 drives nothing, whatever the destination
     CHECK(notCovered(p, g, 64) == 0);
     CHECK(keySounds(probeA(), 84, 100) && keySounds(probeA(), 96, 1) && !keySounds(probeA(), 60, 100) && !keySounds(probeA(), 97, 100));
@@ -1492,8 +1492,31 @@ static void testNoise() {
     CHECK(notCovered(p, g, 64) == 1 && g[0].param == NoiseGeneratorOutLevelVelocitySensitivity);
 }
 
+// Ring against the reference (va-units-2026-12-14 V: a sine on oscillator 1 at key 60, oscillator 3 a sine at 622.3 Hz at level 0): the
+// carrier and the two product lines re the plain carrier, dB, at levels 16, 128, 192, 255; with sync 64 on the same oscillator (W: the
+// lines within 0.05 dB). Coverage: ring is played on oscillators 1-2.
+static void testRing() {
+    const std::string mod = "Osc3OscillatorWave=4 Osc3OscillatorOctave=4 Osc3OscillatorPitch=848 ";
+    const double fc = 440 * std::exp2(-9 / 12.0) / 44100, fm = fc * 2 * std::exp2(3 / 12.0);
+    std::vector<float> L, R;
+    renderSine("", 60, L, R, 44100);
+    const double base = dftDb(L, 22050, 22050, fc);
+    const struct { int level; double c, sum; } cases[] = {{16, -0.57, -30.06}, {128, -6.06, -12.00}, {192, -12.15, -8.47}, {255, -126, -6.01}};
+    for (const auto& c : cases) {
+        renderSine((mod + "Osc1OscillatorRingLevel=" + std::to_string(c.level)).c_str(), 60, L, R, 44100);
+        const double car = dftDb(L, 22050, 22050, fc) - base, sum = dftDb(L, 22050, 22050, fc + fm) - base, dif = dftDb(L, 22050, 22050, fm - fc) - base;
+        std::printf("ring %d: carrier %+.2f, product lines %+.2f / %+.2f dB (reference %+.2f, %+.2f)\n", c.level, car, sum, dif, c.c, c.sum);
+        CHECK((c.c < -100 ? car < -80 : std::fabs(car - c.c) < 0.1) && std::fabs(sum - c.sum) < 0.1 && std::fabs(dif - c.sum) < 0.1);
+    }
+    Gap g[64];
+    Patch p = plain(); p.set(Osc1OscillatorRingLevel, 100); p.set(Osc2OscillatorRingLevel, 255); p.set(Osc1OscillatorSelfSyncPitch, 64);
+    CHECK(notCovered(p, g, 64) == 0 && describe(p).ring[0] && describe(p).ring[1] && describe(p).mod3);
+    p.set(Osc3OscillatorRingLevel, 10); p.set(Osc3OscillatorOutLevel, 300);  // reported where oscillator 3 sounds
+    CHECK(notCovered(p, g, 64) == 1 && g[0].param == Osc3OscillatorRingLevel);
+}
+
 int main() {
-    testText(); testCoverage(); testCutoffAgainstReference(); testFilterTypes(); testCalibration(); testOscLevel(); testAlias(); testReleaseThreshold(); testQuietEnd(); testLongSegment(); testBoxLaw(); testPitchDepthKnots(); testCurves();testFegDepthZero(); testTimeLaws(); testDrift(); testInterleaveIdentical(); testVoiceLifetime(); testPitchLfo(); testBoxDestinations(); testAgeing(); testPressureSource(); testWaveBox(); testWaves(); testSaturators(); testVelocitySensitivity(); testPanBox(); testKeyFollow(); testOutLevel(); testPortamento(); testPortamentoBox(); testMonoAndSingle(); testUnison(); testUnisonNotes(); testStatistics(); testSync(); testFm(); testNoise();
+    testText(); testCoverage(); testCutoffAgainstReference(); testFilterTypes(); testCalibration(); testOscLevel(); testAlias(); testReleaseThreshold(); testQuietEnd(); testLongSegment(); testBoxLaw(); testPitchDepthKnots(); testCurves();testFegDepthZero(); testTimeLaws(); testDrift(); testInterleaveIdentical(); testVoiceLifetime(); testPitchLfo(); testBoxDestinations(); testAgeing(); testPressureSource(); testWaveBox(); testWaves(); testSaturators(); testVelocitySensitivity(); testPanBox(); testKeyFollow(); testOutLevel(); testPortamento(); testPortamentoBox(); testMonoAndSingle(); testUnison(); testUnisonNotes(); testStatistics(); testSync(); testFm(); testNoise(); testRing();
     std::printf("%s: %d failure(s)\n", failures ? "FAILED" : "ok", failures);
     return failures ? 1 : 0;
 }
