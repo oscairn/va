@@ -21,8 +21,9 @@ it. New parameters go at the end.
 - The CLAP `module` string of every parameter is empty (`paramInfo` leaves it zeroed). The grouping a
   user sees comes from the `oscairn.ui` hints (`paramHint`), not from the parameter list.
 - A value event is clamped to the range and rounded for a stepped parameter (`clampParam`); a value
-  outside the range cannot reach the engine. `paramText` shows a stepped or destination parameter as
-  an integer and the others with three decimals; `paramFromText` reads a decimal.
+  outside the range cannot reach the engine. `paramText` shows the oscillator waves (Saw, Saw 2, Square, Triangle, Sine), the switches (Off, On),
+  Mono/Poly and the Output Bus (Main, Bus 1 to 8) by name, any other stepped or destination parameter as
+  an integer and the others with three decimals; `paramFromText` reads a name (any case) or a decimal.
 - The shell's values (ids 0-13), the raw patch and the Output Bus are saved (`oscairn-va-state 5`,
   `oscairn-va-contexts/5`); ids 38-39 are performance controllers and are not saved. A state 4 (no
   Output Bus) still loads, on Main; older formats are not read (`kStateHeader4`, `src/plugin.cpp`).

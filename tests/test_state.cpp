@@ -30,6 +30,27 @@ TEST(parameter_metadata) {
     CHECK(!a.params->get_info(a.p, n, &none));
 }
 
+TEST(named_choices_show_and_read_their_names) {
+    Inst a;
+    const uint32_t ids[] = {12, 13, 39, 40, 41, 42, 44, 50};
+    for (uint32_t id : ids) {
+        clap_param_info_t info{};
+        CHECK(a.params->get_info(a.p, id, &info));
+        for (int v = int(info.min_value); v <= int(info.max_value); ++v) {
+            char text[64] = {};
+            double back = -9;
+            CHECK(a.params->value_to_text(a.p, id, v, text, sizeof text));
+            CHECK(text[0] && (text[0] < '0' || text[0] > '9'));  // a name, not a number
+            CHECK(a.params->text_to_value(a.p, id, text, &back) && back == v);
+            char num[8];
+            std::snprintf(num, sizeof num, "%d", v);
+            CHECK(a.params->text_to_value(a.p, id, num, &back) && back == v);  // plain numbers still read
+        }
+    }
+    char text[64] = {};
+    CHECK(a.params->value_to_text(a.p, 40, 4, text, sizeof text) && std::string(text) == "Sine");
+}
+
 TEST(parameter_events_change_values_and_sound) {
     Inst a;
     a.block(128, {on(0, 1, 0, 60, 1.0)});
