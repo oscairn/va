@@ -33,4 +33,7 @@ cmake --build "$build" --parallel --config Release
 clap=$build/$CLAP_TARGET.clap
 [ -f "$clap" ] || clap=$build/Release/$CLAP_TARGET.clap  # multi-config generators (Visual Studio)
 cp "$clap" "$out/$NAME-$platform.clap"
+# The plugin's layout files go in a Layouts folder beside its build file (oscairn docs/layout-file.md).
+mkdir -p "$out/Layouts"
+cp Layouts/*.json "$out/Layouts/"
 echo "build.sh: built $out/$NAME-$platform.clap"

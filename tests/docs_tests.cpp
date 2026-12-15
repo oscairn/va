@@ -9,7 +9,8 @@
 //     sentence (full stop at the end, brackets and code spans closed);
 //   - the counts docs/models.md gives of the raw parameters the CLAP parameters expose;
 //   - every named law table of core/laws.inc and core/filters.inc has a row in docs/models.md;
-//   - the raw parameter count of core/params.inc is the count docs/models.md states.
+//   - the raw parameter count of core/params.inc is the count docs/models.md states;
+//   - Layouts/va.json is a version 1 oscairn.layout and every parameter id it names is a parameter.
 // Not checked: the rest of the "Unit / value labels" and "What it does" columns, the law tables'
 // measured ranges, and the raw parameters' ranges and defaults (free text in the docs;
 // core/params.inc is the source of every raw range and default).
@@ -218,11 +219,32 @@ void modelsMatchTheCode() {
     check(isNumber(rawCount) && number(rawCount) == double(raw.size()), "docs/models.md says core/params.inc has " + rawCount + " entries, the file has " + std::to_string(raw.size()));
 }
 
+// Layouts/va.json: the host's format and version, and every parameter a page names is one kParams has.
+void layoutNamesRealParameters() {
+    const std::string text = readFile(std::string(VA_SOURCE_DIR) + "/Layouts/va.json");
+    std::istringstream in(text);
+    std::string line;
+    int named = 0, pages = 0;
+    while (std::getline(in, line)) {
+        line = trim(line);
+        if (line == "\"format\": \"oscairn.layout\",") ++named;
+        if (line == "\"version\": 1,") ++named;
+        if (line.rfind("\"id\": \"", 0) == 0) ++pages;
+        else if (line.rfind("\"id\": ", 0) == 0) {
+            const long id = std::strtol(line.c_str() + 6, nullptr, 10);
+            check(id >= 0 && id < long(kParamCount), "Layouts/va.json names parameter " + std::to_string(id) + ", which is not a parameter");
+        }
+    }
+    check(named == 2, "Layouts/va.json: format oscairn.layout, version 1");
+    check(pages == 6, "Layouts/va.json has " + std::to_string(pages) + " pages, expected 6");
+}
+
 }  // namespace
 
 int main() {
     parametersMatchTheCode();
     modelsMatchTheCode();
+    layoutNamesRealParameters();
     std::printf("%d checks failed\n", failures);
     return failures ? 1 : 0;
 }
