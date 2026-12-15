@@ -63,3 +63,28 @@ TEST(saved_states_of_every_published_version_open) {
     }
     CHECK(opened >= 3);
 }
+
+// A state loaded into an instance that has played sounds as a fresh instance given it (docs/plugin-porting.md): the sound's
+// random sequences start again, by the sound-contexts snapshot and by the CLAP state.
+TEST(a_loaded_state_sounds_as_a_fresh_instance) {
+    for (const auto& dir : std::filesystem::directory_iterator(VA_STATES_DIR)) {
+        if (!dir.is_directory()) continue;
+        for (const auto& s : kSaved) {
+            const std::string data = slurp(dir.path() / (std::string(s.name) + ".state"));
+            Inst fresh; Stream in; in.data = data;
+            if (!fresh.contexts->state->load(fresh.p, &in.in)) { ++g_failures; continue; }
+            const std::string clap = fresh.save();
+            fresh.clearAudio(); play(fresh); play(fresh);
+            for (int path = 0; path < 2; ++path) {
+                Inst used;
+                play(used); play(used);  // draws from its random sequences
+                Stream again; again.data = data;
+                if (path) used.p->reset(used.p);  // a host resets an instance it gives another state
+                CHECK(path ? used.load(clap) : used.contexts->state->load(used.p, &again.in));
+                used.clearAudio(); play(used); play(used);
+                CHECK(peak(fresh.L) > 1e-4f);
+                CHECK(used.L == fresh.L && used.R == fresh.R);
+            }
+        }
+    }
+}
