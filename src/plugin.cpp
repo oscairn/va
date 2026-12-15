@@ -11,11 +11,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <iomanip>
 #include <memory>
 #include <sstream>
+#include <vector>
 
 #include "engine.h"
 #include "identity.h"
@@ -642,13 +644,32 @@ struct Plugin : oscairn::contexts::Engine<Plugin, Voice, Patch, kContexts, kVoic
         *v = self(p).values[id].load(std::memory_order_relaxed);
         return true;
     }
+    // The stepped parameters whose values are named choices: the text is the name (a host list shows names, not 0..4).
+    static std::vector<const char*> choiceNames(clap_id id) {
+        static const char* const waves[] = {"Saw", "Saw 2", "Square", "Triangle", "Sine"}, *const onOff[] = {"Off", "On"}, *const monoPoly[] = {"Mono", "Poly"},
+                                 *const buses[] = {"Main", "Bus 1", "Bus 2", "Bus 3", "Bus 4", "Bus 5", "Bus 6", "Bus 7", "Bus 8"};
+        if (id >= kWave1 && id <= kWave3) return {std::begin(waves), std::end(waves)};
+        if (id == kSwitch1 || id == kSwitch2 || id == kFootSwitch) return {std::begin(onOff), std::end(onOff)};
+        if (id == kMono) return {std::begin(monoPoly), std::end(monoPoly)};
+        if (id == kBus) return {std::begin(buses), std::end(buses)};
+        return {};
+    }
     static bool paramText(const clap_plugin_t*, clap_id id, double v, char* out, uint32_t n) {
         if (id >= kParamCount) return false;
-        std::snprintf(out, n, kParams[id].stepped || destOf(id) >= 0 ? "%.0f" : "%.3f", v);
+        const auto names = choiceNames(id);
+        const long k = std::lround(v);
+        if (k >= 0 && k < long(names.size())) std::snprintf(out, n, "%s", names[k]);
+        else std::snprintf(out, n, kParams[id].stepped || destOf(id) >= 0 ? "%.0f" : "%.3f", v);
         return true;
     }
     static bool paramFromText(const clap_plugin_t*, clap_id id, const char* text, double* v) {
         if (id >= kParamCount) return false;
+        const auto names = choiceNames(id);
+        for (size_t k = 0; k < names.size(); ++k) {
+            const char *a = text, *b = names[k];
+            while (*a && *b && std::tolower((unsigned char)*a) == std::tolower((unsigned char)*b)) ++a, ++b;
+            if (!*a && !*b) { *v = double(k); return true; }
+        }
         char* end = nullptr; *v = std::strtod(text, &end);
         return end != text;
     }
