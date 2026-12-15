@@ -17,7 +17,7 @@ it. New parameters go at the end.
 - Every parameter is automatable (`CLAP_PARAM_IS_AUTOMATABLE`). A stepped parameter also carries
   `CLAP_PARAM_IS_STEPPED` and takes whole numbers (`paramInfo`, `src/plugin.cpp`).
 - A parameter whose `destOf` is not -1 also carries `CLAP_PARAM_IS_MODULATABLE` (ids 14-37, 40-43,
-  45-51): a `CLAP_EVENT_PARAM_MOD` adds raw steps to the destination together with its boxes.
+  45-66): a `CLAP_EVENT_PARAM_MOD` adds raw steps to the destination together with its boxes.
 - The CLAP `module` string of every parameter is empty (`paramInfo` leaves it zeroed). The grouping a
   user sees comes from the `oscairn.ui` hints (`paramHint`), not from the parameter list.
 - A value event is clamped to the range and rounded for a stepped parameter (`clampParam`); a value
@@ -89,6 +89,21 @@ model. See [models.md](models.md).
 | 49 | Unison Spread | none | 0 | 15 | 0 | yes | raw steps of `UnisonSpread` | none | No | Controller box destination: the unison spread. |
 | 50 | Mono/Poly | none | 0 | 1 | 1 | yes | 0 mono, 1 poly (`PartMonoPolyMode`) | none | No | Controller box destination: mono/poly (a box sum past half a full box either way switches it, not exactly half; read at each note-on). |
 | 51 | Balance | none | -64 | 64 | 0 | no | the pan box's steps, -64 to 64 | none | No | Controller box destination: the pan box's steps, a balance (the near side at its level, the far side down by a measured table, silent from 63; with the sound's own pan; not saved with the patch). |
+| 52 | Osc 1 Sync Pitch | none | 0 | 192 | 0 | no | raw steps of `Osc1OscillatorSelfSyncPitch` | none | No | Controller box destination: oscillator 1's sync pitch (0 no sync; the slave at 2^(raw / 48) times the oscillator's frequency). |
+| 53 | Osc 2 Sync Pitch | none | 0 | 192 | 0 | no | raw steps of `Osc2OscillatorSelfSyncPitch` | none | No | Controller box destination: oscillator 2's sync pitch. |
+| 54 | Osc 3 Sync Pitch | none | 0 | 192 | 0 | no | raw steps of `Osc3OscillatorSelfSyncPitch` | none | No | Controller box destination: oscillator 3's sync pitch. |
+| 55 | Osc 1 Sync EG Depth | none | 64 | 448 | 256 | no | raw steps of `Osc1OscillatorSelfSyncEGDepth` | none | No | Controller box destination: oscillator 1's sync EG depth (depth - 256 steps of the sync pitch at the oscillator EG's top). |
+| 56 | Osc 2 Sync EG Depth | none | 64 | 448 | 256 | no | raw steps of `Osc2OscillatorSelfSyncEGDepth` | none | No | Controller box destination: oscillator 2's sync EG depth. |
+| 57 | Osc 3 Sync EG Depth | none | 64 | 448 | 256 | no | raw steps of `Osc3OscillatorSelfSyncEGDepth` | none | No | Controller box destination: oscillator 3's sync EG depth. |
+| 58 | Osc 1 Sync LFO Depth | none | 64 | 448 | 256 | no | raw steps of `Osc1OscillatorSelfSyncLFODepth` | none | No | Controller box destination: oscillator 1's sync LFO depth ((depth - 256) / 2 steps of the sync pitch at the LFO's peak). |
+| 59 | Osc 2 Sync LFO Depth | none | 64 | 448 | 256 | no | raw steps of `Osc2OscillatorSelfSyncLFODepth` | none | No | Controller box destination: oscillator 2's sync LFO depth. |
+| 60 | Osc 3 Sync LFO Depth | none | 64 | 448 | 256 | no | raw steps of `Osc3OscillatorSelfSyncLFODepth` | none | No | Controller box destination: oscillator 3's sync LFO depth; oscillator 3 has no LFO here, so it moves nothing. |
+| 61 | Osc 1 FM Level | none | 0 | 255 | 0 | no | raw steps of `Osc1OscillatorFMLevel` | none | No | Controller box destination: oscillator 1's FM level (oscillator 3's waveform modulates its phase, an index by the measured table). |
+| 62 | Osc 2 FM Level | none | 0 | 255 | 0 | no | raw steps of `Osc2OscillatorFMLevel` | none | No | Controller box destination: oscillator 2's FM level. |
+| 63 | Noise Level | none | 0 | 511 | 0 | no | raw steps of `NoiseGeneratorOutLevel` | none | No | Controller box destination: the noise generator's out level (a sound whose patch has no noise and no box on it plays without it). |
+| 64 | Noise Tone | none | 0 | 127 | 64 | no | raw steps of `NoiseGeneratorTone` | none | No | Controller box destination: the noise generator's tone (a first-order shelf, darker under 64, brighter over it). |
+| 65 | Osc 1 Ring Level | none | 0 | 255 | 0 | no | raw steps of `Osc1OscillatorRingLevel` | none | No | Controller box destination: oscillator 1's ring level (its output crossfaded with its product with oscillator 3's waveform). |
+| 66 | Osc 2 Ring Level | none | 0 | 255 | 0 | no | raw steps of `Osc2OscillatorRingLevel` | none | No | Controller box destination: oscillator 2's ring level. |
 
 The knobs, the ribbon and the switches are what the reference's controller boxes read (box sources 8-15 = knobs 1-8). A change takes
 effect at the next control step of the core (at most 16 frames). Whatever the boxes add, the cutoff stops at the
@@ -101,7 +116,7 @@ values are ids 0-13, then the raw patch, then the Output Bus; a state 4 still lo
 not read). A host never passes the ribbon's or the switches' MIDI controllers
 (CC 16, 86, 87) to a plugin, so they are parameters, as the knobs.
 
-## Controller box destinations (ids 14-37, 40-43, 45-51)
+## Controller box destinations (ids 14-37, 40-43, 45-66)
 
 Every destination the core's boxes move is also a parameter, flagged `CLAP_PARAM_IS_MODULATABLE`, so that a converter can map a
 plain source-to-destination box onto the host's control tree with a host-side curve instead of an in-engine box. Its value is
@@ -137,6 +152,13 @@ the sound slot until the host changes it; a modulation for one note (a note id o
 | 48, 49 | Unison Detune, Unison Spread | `UnisonDetune`, `UnisonSpread` (sounding notes follow; with unison off nothing moves) | 0-15 | 16 |
 | 50 | Mono/Poly | `PartMonoPolyMode` (0 mono, 1 poly; a box sum past half a full box either way switches it, not exactly half; read at each note-on, so sounding notes keep the mode they started in) | 0-1 | 1 |
 | 51 | Balance | none: the pan box's steps, a balance: the near side at its level, the far side (left for a positive value) down by a measured table, silent from 63; with the sound's own pan; not saved with the patch | -64..64 | 128 |
+| 52-54 | Osc 1-3 Sync Pitch | `Osc1OscillatorSelfSyncPitch`, `Osc2...`, `Osc3...` (0 no sync; a sound whose patch has no sync on that oscillator and no box on its sync pitch plays without it: the plan is chosen at load) | 0-192 | 192 |
+| 55-57 | Osc 1-3 Sync EG Depth | `Osc1OscillatorSelfSyncEGDepth`, `Osc2...`, `Osc3...` (depth - 256 steps of the sync pitch at the oscillator EG's top) | 64-448 | 192 |
+| 58-60 | Osc 1-3 Sync LFO Depth | `Osc1OscillatorSelfSyncLFODepth`, `Osc2...`, `Osc3...` ((depth - 256) / 2 steps of the sync pitch at the LFO's peak; oscillator 3 has no LFO here) | 64-448 | 192 |
+| 61, 62 | Osc 1 / Osc 2 FM Level | `Osc1OscillatorFMLevel`, `Osc2...` (oscillator 3's waveform modulates the oscillator's phase; a sound with no FM on either oscillator and no box on it plays without it: the plan is chosen at load) | 0-255 | 255 |
+| 63 | Noise Level | `NoiseGeneratorOutLevel` (a sound with no noise and no box on its level plays without it: the plan is chosen at load) | 0-511 | 511 |
+| 64 | Noise Tone | `NoiseGeneratorTone` | 0-127 | 127 |
+| 65, 66 | Osc 1 / Osc 2 Ring Level | `Osc1OscillatorRingLevel`, `Osc2...` (the output crossfaded with its product with oscillator 3's waveform; a sound with no ring and no box on it plays without it) | 0-255 | 255 |
 
 For a linear box (curve Standard 5) both paths give the same result: the ABI test plays the mod wheel at 127 through a box of
 ratio +8 on the cutoff and a modulation of 127.875 steps, bit for bit the same. In-engine boxes stay for what a host curve does

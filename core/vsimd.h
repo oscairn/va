@@ -63,6 +63,13 @@ VC_INLINE void gather2(const float* t, vf i, vf& lo, vf& hi) {
     const float32x4x2_t u = vuzpq_f32(vcombine_f32(a, b), vcombine_f32(c, d));
     lo.v = u.val[0]; hi.v = u.val[1];
 }
+// W uniform values in [-1, 1) from W xorshift states (advanced in place)
+VC_INLINE vf uniformStep(uint32_t* s) {
+    uint32x4_t x = vld1q_u32(s);
+    x = veorq_u32(x, vshlq_n_u32(x, 13)); x = veorq_u32(x, vshrq_n_u32(x, 17)); x = veorq_u32(x, vshlq_n_u32(x, 5));
+    vst1q_u32(s, x);
+    return {vsubq_f32(vmulq_n_f32(vcvtq_f32_u32(vshrq_n_u32(x, 8)), 2.f / 16777216.f), vdupq_n_f32(1.f))};
+}
 #elif VC_SSE2
 constexpr int W = 4;
 struct vf { __m128 v; };
@@ -97,6 +104,12 @@ VC_INLINE void gather2(const float* t, vf i, vf& lo, vf& hi) {
     const __m128 cd = _mm_loadh_pi(_mm_loadl_pi(_mm_setzero_ps(), reinterpret_cast<const __m64*>(t + n[2])), reinterpret_cast<const __m64*>(t + n[3]));
     lo.v = _mm_shuffle_ps(ab, cd, _MM_SHUFFLE(2, 0, 2, 0)); hi.v = _mm_shuffle_ps(ab, cd, _MM_SHUFFLE(3, 1, 3, 1));
 }
+VC_INLINE vf uniformStep(uint32_t* s) {
+    __m128i x = _mm_loadu_si128(reinterpret_cast<const __m128i*>(s));
+    x = _mm_xor_si128(x, _mm_slli_epi32(x, 13)); x = _mm_xor_si128(x, _mm_srli_epi32(x, 17)); x = _mm_xor_si128(x, _mm_slli_epi32(x, 5));
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(s), x);
+    return {_mm_sub_ps(_mm_mul_ps(_mm_cvtepi32_ps(_mm_srli_epi32(x, 8)), _mm_set1_ps(2.f / 16777216.f)), _mm_set1_ps(1.f))};
+}
 #else
 constexpr int W = 1;
 struct vf { float v; };
@@ -122,6 +135,7 @@ VC_INLINE vf ldexpi(vf a, vf n) {
 }
 VC_INLINE float hsum(vf a) { return a.v; }
 VC_INLINE void gather2(const float* t, vf i, vf& lo, vf& hi) { const int32_t n = int32_t(i.v); lo.v = t[n]; hi.v = t[n + 1]; }
+VC_INLINE vf uniformStep(uint32_t* s) { uint32_t x = *s; x ^= x << 13; x ^= x >> 17; x ^= x << 5; *s = x; return {float(x >> 8) * (2.f / 16777216.f) - 1.f}; }
 #endif
 
 #if VC_NEON

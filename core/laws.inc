@@ -48,3 +48,56 @@ constexpr Law kShortAttack{kShortAttackX, kShortAttackY, 9, 0, 96};
 constexpr float kPitchCentsX[] = {0, 80, 124, 294, 394, 454, 504};
 constexpr float kPitchCentsY[] = {0, 8, 30, 200, 400, 700, 1200};
 constexpr Law kPitchCents{kPitchCentsX, kPitchCentsY, 7, 0, 504};
+
+// Self sync (measurement run va-units-2026-12-14, outside this repository: sines and saws at keys 24-108, the slave's ratio fitted per
+// period through the window and the high-pass, or from harmonics 1-16 at high keys).
+// sync pitch -> the slave's octaves over its oscillator: 2^(S / 48) within 0.4 % at 4-64, exact at 96-192; measured 0..192
+constexpr float kSyncOctX[] = {0, 192};
+constexpr float kSyncOctY[] = {0, 4};
+constexpr Law kSyncOct{kSyncOctX, kSyncOctY, 2, 0, 192};
+// the oscillator's octaves over key 72 at octave 3 (523.25 Hz) -> the factor the whole sync pitch is scaled by (1 below); keys 72-108
+// and two octave shifts within 0.4 steps; measured 0..3
+constexpr float kSyncKeyX[] = {0, 4};
+constexpr float kSyncKeyY[] = {1, 0};
+constexpr Law kSyncKey{kSyncKeyX, kSyncKeyY, 2, 0, 3};
+// sync EG depth -> sync pitch steps at the oscillator EG's top: depths 192-448 at sustain 511 (448 at 256 and 128), box 129 within
+// 0.1 step; measured 192..448
+constexpr float kSyncEgX[] = {64, 448};
+constexpr float kSyncEgY[] = {-192, 192};
+constexpr Law kSyncEg{kSyncEgX, kSyncEgY, 2, 192, 448};
+// sync LFO depth -> sync pitch steps at the LFO's peak: 224 and 288 (+-15.85 for 16), 320, box 130 (+-48); measured 224..448
+constexpr float kSyncLfoX[] = {64, 448};
+constexpr float kSyncLfoY[] = {-96, 96};
+constexpr Law kSyncLfo{kSyncLfoX, kSyncLfoY, 2, 224, 448};
+
+// FM level -> log2 of the phase modulation index (radians, a sine modulator at full scale) that oscillator 3's waveform drives oscillator
+// 1 or 2's phase with (measurement run va-units-2026-12-14: a sine carrier at key 60 and a sine modulator at 622 Hz, the index from the
+// first sidebands or a Bessel fit; the same with the modulator at 156 and 1245 Hz, at keys 36 and 84 and on oscillator 2: phase
+// modulation, key independent); under 8 the index falls linearly to 0 at 4 (4: under the readings' floor, 1e-6); measured 8..255
+constexpr float kFmIndexX[] = {8, 16, 24, 32, 48, 64, 80, 96, 128, 160, 192, 224, 255};
+constexpr float kFmIndexY[] = {-11.347f, -9.761f, -8.762f, -8.025f, -6.762f, -5.823f, -5.043f, -4.259f, -2.699f, -1.145f, 0.407f, 1.959f, 3.464f};
+constexpr Law kFmIndex{kFmIndexX, kFmIndexY, 13, 8, 255};
+
+// Noise (measurement run va-units-2026-12-14: oscillators off, filters thru; Welch spectra of 2.2 s, RMS). Out level -> dB re 511
+// (40 log10(level / 511) within 0.03 dB at every reading); under 8 linear in amplitude to 0; measured 8..511
+constexpr float kNoiseLevelX[] = {8, 16, 32, 64, 96, 128, 160, 192, 256, 320, 384, 448, 480, 511};
+constexpr float kNoiseLevelY[] = {-72.22f, -60.18f, -48.16f, -36.10f, -29.03f, -24.04f, -20.18f, -17.04f, -12.04f, -8.13f, -4.96f, -2.28f, -1.08f, 0};
+constexpr Law kNoiseLevel{kNoiseLevelX, kNoiseLevelY, 14, 8, 511};
+// tone -> the engine's first-order shelf on the white source (high x + (low - high) x a one-pole low-pass y += c (x - y), c = 1 - e^(-2 pi
+// corner / rate)): the gain under the corner (dB), over it (dB; -120 for none) and the corner (Hz), fitted with this digital response at
+// 44.1 kHz to each tone's 1/6-octave bands 100 Hz-18 kHz within 0.24-0.56 dB rms (near 64 the shelf only carries the reference's roll-off
+// at the top of the band); measured 0..127
+constexpr float kNoiseToneX[] = {0, 2, 4, 8, 12, 16, 24, 32, 40, 48, 56, 60, 62, 64, 66, 68, 72, 80, 88, 96, 104, 112, 120, 124, 127};
+constexpr float kNoiseLowY[] = {8.36f, 7.14f, 7.54f, 7.01f, 6.17f, 5.52f, 4.46f, 4.02f, 2.73f, 1.78f, 0.98f, 0.33f, 0.38f, 0.23f, 0.28f, 0.25f, -0.50f, -1.72f, -1.88f, -2.53f, -3.26f, -5.12f, -7.51f, -10.05f, -14.48f};
+constexpr Law kNoiseLow{kNoiseToneX, kNoiseLowY, 25, 0, 127};
+constexpr float kNoiseHighY[] = {-120, -28.04f, -21.46f, -15.74f, -12.63f, -10.60f, -7.35f, -5.40f, -3.39f, -2.43f, -1.65f, -4.30f, -3.55f, -10.70f, -13.53f, -25.81f, 0.25f, 0.60f, 1.28f, 1.84f, 2.75f, 3.41f, 4.38f, 4.71f, 4.79f};
+constexpr Law kNoiseHigh{kNoiseToneX, kNoiseHighY, 25, 0, 127};
+constexpr float kNoiseCornerY[] = {170, 214, 214, 254, 319, 390, 464, 494, 633, 910, 1798, 7865, 7618, 13550, 14780, 17120, 421, 862, 1357, 1782, 2819, 3738, 5296, 6117, 6863};
+constexpr Law kNoiseCorner{kNoiseToneX, kNoiseCornerY, 25, 0, 127};
+
+// ring level -> the share of the product with oscillator 3's waveform (unit for a full-scale sine), the oscillator's own output keeping
+// 1 - it (measurement run va-units-2026-12-14: a sine at key 60 and a sine on oscillator 3 at 622 Hz; the carrier and both product lines
+// at 9 levels 16-255, within 0.03 dB of the line); measured 16..255
+constexpr float kRingX[] = {0, 255};
+constexpr float kRingY[] = {0, 1};
+constexpr Law kRing{kRingX, kRingY, 2, 16, 255};

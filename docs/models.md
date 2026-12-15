@@ -14,8 +14,8 @@ things act over time (its behavior, code). The parameters are in [parameters.md]
 - **No model sets a parameter default.** Every parameter default is the `def` of `kParams`
   (`src/engine.h`), which `Patch` copies (`src/engine.h:110`); see `docs/parameters.md`.
 - The model's **hidden settings** are the raw patch parameters: 671 values in `core/params.inc`. CLAP
-  parameters show 37 of them (29 controller box destinations, `docs/parameters.md`, and the 8 knobs'
-  values); the other 634 are hidden. A sound's raw values are saved with the patch text and the CLAP
+  parameters show 52 of them (44 controller box destinations, `docs/parameters.md`, and the 8 knobs'
+  values); the other 619 are hidden. A sound's raw values are saved with the patch text and the CLAP
   state.
 - The plan for a model that is data, with a file format and a selector, is not built: see
   [plan.md](plan.md) and the sections at the end of this file.
@@ -42,6 +42,16 @@ last x of the table). "Effect" is what the engine uses the table for.
 | `kFegRelease` | `core/laws.inc` | `Law` (knots) | 128..208 | the same | filter EG release to a time constant (s) |
 | `kShortAttack` | `core/laws.inc` | `Law` (knots) | 0..96 | the file's comment: onset-to-90 % times averaged over 5 or more renders per knot | EG attack under the attack table to a time constant (s) |
 | `kPitchCents` | `core/laws.inc` | `Law` (knots) | 0..504 | the file's comment: fit within 0.04 cents | oscillator pitch, distance from 504, to cents (symmetric) |
+| `kSyncOct` | `core/laws.inc` | `Law` (knots) | 0..192 | the file's comment: measurement run va-units-2026-12-14 (sines and saws at keys 24-108, the slave's ratio fitted per period through the window and the high-pass, or from harmonics 1-16) | sync pitch (raw) to the slave's octaves over its oscillator (2^(S / 48)) |
+| `kSyncKey` | `core/laws.inc` | `Law` (knots) | 0..3 | the same | the oscillator's octaves over key 72 at octave 3 (523.25 Hz) to the factor the whole sync pitch is scaled by (1 below) |
+| `kSyncEg` | `core/laws.inc` | `Law` (knots) | 192..448 | the same | sync EG depth (raw) to sync pitch steps at the oscillator EG's top |
+| `kSyncLfo` | `core/laws.inc` | `Law` (knots) | 224..448 | the same | sync LFO depth (raw) to sync pitch steps at the oscillator LFO's peak |
+| `kFmIndex` | `core/laws.inc` | `Law` (knots) | 8..255 | the file's comment: measurement run va-units-2026-12-14 (a sine carrier at key 60, a sine modulator at 622 Hz, the index from the sidebands) | FM level (raw) to log2 of the phase modulation index (radians, a full-scale sine modulator) |
+| `kNoiseLevel` | `core/laws.inc` | `Law` (knots) | 8..511 | the file's comment: measurement run va-units-2026-12-14 (oscillators off, filters thru; Welch spectra and RMS) | noise out level (raw) to dB re 511 |
+| `kNoiseLow` | `core/laws.inc` | `Law` (knots) | 0..127 | the same | noise tone (raw) to the shelf's gain under its corner (dB) |
+| `kNoiseHigh` | `core/laws.inc` | `Law` (knots) | 0..127 | the same | noise tone (raw) to the shelf's gain over its corner (dB) |
+| `kNoiseCorner` | `core/laws.inc` | `Law` (knots) | 0..127 | the same | noise tone (raw) to the shelf's corner (Hz) |
+| `kRing` | `core/laws.inc` | `Law` (knots) | 16..255 | the file's comment: measurement run va-units-2026-12-14 (a sine carrier at key 60, a sine on oscillator 3 at 622 Hz: the carrier and the two product lines) | ring level (raw) to the product's share of the output |
 | `kFc` | `core/filters.inc` | `float kFcX[]` / `kFcY[]` | 0..1023 | the file's comment: measurement run va-round5, batches F1-F3 (a held saw through each filter against the same saw through thru) | filter cutoff (raw) to Hz, log-frequency between knots |
 | `kResGain` | `core/filters.inc` | `float kResGainX[]` / `kResGainY[]` | 0..255 | the same | resonance to the pass-band gain (dB) |
 | `kHp24` | `core/filters.inc` | `float kHp24X[]` / `kHp24Y[]` | 16.542..159.788 | the same | HPF24's output gain (dB) by log2 fc x 12 |
@@ -65,7 +75,7 @@ document them), reproduced so that a patch carries the reference's raw values.
 |---|---|---|---|---|---|
 | `core/params.inc` | 671 | `int16_t` | one `lo..hi` and one `def` a line, in the file | the reference's published parameter interface (the file's comment) | the sound the engine plays: the core applies its measured laws to these values, and `vcore::notCovered` reports every value the engine does not reproduce by a measured law |
 
-The shell exposes 29 of them as controller box destinations (35 destinations, ids 14-37, 40-43, 45-51 of
+The shell exposes 44 of them as controller box destinations (50 destinations, ids 14-37, 40-43, 45-66 of
 `docs/parameters.md`; ids 35-37, 45, 46 and 51 have no raw parameter) and saves the rest with the patch text (`vcore-patch/1`) and the CLAP state
 (`oscairn-va-state 5`); the knobs (ids 3-10) are the raw `PartAssignableKnobNValue` over 1023.
 

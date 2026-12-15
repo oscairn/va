@@ -133,7 +133,7 @@ static void testCoverage() {
     CHECK(notCovered(p, g, 64) == 1 && g[0].param == Box3ControllerSetDestination);
     // classified: an effect's parameter or a send is the host's; a box on a unit out of scope says so
     for (int d : {1, 34, 50, 51, 356, 369}) { p.set(Box3ControllerSetDestination, d); CHECK(notCovered(p, g, 64) == 1 && std::strstr(g[0].why, "the host's")); }
-    for (int d : {128, 131, 134, 135, 138, 406}) { p.set(Box3ControllerSetDestination, d); CHECK(notCovered(p, g, 64) == 1 && std::strstr(g[0].why, "out of scope")); }
+    for (int d : {131, 406}) { p.set(Box3ControllerSetDestination, d); CHECK(notCovered(p, g, 64) == 1 && std::strstr(g[0].why, "out of scope")); }
     p.set(Box3ControllerSetRatio, 128);  // ratio 0 drives nothing, whatever the destination
     CHECK(notCovered(p, g, 64) == 0);
     CHECK(keySounds(probeA(), 84, 100) && keySounds(probeA(), 96, 1) && !keySounds(probeA(), 60, 100) && !keySounds(probeA(), 97, 100));
@@ -745,6 +745,70 @@ static void testWaves() {
     CHECK(std::fabs(lo - (0.5 - 0.1227)) < 0.006 && hi > 0.49);
 }
 
+// Self sync against the reference (va-units-2026-12-14 S: one oscillator alone at key 36, filters thru; harmonics 1-20 in dB re the
+// plain sine's h1, those within 30 dB of the take's strongest): the slave's ratio 2^(S / 48), the window, the high-pass; a box on the
+// sync pitch (+16 from 32: span 192) and the EG depth (448 at sustain 128 from 64) as measured; V: the key scale (sync 64 at key 96, and
+// at key 60 two octaves up, key 84's frequency; re the sine's h1 at key 60: the reference's high-frequency roll-off, which the engine's
+// tables carry but the window's sidebands do not, leaves key 96 up to 1.2 dB loud at h3-h6), a box on the EG depth (+32: span 192). Coverage: sync is no longer reported.
+static void testSync() {
+    static const float kS2[] = {-0.62f, -18.88f, -22.08f, -27.86f, -36.65f, -44.39f, -45.20f, -46.48f, -51.36f, -56.02f, -55.57f, -55.55f, -58.38f, -60.82f, -60.01f, -59.57f, -61.05f, -62.33f, -61.86f, -61.63f};
+    static const float kS4[] = {-1.28f, -13.33f, -17.63f, -26.16f, -55.11f, -38.76f, -45.68f, -61.09f, -59.41f, -61.90f, -61.34f, -57.98f, -73.72f, -64.22f, -67.92f, -79.82f, -74.67f, -75.41f, -77.17f, -71.59f};
+    static const float kS32[] = {-5.86f, -3.46f, -24.95f, -25.71f, -26.10f, -34.08f, -54.31f, -58.66f, -66.30f, -58.76f, -59.21f, -66.81f, -57.41f, -60.97f, -77.23f, -81.79f, -83.02f, -72.64f, -72.33f, -82.95f};
+    static const float kS192[] = {-79.42f, -65.03f, -62.38f, -137.50f, -59.25f, -58.79f, -69.99f, -152.33f, -63.75f, -46.14f, -39.81f, -134.26f, -26.55f, -17.63f, -13.25f, -2.34f, -13.25f, -17.64f, -26.58f, -136.80f};
+    static const float kSaw96[] = {-30.25f, -22.77f, -18.71f, -7.60f, -17.60f, -19.46f, -21.64f, -13.60f, -24.02f, -24.91f, -25.89f, -17.12f, -27.22f, -27.83f, -28.54f, -19.63f, -29.66f, -30.14f, -30.66f, -21.58f};
+    static const float kPulse64[] = {-27.64f, -4.46f, -3.58f, -21.43f, -29.07f, -21.73f, -13.16f, -12.85f, -31.04f, -37.32f, -28.14f, -18.47f, -16.94f, -39.08f, -37.89f, -30.97f, -22.01f, -19.55f, -45.36f, -39.23f};
+    static const float kBox16[] = {-20.01f, -20.42f, -2.64f, -9.04f, -17.29f, -31.32f, -36.20f, -35.77f, -44.78f, -67.35f, -70.58f, -69.93f, -61.14f, -66.53f, -64.27f, -60.24f, -66.57f, -84.42f, -82.31f, -85.87f};
+    static const float kK96[] = {-5.90f, -3.78f, -25.51f, -26.63f, -27.33f, -35.63f, -56.12f, -60.81f, -99, -99, -99, -99, -99, -99, -99, -99, -99, -99, -99, -99};
+    static const float kOct5[] = {-15.49f, -2.55f, -13.13f, -17.68f, -26.92f, -90.30f, -40.38f, -45.47f, -57.06f, -122.59f, -62.53f, -58.42f, -99, -99, -99, -99, -99, -99, -99, -99};
+    static const float kEgBox[] = {-61.27f, -73.14f, -70.28f, -48.11f, -42.75f, -44.84f, -25.81f, -18.44f, -16.15f, -2.54f, -11.22f, -17.42f, -99, -99, -99, -99, -99, -99, -99, -99};
+    static const float kEg128[] = {-42.59f, -25.98f, -17.94f, -14.55f, -2.35f, -12.14f, -17.42f, -27.13f, -50.89f, -38.84f, -45.84f, -63.50f, -74.71f, -78.42f, -59.99f, -60.23f, -89.32f, -64.08f, -68.04f, -82.37f};
+    const std::string box = "Box1ControllerSetSwitch=1 Box1ControllerSetSource=1 Box1ControllerSetDestination=128 Box1ControllerSetRatio=144 ";
+    const std::string eg = "Osc1OscillatorEGAttackTime=0 Osc1OscillatorEGDecayTime=0 Osc1OscillatorEGSustainLevel=128 Osc1OscillatorEGReleaseTime=0 ";
+    const std::string egBox = "Box1ControllerSetSwitch=1 Box1ControllerSetSource=1 Box1ControllerSetDestination=129 Box1ControllerSetRatio=160 "
+                              "Osc1OscillatorEGAttackTime=0 Osc1OscillatorEGDecayTime=0 Osc1OscillatorEGSustainLevel=511 Osc1OscillatorEGReleaseTime=0 ";
+    const struct { std::string extra; const float* ref; int key = 36, base = 36; } cases[] = {
+        {"Osc1OscillatorWave=4 Osc1OscillatorSelfSyncPitch=2", kS2},  // under 4 the window's depth is a fit at 1 and 2: h4 within 1.6 dB {"Osc1OscillatorWave=4 Osc1OscillatorSelfSyncPitch=4", kS4},
+        {"Osc1OscillatorWave=4 Osc1OscillatorSelfSyncPitch=32", kS32}, {"Osc1OscillatorWave=4 Osc1OscillatorSelfSyncPitch=192", kS192},
+        {"Osc1OscillatorWave=0 Osc1OscillatorSelfSyncPitch=96", kSaw96}, {"Osc1OscillatorWave=2 Osc1OscillatorSelfSyncPitch=64", kPulse64},
+        {box + "Osc1OscillatorWave=4 Osc1OscillatorSelfSyncPitch=32", kBox16},
+        {eg + "Osc1OscillatorWave=4 Osc1OscillatorSelfSyncPitch=64 Osc1OscillatorSelfSyncEGDepth=448", kEg128},
+        {"Osc1OscillatorWave=4 Osc1OscillatorSelfSyncPitch=64", kK96, 96, 60}, {"Osc1OscillatorWave=4 Osc1OscillatorSelfSyncPitch=64", kOct5, 84, 60},  // measured at key 60, octave 5: the frequency scales
+        {egBox + "Osc1OscillatorWave=4 Osc1OscillatorSelfSyncPitch=64", kEgBox, 36, 60}};
+    for (const auto& c : cases) {
+        double sine[1];
+        harmonics("Osc1OscillatorWave=4 Osc1OscillatorOutLevel=511", c.base, sine, 1);
+        double h[20], top = -1e9, worst = 0;
+        Patch p; char e[200];
+        const std::string patch = c.extra + " Osc1OscillatorOutLevel=511";
+        if (c.extra.find("Box1") != std::string::npos) {  // the mod wheel at the top before the note
+            std::string t = std::string("vcore-patch/1 VoltageDrift=0 AmplitudeEGSustainLevel=511 AmplitudeEGDecayTime=255 Filter1FilterType=0 Filter2FilterType=0 "
+                                        "Osc2OscillatorOutLevel=0 Osc3OscillatorOutLevel=0 ") + patch;
+            CHECK(readPatch(t.c_str(), p, e, sizeof e));
+            auto core = std::make_unique<Core>(); core->prepare(44100); core->load(0, p); core->setGain(0, 1, 0);
+            core->setController(0, 1, 1.f); core->noteOn(0, 0, 0, c.key, 0.8f);
+            std::vector<float> L(44100), R(L.size());
+            core->render(L.data(), R.data(), uint32_t(L.size()));
+            const double f0 = 440 * std::exp2((c.key - 69) / 12.0) / 44100, pi = 3.14159265358979;
+            for (int k = 0; k < 20; ++k) {
+                double re = 0, im = 0;
+                for (size_t i = 0; i < 22050; ++i) { const double w = 0.5 - 0.5 * std::cos(2 * pi * i / 22050), ph = 2 * pi * (k + 1) * f0 * double(22050 + i); re += L[22050 + i] * w * std::cos(ph); im += L[22050 + i] * w * std::sin(ph); }
+                h[k] = 10 * std::log10(re * re + im * im + 1e-30);
+            }
+        } else harmonics(patch.c_str(), c.key, h, 20);
+        for (int k = 0; k < 20; ++k) top = std::fmax(top, double(c.ref[k]));
+        for (int k = 0; k < 20; ++k) if (c.ref[k] > top - 30) worst = std::fmax(worst, std::fabs(h[k] - sine[0] - c.ref[k]));
+        std::printf("sync against the reference, %s at key %d: worst harmonic %.2f dB\n", c.extra.c_str(), c.key, worst);
+        CHECK(worst < (c.ref == kS2 ? 1.6 : c.ref == kK96 ? 1.2 : 0.6));
+    }
+    Gap g[64];
+    Patch p = plain();
+    p.set(Osc1OscillatorSelfSyncPitch, 100); p.set(Osc2OscillatorSelfSyncPitch, 192); p.set(Osc1OscillatorSelfSyncLFODepth, 300); p.set(Osc1OscillatorSelfSyncEGDepth, 300);
+    CHECK(notCovered(p, g, 64) == 0);
+    CHECK(describe(p).sync[0] && describe(p).sync[1] && describe(p).oscEg[0] && describe(p).oscLfo[0] && !describe(p).sync[2]);
+    p.set(Osc1OscillatorEGDecayTime, 60);  // the oscillator EG's decay: the filter EG's law, measured 100-255
+    CHECK(notCovered(p, g, 64) == 1 && g[0].param == Osc1OscillatorEGDecayTime);
+}
+
 // Portamento against the reference (va-round4 P1: a sine gliding 60 -> 72 at time 49 runs 68.16 semitones a second, linearly;
 // time mode 1 takes an octave's time whatever the interval; mode 2 starts at most 12 semitones away): a pulse under a 640 low-pass,
 // the second note's pitch from the zero crossings, the time it is half way.
@@ -1351,8 +1415,108 @@ static void testStatistics() {
     std::printf("statistics: %zu windows, worst relative difference %.2e (tolerance %.0e)\n", rms.size(), worst, kTolerance);
 }
 
+// FM against the reference (va-units-2026-12-14 V: a sine carrier on oscillator 1 at key 60, oscillator 3 a sine at octave 4 and
+// +300 cents, 622.3 Hz, at out level 0): phase modulation by oscillator 3, the index from the first sidebands against the carrier (J1 /
+// J0); a saw modulator's sidebands 1-4 either side; a box (+16 from 64: 127). Coverage: FM is played; FM on a synced oscillator is not.
+static double besselJ(int n, double x) {
+    double s = 0, t = std::pow(x / 2, n); for (int k = 1; k <= n; ++k) t /= k;
+    for (int k = 0; k < 60; ++k) { s += t; t *= -(x / 2) * (x / 2) / ((k + 1) * (k + 1 + n)); }
+    return s;
+}
+static void testFm() {
+    const std::string mod = "Osc3OscillatorWave=4 Osc3OscillatorOctave=4 Osc3OscillatorPitch=848 ";
+    const double fc = 440 * std::exp2(-9 / 12.0) / 44100, fm = fc * 2 * std::exp2(3 / 12.0);
+    std::vector<float> L, R;
+    auto index = [&](const std::string& extra) {
+        renderSine((mod + extra).c_str(), 60, L, R, 44100);
+        auto amp = [&](double f) { return std::pow(10, dftDb(L, 22050, 22050, f) / 20); };  // dftDb: 20 log10 of the amplitude
+        const double r = (amp(fc + fm) + amp(fm - fc)) / 2 / amp(fc);
+        double lo = 0, hi = 2.2;  // J1 / J0 rises to 1.6 at 2.0
+        for (int i = 0; i < 60; ++i) { const double m = (lo + hi) / 2; (besselJ(1, m) / besselJ(0, m) < r ? lo : hi) = m; }
+        return lo;
+    };
+    for (const auto& c : {std::pair<int, double>{8, 0.00038378}, {64, 0.017664}, {128, 0.15397}, {192, 1.3263}}) {
+        const double b = index("Osc1OscillatorFMLevel=" + std::to_string(c.first));
+        std::printf("FM level %d: index %.5g (reference %.5g)\n", c.first, b, c.second);
+        CHECK(std::fabs(b / c.second - 1) < 0.01);
+    }
+    const double b = index("Osc1OscillatorFMLevel=64 Box1ControllerSetSwitch=1 Box1ControllerSetSource=8 Box1ControllerSetDestination=134 Box1ControllerSetRatio=144 PartAssignableKnob1Value=1023");
+    std::printf("FM box +16 from 64: index %.5g (reference 0.14898)\n", b);
+    CHECK(std::fabs(b / 0.14898 - 1) < 0.01);
+    static const double kSaw[4] = {-46.1, -52.2, -55.7, -58.3};  // the saw modulator at 64: sidebands 1-4 below the carrier, dB re it
+    renderSine((mod + "Osc1OscillatorFMLevel=64 Osc3OscillatorWave=0").c_str(), 60, L, R, 44100);
+    double worst = 0;
+    for (int n = 1; n <= 4; ++n) worst = std::fmax(worst, std::fabs(dftDb(L, 22050, 22050, std::fabs(fc - n * fm)) - dftDb(L, 22050, 22050, fc) - kSaw[n - 1]));
+    std::printf("FM by a saw at 64: sidebands 1-4 within %.2f dB\n", worst);
+    CHECK(worst < 0.5);
+    Gap g[64];
+    Patch p = plain(); p.set(Osc1OscillatorFMLevel, 100); p.set(Osc2OscillatorFMLevel, 200); p.set(Osc3OscillatorFMLevel, 50);
+    CHECK(notCovered(p, g, 64) == 0 && describe(p).mod3 && describe(p).fm[0] && describe(p).fm[1]);
+    p.set(Osc1OscillatorSelfSyncPitch, 40);
+    CHECK(notCovered(p, g, 64) == 1 && g[0].param == Osc1OscillatorFMLevel);
+}
+
+// Noise against the reference (va-units-2026-12-14 U, V: oscillators off, filters thru, the reference's RMS over 0.8-2.2 s, the engine's over 3 s): the level law (256: -12.04 dB re
+// 511), the level against a full-scale sine (-2.68 dB at tone 64), the tone's overall level (0: -10.38 dB, 127: -0.73 re 64), out select 1
+// past the filters (LPF24 at 300: the unfiltered level; 0: filtered), two voices' noises independent (+3.01 dB). Coverage.
+static void testNoise() {
+    std::vector<float> L, R;
+    auto rms = [&](const std::string& extra, int keys = 1) {
+        const std::string t = std::string("vcore-patch/1 VoltageDrift=0 AmplitudeEGSustainLevel=511 AmplitudeEGDecayTime=255 Filter1FilterType=0 Filter2FilterType=0 "
+                                          "Osc1OscillatorOutLevel=0 Osc2OscillatorOutLevel=0 Osc3OscillatorOutLevel=0 ") + extra;
+        Patch p; char e[200]; if (!readPatch(t.c_str(), p, e, sizeof e)) { std::printf("noise: %s\n", e); ++failures; return 0.0; }
+        auto core = std::make_unique<Core>(); core->prepare(44100); core->load(0, p); core->setGain(0, 1, 0);
+        for (int k = 0; k < keys; ++k) core->noteOn(uint32_t(k), 0, 0, 60 + 7 * k, 0.8f);
+        L.assign(154350, 0.f); R.assign(L.size(), 0.f); core->render(L.data(), R.data(), uint32_t(L.size()));  // 3 s read: tone 0 is a narrow band
+        double sum = 0; for (size_t i = 22050; i < L.size(); ++i) sum += double(L[i]) * L[i];
+        return 10 * std::log10(sum / double(L.size() - 22050));
+    };
+    const std::string n = "NoiseGeneratorOutLevel=511 ";
+    const double full = rms(n), sine = rms("Osc1OscillatorWave=4 Osc1OscillatorOutLevel=511");
+    const struct { const char* what; double got, ref, tol; } cases[] = {
+        {"level 256 re 511", rms("NoiseGeneratorOutLevel=256") - full, -12.04, 0.1},
+        {"tone 64 at 511 re a sine at 511", full - sine, -2.68, 0.15},
+        {"tone 0 re 64", rms(n + "NoiseGeneratorTone=0") - full, -10.38, 0.5},
+        {"tone 127 re 64", rms(n + "NoiseGeneratorTone=127") - full, -0.73, 0.3},
+        {"out select 1 through LPF24 at 300 re unfiltered", rms(n + "NoiseGeneratorOutSelect=1 Filter1FilterType=1 Filter1FilterCutoff=300") - full, -0.01, 0.1},
+        {"out select 0 through LPF24 at 300 re unfiltered", rms(n + "Filter1FilterType=1 Filter1FilterCutoff=300") - full, -30.36, 0.6},
+        {"two voices re one", rms(n, 2) - full, 3.01, 0.3}};
+    for (const auto& c : cases) {
+        std::printf("noise %s: %+.2f dB (reference %+.2f)\n", c.what, c.got, c.ref);
+        CHECK(std::fabs(c.got - c.ref) < c.tol);
+    }
+    Gap g[64];
+    Patch p = plain(); p.set(NoiseGeneratorOutLevel, 300); p.set(NoiseGeneratorTone, 20);
+    CHECK(notCovered(p, g, 64) == 0 && describe(p).noise);
+    p.set(NoiseGeneratorOutLevelVelocitySensitivity, 300);
+    CHECK(notCovered(p, g, 64) == 1 && g[0].param == NoiseGeneratorOutLevelVelocitySensitivity);
+}
+
+// Ring against the reference (va-units-2026-12-14 V: a sine on oscillator 1 at key 60, oscillator 3 a sine at 622.3 Hz at level 0): the
+// carrier and the two product lines re the plain carrier, dB, at levels 16, 128, 192, 255; with sync 64 on the same oscillator (W: the
+// lines within 0.05 dB). Coverage: ring is played on oscillators 1-2.
+static void testRing() {
+    const std::string mod = "Osc3OscillatorWave=4 Osc3OscillatorOctave=4 Osc3OscillatorPitch=848 ";
+    const double fc = 440 * std::exp2(-9 / 12.0) / 44100, fm = fc * 2 * std::exp2(3 / 12.0);
+    std::vector<float> L, R;
+    renderSine("", 60, L, R, 44100);
+    const double base = dftDb(L, 22050, 22050, fc);
+    const struct { int level; double c, sum; } cases[] = {{16, -0.57, -30.06}, {128, -6.06, -12.00}, {192, -12.15, -8.47}, {255, -126, -6.01}};
+    for (const auto& c : cases) {
+        renderSine((mod + "Osc1OscillatorRingLevel=" + std::to_string(c.level)).c_str(), 60, L, R, 44100);
+        const double car = dftDb(L, 22050, 22050, fc) - base, sum = dftDb(L, 22050, 22050, fc + fm) - base, dif = dftDb(L, 22050, 22050, fm - fc) - base;
+        std::printf("ring %d: carrier %+.2f, product lines %+.2f / %+.2f dB (reference %+.2f, %+.2f)\n", c.level, car, sum, dif, c.c, c.sum);
+        CHECK((c.c < -100 ? car < -80 : std::fabs(car - c.c) < 0.1) && std::fabs(sum - c.sum) < 0.1 && std::fabs(dif - c.sum) < 0.1);
+    }
+    Gap g[64];
+    Patch p = plain(); p.set(Osc1OscillatorRingLevel, 100); p.set(Osc2OscillatorRingLevel, 255); p.set(Osc1OscillatorSelfSyncPitch, 64);
+    CHECK(notCovered(p, g, 64) == 0 && describe(p).ring[0] && describe(p).ring[1] && describe(p).mod3);
+    p.set(Osc3OscillatorRingLevel, 10); p.set(Osc3OscillatorOutLevel, 300);  // reported where oscillator 3 sounds
+    CHECK(notCovered(p, g, 64) == 1 && g[0].param == Osc3OscillatorRingLevel);
+}
+
 int main() {
-    testText(); testCoverage(); testCutoffAgainstReference(); testFilterTypes(); testCalibration(); testOscLevel(); testAlias(); testReleaseThreshold(); testQuietEnd(); testLongSegment(); testBoxLaw(); testPitchDepthKnots(); testCurves();testFegDepthZero(); testTimeLaws(); testDrift(); testInterleaveIdentical(); testVoiceLifetime(); testPitchLfo(); testBoxDestinations(); testAgeing(); testPressureSource(); testWaveBox(); testWaves(); testSaturators(); testVelocitySensitivity(); testPanBox(); testKeyFollow(); testOutLevel(); testPortamento(); testPortamentoBox(); testMonoAndSingle(); testUnison(); testUnisonNotes(); testStatistics();
+    testText(); testCoverage(); testCutoffAgainstReference(); testFilterTypes(); testCalibration(); testOscLevel(); testAlias(); testReleaseThreshold(); testQuietEnd(); testLongSegment(); testBoxLaw(); testPitchDepthKnots(); testCurves();testFegDepthZero(); testTimeLaws(); testDrift(); testInterleaveIdentical(); testVoiceLifetime(); testPitchLfo(); testBoxDestinations(); testAgeing(); testPressureSource(); testWaveBox(); testWaves(); testSaturators(); testVelocitySensitivity(); testPanBox(); testKeyFollow(); testOutLevel(); testPortamento(); testPortamentoBox(); testMonoAndSingle(); testUnison(); testUnisonNotes(); testStatistics(); testSync(); testFm(); testNoise(); testRing();
     std::printf("%s: %d failure(s)\n", failures ? "FAILED" : "ok", failures);
     return failures ? 1 : 0;
 }
