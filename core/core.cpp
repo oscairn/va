@@ -21,7 +21,7 @@ struct Ctl {  // one sound's constants for one control step of n frames
     float cut[2], feg[2], res[2];             // each filter's cutoff, EG move at level 1 (semitones) and resonance, with the boxes now
     float lfoPitch[3], osc[3];                // pitch LFO depth (semitones), oscillator out level (linear)
     float freq[3], pwRaw[2], pwDepth[2], lfoCut;  // the boxes' frequency offsets (semitones), pulse widths & LFO depths (raw), filter LFO depth (semitones)
-    float level, satC, satCa; bool sat;       // live level and saturator terms (box 146)
+    float level, satF1, satF2, satCa; bool sat;  // live level and saturator scales (box 146)
     float lfoRate[5];                         // the pitch, filter, amplitude and oscillators 1-2's LFO speeds (cycles a frame)
     float lfoAmp;                             // the amplitude LFO's depth (Sound::lfoAmp)
     float balL, balR;                         // the pan box's balance (1 at the center)
@@ -592,19 +592,41 @@ VC_INLINE void controlBody(const Lane& l, const Sound& s, const Ctl& c) {
         l.ramp(GL, DGL, g * splat(s.panL * c.balL) * load(ul), vm{}, rn);  // a unison copy's level and place in the spread (1: one voice)
         l.ramp(GR, DGR, g * splat(s.panR * c.balR) * load(ur), vm{}, rn);
     }
-    if (c.sat) l.set(SATC, fma(splat(c.satCa), l(AENV), splat(c.satC)) * fg);  // the x^2 term on the buffer (the filters' gain and the EG come later)
+    if (c.sat) {  // saturator input scales on the buffer (filters' gain and amplitude EG come later)
+        if (c.satF1 != 0.f) l.set(SAT1, splat(c.satF1) * fg);
+        if (c.satF2 != 0.f) l.set(SAT2, splat(c.satF2) * fg);
+        if (c.satCa != 0.f) l.set(SATC, splat(c.satCa) * l(AENV) * fg);
+    }
     l.set(FRESH, splat(0.f));
 }
 template <bool LP, bool HP, bool O3, bool Sy = false>
 VC_NOINLINE void control(const Lane& l, const Sound& s, const Ctl& c) { controlBody<LP, HP, O3, false, Sy>(l, s, c); }
 
-// The saturators after the filters (laws.cpp applyLaws): y = x + c x^2 - m per sample, c per voice, m the x^2 term's running mean
-// (va-round7 X1: the reference's output has no DC at any drive, under 1e-5 of the fundamental where c x^2 would give 6e-3).
-VC_NOINLINE void saturate(const Lane& l, float kk, int n, vf* buf) {
-    const vf c = l(SATC), k = splat(kk);
-    vf m = l(SDC);
-    for (int i = 0; i < n; ++i) { const vf q = c * buf[i] * buf[i]; m = fma(k, q - m, m); buf[i] = buf[i] + (q - m); }
-    l.set(SDC, m);
+// The saturators after the filters (laws.cpp applyLaws): each active filter saturator runs s = z / sqrt(1 + z^2),
+// y = (s + 0.25 s^2 - m) / gi with z = gi * x and m the 0.25 s^2 term's running mean; then the amplitude saturator
+// runs y = x + ca x^2 - m (va-round7 X1: the output carries no DC at any drive).
+VC_NOINLINE void saturate(const Lane& l, const Ctl& c, float kk, int n, vf* buf) {
+    const vf k = splat(kk), one = splat(1.f), qtr = splat(0.25f);
+    auto filtStage = [&](int kSlot, int dcSlot) {
+        const vf gi = l(kSlot), inv = one / vmax(gi, splat(1e-30f));
+        vf m = l(dcSlot);
+        for (int i = 0; i < n; ++i) {
+            const vf z = gi * buf[i];
+            const vf s = z * vrsqrt(fma(z, z, one));
+            const vf e = qtr * s * s;
+            m = fma(k, e - m, m);
+            buf[i] = (s + (e - m)) * inv;
+        }
+        l.set(dcSlot, m);
+    };
+    if (c.satF1 != 0.f) filtStage(SAT1, SDC);
+    if (c.satF2 != 0.f) filtStage(SAT2, SDC2);
+    if (c.satCa != 0.f) {
+        const vf ca = l(SATC);
+        vf m = l(SDCA);
+        for (int i = 0; i < n; ++i) { const vf q = ca * buf[i] * buf[i]; m = fma(k, q - m, m); buf[i] = buf[i] + (q - m); }
+        l.set(SDCA, m);
+    }
 }
 
 VC_INLINE void amp(const Lane& l, const vf* buf, int n, vf* accL, vf* accR) {
@@ -667,7 +689,7 @@ struct Plan {
         if constexpr (HP) { if constexpr (kHot) filterHot<N, 5>(s.flt[1].type, l, H1, c.n, buf); else filterStage<N>(s.flt[1].type, l, H1, c.n, buf); }
         if constexpr (!X) for (int m = 0; m < N; ++m) modelIn(l[m], s, c.n, buf[m]);
         if constexpr (X) if (s.plan.noise && s.noiseSel) for (int m = 0; m < N; ++m) noiseRun(l[m], c, c.n, buf[m]);  // to the amplifier
-        if (c.sat) for (int m = 0; m < N; ++m) saturate(l[m], s.satK, c.n, buf[m]);
+        if (c.sat) for (int m = 0; m < N; ++m) saturate(l[m], c, s.satK, c.n, buf[m]);
         for (int m = 0; m < N; ++m) { modelOut(l[m], c.n, buf[m]); amp(l[m], buf[m], c.n, aL, aR); }
     }
     static void run(Pool& p, const Sound& s, const Ctl& c, vf* aL, vf* aR, int interleave) {
@@ -748,9 +770,10 @@ void quietEnds(Pool& p, const Sound& s, const Ctl& c) {
             if (kind.b == SLow || kind.b == SHigh) x *= peak(qm < 1.f ? qm : 1.f);
             fg *= hp[f];
         }
-        if (c.sat) {  // y = x + c x^2 - (its mean): at most x (1 + 2 |c| x), c falls with the envelope in the release
-            const float sc = (c.satC < 0 ? -c.satC : c.satC) + (c.satCa < 0 ? -c.satCa : c.satCa) * p.f[AENV][i];
-            x *= 1.f + 2.f * sc * fg * x;
+        if (c.sat) {  // filter saturator: |s + 0.25 s^2 - m| / |z| <= 1.25 for all z; amplitude saturator: at most x (1 + 2 |ca| e x)
+            if (c.satF1 != 0.f) x *= 1.25f;
+            if (c.satF2 != 0.f) x *= 1.25f;
+            if (c.satCa != 0.f) x *= 1.f + 2.f * (c.satCa < 0 ? -c.satCa : c.satCa) * p.f[AENV][i] * fg * x;
         }
         const float pan = s.panL > s.panR ? s.panL : s.panR, uni = s.uniGain[0][0][int(p.f[UC][i]) & 3];  // the near side's level (spread 0: both)
         k[i] = p.f[VOL][i] * p.f[VELG][i] * c.level * s.gain * fg * pan * uni * x;
@@ -1182,7 +1205,7 @@ void Core::render(float* const* L, float* const* R, uint32_t frames, uint32_t on
         for (int o = 0; o < 3; ++o) { c.tab[o] = s.tab[o]; c.stride[o] = s.stride[o]; }
         c.portaRate = s.portaRate;
         c.freq[0] = c.freq[1] = c.freq[2] = 0; c.pwRaw[0] = s.pwRaw[0]; c.pwRaw[1] = s.pwRaw[1]; c.pwDepth[0] = s.pwDepth[0]; c.pwDepth[1] = s.pwDepth[1]; c.lfoCut = s.lfoCut;
-        c.level = s.level; c.sat = s.sat; c.satC = s.satC; c.satCa = s.satCa;
+        c.level = s.level; c.sat = s.sat; c.satF1 = s.satF1; c.satF2 = s.satF2; c.satCa = s.satCa;
         for (int k = 0; k < 3; ++k) c.lfoRate[k] = s.lfo[k].rate;
         c.lfoRate[3] = s.oscLfo[0].rate; c.lfoRate[4] = s.oscLfo[1].rate; c.lfoAmp = s.lfoAmp;
         auto uni = [&](int det, int sp) { for (int k = 0; k < 4; ++k) { c.uniDet[k] = s.uniMul[k] * float(det); c.uniL[k] = s.uniGain[sp][0][k]; c.uniR[k] = s.uniGain[sp][1][k]; } };
@@ -1224,14 +1247,15 @@ void Core::render(float* const* L, float* const* R, uint32_t frames, uint32_t on
             c.pwRaw[0] = float(raw[DPw1]); c.pwRaw[1] = float(raw[DPw2]);
             c.pwDepth[0] = float(raw[DPwLfo1] - 128); c.pwDepth[1] = float(raw[DPwLfo2] - 128);
             if (raw[DSat1] != s.stored[DSat1] || raw[DSat2] != s.stored[DSat2]) {
-                float g = 1.f, cc = 0.f;
+                float g = 1.f, f1 = 0.f, f2 = 0.f;
                 for (int f = 0; f < 2; ++f) {
                     if (!s.flt[f].type) continue;
                     int d = raw[DSat1 + f];
-                    if (d > kSatDrives - 1) d = kSatDrives - 1;
-                    if (d > 0) { cc += t.satFiltA2[d] * g; g *= t.satFiltGain[d]; }
+                    if (d > kSatFiltDrives - 1) d = kSatFiltDrives - 1;
+                    if (d > 0) { (f ? f2 : f1) = t.satFiltIn[d] * g; g *= t.satFiltGain[d]; }
                 }
-                c.satC = cc; c.satCa = s.satAmpA2 * g; c.sat = c.satC != 0.f || c.satCa != 0.f;
+                c.satF1 = f1; c.satF2 = f2; c.satCa = s.satAmpA2 * g;
+                c.sat = c.satF1 != 0.f || c.satF2 != 0.f || c.satCa != 0.f;
                 c.level = s.levelBase * g * s.satAmpGain;
             }
             if (raw[DLfoCutDepth] != s.stored[DLfoCutDepth]) c.lfoCut = float(raw[DLfoCutDepth] - 256) * s.lfoCutPerStep;
