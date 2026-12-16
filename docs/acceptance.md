@@ -315,7 +315,7 @@ of its 12-voice mean.
 | filter EG 55 / 60 / 64 / 70 / 80 | 2.77, 0.45 / 3.27, 0.62 / 3.90, 0.56 / 4.85, 0.68 / 6.72, 0.41 ms | 2.88 / 3.33 / 3.71 / 4.68 / 6.27 | +4 / +2 / -5 / -4 / -7 % | pass |
 | filter EG 100 / 128 (R, 4 voices) | 13.98 / 47.4 ms | the law: 14.74 / 48.2 | +5 / +2 % | pass |
 | filter EG under 55 | not resolved (the filter's own response hides the EG; notes scatter 2-80 ms) | the amplitude's law | | reported |
-| the voice-to-voice spread (sd 0.4-0.65 ms at ageing 100; 0.87 / 0.25 ms at ageing 0 / 200, release 55) | | one time a release | | known difference |
+| the voice-to-voice spread (sd 0.4-0.65 ms at ageing 100; 0.80 / 0.28 ms at ageing 0 / 200, release 55) | 16-voice spread built (`Ageing`) | matches within 0.05-0.12 ms (`testAgeing`) | | pass |
 
 # Acceptance: the filter LFO's depth law (round 8)
 

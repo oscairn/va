@@ -370,6 +370,16 @@ double ampReleaseTau(int raw) { return raw < 112 ? at(Law{kAmpRelLowX, kAmpRelLo
 // 6.72 / 13.98 / 47.4 ms against the amplitude's law 2.94 / 3.40 / 3.77 / 4.72 / 6.29 / 14.74 / 46.1; under 55 the filter's own response
 // hides the EG, not resolved).
 double fegReleaseTau(int raw) { return raw >= 144 ? at(kFegTime, float(raw)) : raw >= 128 ? at(kFegRelease, float(raw)) : ampReleaseTau(raw); }
+// Minimum-voice release time (fastest of the 16 voices, independent of Ageing; va-aging-2026-12-16): piecewise-linear in
+// rate (1 / tau) per 16-step octave anchored at raw 64 -> 2.900 ms (raw 0 / 32 / 55 / 64 / 80 / 96 / 100 / 112 ->
+// 0.181 / 0.725 / 1.856 / 2.900 / 5.800 / 11.60 / 13.26 / 23.20 ms, matching the reference's minimum voice within 1.8 %).
+double releaseBaseTau(int raw) {
+    if (raw >= 128) return ampReleaseTau(raw);
+    const int oct = raw / 16;
+    const double frac = (raw - 16 * oct) / 16.0;
+    const double rateHi = (1000.0 / 2.900) * std::ldexp(1.0, 4 - oct);
+    return 1.0 / (rateHi * (1.0 - 0.5 * frac));
+}
 }  // namespace
 
 static LawTables gLaw;
@@ -403,10 +413,38 @@ static bool buildLaws() {
         gLaw.invTau[TAmpRelease][i] = float(1 / ampReleaseTau(i));
         gLaw.invTau[TFegDecay][i] = float(1 / fegDecayTau(i));
         gLaw.invTau[TFegRelease][i] = float(1 / fegReleaseTau(i));
+        gLaw.invTauRelBase[i] = float(1 / releaseBaseTau(i));
     }
     return true;
 }
 const LawTables& lawTables() { static const bool built = buildLaws(); (void)built; return gLaw; }
+
+// Ageing (va-aging-2026-12-16): deterministic 16-voice release-time spread for amp and filter EGs. The fastest voice keeps
+// the base release time tau0(raw); the slowest adds dtMax = 0.905 ms x (3 - ageing / 100) (2.715 / 1.810 / 0.905 ms at
+// ageing 0 / 100 / 200, 3:2:1). Across ranks k = 0..15, each voice's release index is raw + floor((k / 15) x (rawMax - raw)),
+// quantized to integer raw steps (so the spread vanishes once a single raw step exceeds dtMax: raw >= 128 at ageing >= 100,
+// raw >= 144 at all ageing). No libm calls (safe at control rate).
+bool releaseAgeRates(int raw, int ageing, float invSrLn2, float outLr[16]) {
+    if (raw < 0) raw = 0;
+    if (raw >= 144) return false;
+    if (ageing < 0) ageing = 0;
+    if (ageing > 200) ageing = 200;
+    const LawTables& t = lawTables();
+    const float dtMax = 0.000905f * (3.f - float(ageing) * 0.01f);
+    const float target = 1.f / t.invTauRelBase[raw] + dtMax;
+    int hi = raw + 1;
+    while (hi < 255 && 1.f / t.invTauRelBase[hi] < target) ++hi;
+    const float tLo = 1.f / t.invTauRelBase[hi - 1], tHi = 1.f / t.invTauRelBase[hi];
+    const float frac = tHi > tLo ? (target - tLo) / (tHi - tLo) : 0.f;
+    const float span = float(hi - 1 - raw) + (frac < 0.f ? 0.f : frac > 1.f ? 1.f : frac);
+    if (span < 1.f) return false;
+    for (int k = 0; k < 16; ++k) {
+        int rk = raw + int((float(k) * span) * (1.f / 15.f) + 1e-6f);
+        if (rk > 255) rk = 255;
+        outLr[k] = -invSrLn2 * t.invTauRelBase[rk];
+    }
+    return true;
+}
 
 // Curves (the box's curve bank 0): 0 the linear one (Standard, parameter 5: c = s, 1024 at 1023); the others measured at the
 // mod wheel's 128 values (curves.inc: each wheel value v at curveKnot(v)), straight between. They replace six 17-point tables
@@ -605,6 +643,9 @@ void applyLaws(Sound& s, const Patch& q, double sr) {
     envelope(s.peg, attackTau(q[PitchEGAttackTime]), fegDecayTau(q[PitchEGDecayTime]), q[PitchEGSustainLevel] / 511.0,
              fegReleaseTau(q[PitchEGReleaseTime]), sr);
     s.invSrLn2 = float(1 / (sr * std::log(2.0)));
+    s.ageing = uint8_t(q[Ageing]);
+    s.ampAge = releaseAgeRates(q[AmplitudeEGReleaseTime], s.ageing, s.invSrLn2, s.ampRelAge);
+    s.fegAge = releaseAgeRates(q[FilterCutoffEGReleaseTime], s.ageing, s.invSrLn2, s.fegRelAge);
 
     // Controller boxes (boxRaw): every box switched on whose source, curve and destination the core has; an oscillator's
     // or filter 1's destination only where that unit's switch for the box is on. The knobs are live (Core::setKnob), the

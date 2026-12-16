@@ -37,8 +37,14 @@ struct Ctl {  // one sound's constants for one control step of n frames
     float noiseAmp, noiseC, noiseLow, noiseHigh;  // the noise's level (with its gain), its shelf's one-pole coefficient and gains
     float ok[3][4];                           // the oscillators' EG coefficients over n frames (attack, decay, release, low release)
     float pk[4];                              // the part pitch EG's coefficients over n frames (attack, decay, release, low release)
+    bool ampAge, fegAge;                      // per-voice ageing release spread active for amp / filter EG
+    float ampLr[16], fegLr[16];               // per-rank release log2 rates when ageing spread is active
+    float krv[16], krlv[16], frv[16], frlv[16];  // per-rank release step coefficients over n frames
     alignas(16) float bend[16];               // semitones per channel
 };
+
+// Fixed 16-voice slot rank permutation (va-aging-2026-12-16): fastest voice rank 0, slowest rank 15 (+7 slots later).
+constexpr uint8_t kAgeRank[16] = {0, 6, 7, 13, 9, 14, 12, 15, 10, 3, 5, 11, 2, 1, 8, 4};
 
 struct Lane {
     Pool* p; int o;
@@ -62,6 +68,18 @@ VC_INLINE void envStep(const Lane& l, int LV, int ST, int END, int LOW, float ka
     lvl = fma(lvl - t, k, t);
     const vf one = splat(1.f);
     const vf hit = and0(atk, and0(lvl >= one, one));  // 1 where an attack reached the top
+    lvl = vmax(lvl - hit * (lvl - one), splat(0.f));
+    st = st + hit;
+    l.set(LV, lvl); l.set(ST, st);
+}
+VC_INLINE void envStepV(const Lane& l, int LV, int ST, int END, int LOW, float ka, float kd, vf kr, vf krl, float sus) {
+    vf lvl = l(LV), st = l(ST);
+    vm atk = st < splat(0.5f), dec = st < splat(1.5f), low = splat(0.5f) < l(LOW);
+    vf t = sel(atk, splat(1.5f), sel(dec, splat(sus), splat(0.f) - l(END)));
+    vf k = sel(atk, splat(ka), sel(dec, splat(kd), sel(low, krl, kr)));
+    lvl = fma(lvl - t, k, t);
+    const vf one = splat(1.f);
+    const vf hit = and0(atk, and0(lvl >= one, one));
     lvl = vmax(lvl - hit * (lvl - one), splat(0.f));
     st = st + hit;
     l.set(LV, lvl); l.set(ST, st);
@@ -425,8 +443,22 @@ template <bool LP, bool HP, bool O3, bool Hot, bool Sy = false>  // Sy: the sync
 VC_INLINE void controlBody(const Lane& l, const Sound& s, const Ctl& c) {
     const vm fresh = splat(0.5f) < l(FRESH);
     const vf rn = splat(c.rn);
-    envStep(l, AENV, ASTG, AEND, ALOW, c.ka, c.kd, c.kr, c.krl, s.amp.sustain);
-    if constexpr (LP || HP) envStep(l, FENV, FSTG, FEND, FLOW, c.fa, c.fd, c.fr, c.frl, s.feg.sustain);
+    if (c.ampAge) {
+        alignas(16) float kr[W], krl[W];
+        for (int i = 0; i < W; ++i) { const int a = l.p->age[l.o + i] & 15; kr[i] = c.krv[a]; krl[i] = c.krlv[a]; }
+        envStepV(l, AENV, ASTG, AEND, ALOW, c.ka, c.kd, load(kr), load(krl), s.amp.sustain);
+    } else {
+        envStep(l, AENV, ASTG, AEND, ALOW, c.ka, c.kd, c.kr, c.krl, s.amp.sustain);
+    }
+    if constexpr (LP || HP) {
+        if (c.fegAge) {
+            alignas(16) float fr[W], frl[W];
+            for (int i = 0; i < W; ++i) { const int a = l.p->age[l.o + i] & 15; fr[i] = c.frv[a]; frl[i] = c.frlv[a]; }
+            envStepV(l, FENV, FSTG, FEND, FLOW, c.fa, c.fd, load(fr), load(frl), s.feg.sustain);
+        } else {
+            envStep(l, FENV, FSTG, FEND, FLOW, c.fa, c.fd, c.fr, c.frl, s.feg.sustain);
+        }
+    }
     // pitch: key (with the sound's offsets) + drift + the channel's bend
     alignas(16) float bend[W];
     for (int i = 0; i < W; ++i) bend[i] = c.bend[l.p->channel[l.o + i] & 15];
@@ -735,7 +767,7 @@ void clearPos(Pool& p, uint32_t i) {
     for (int k = 0; k < NFIELDS; ++k) p.f[k][i] = 0.f;
     p.f[INC1][i] = p.f[INC2][i] = p.f[INC3][i] = 0.01f;
     p.f[ASTG][i] = p.f[FSTG][i] = p.f[PSTG][i] = 2.f; p.f[VOL][i] = p.f[VELG][i] = p.f[FADE][i] = 1.f; p.f[FRESH][i] = 1.f; p.f[VFEG][i] = p.f[VFEG2][i] = 1.f;
-    p.voice[i] = 0xff; p.channel[i] = 0; p.rng[i] = 1; p.nrng[i] = 1;
+    p.voice[i] = 0xff; p.channel[i] = 0; p.age[i] = 0; p.rng[i] = 1; p.nrng[i] = 1;
 }
 }  // namespace
 
@@ -778,6 +810,7 @@ void Core::install(uint32_t i, const Sound& in) {
     live_[i] = m;
     requiet_[i] = true;
     rng_[i] = kSeed;  // a loaded sound draws as a fresh instance's does, whatever it played before
+    ageIdx_[i] = 0;
     altPan_[i] = 1;
 }
 
@@ -911,6 +944,7 @@ void Core::noteOn(uint32_t v, uint32_t si, int ch, int key, float vel) {
         for (uint32_t i = 0; i < p.n; ++i) {
             if (p.voice[i] != u) continue;
             p.voice[i] = uint8_t(v); p.channel[i] = uint8_t(ch & 15);
+            p.age[i] = kAgeRank[ageIdx_[si]++ & 15];
             p.f[KEY][i] = k; p.f[GOFF][i] = 0; p.f[PANM][i] = float(panSteps);
             if (!(monoNow && s.porta && keyHeld)) { retrigger_(si, i); p.f[VELG][i] = s.velAmp[vi] * s.keyAmp[kc]; p.f[MDL][i] = float(s.model); }  // legato only in mono with portamento, a key held (it keeps its level)
             if (s.porta && (s.portaFull || keyHeld)) glide_(si, i, from);
@@ -932,6 +966,7 @@ void Core::noteOn(uint32_t v, uint32_t si, int ch, int key, float vel) {
             p.f[MDL][i] = float(s.model);
             p.f[PANM][i] = float(panSteps);
             p.voice[i] = uint8_t(v); p.channel[i] = uint8_t(ch & 15);
+            p.age[i] = kAgeRank[ageIdx_[si]++ & 15];
             p.f[KEY][i] = float(key) + s.keyOffset;
             p.f[UC][i] = float(c);
             p.f[PH1][i] = rnd(); p.f[PH2][i] = rnd();  // free-running oscillators
@@ -1047,7 +1082,7 @@ void Core::free_(uint32_t si, uint32_t owner) {
         const uint32_t last = --p.n;  // the positions above i are not the owner's: the one moved down is another note's
         if (i != last) {
             for (int k = 0; k < NFIELDS; ++k) p.f[k][i] = p.f[k][last];
-            p.voice[i] = p.voice[last]; p.channel[i] = p.channel[last]; p.rng[i] = p.rng[last]; p.nrng[i] = p.nrng[last];
+            p.voice[i] = p.voice[last]; p.channel[i] = p.channel[last]; p.age[i] = p.age[last]; p.rng[i] = p.rng[last]; p.nrng[i] = p.nrng[last];
         }
         clearPos(p, last);
     }
@@ -1138,6 +1173,9 @@ void Core::render(float* const* L, float* const* R, uint32_t frames, uint32_t on
         c.n = 0; c.piOverSr = float(3.14159265358979 / sr_);
         for (int ch = 0; ch < 16; ++ch) c.bend[ch] = bend_[ch] * (bend_[ch] >= 0 ? s.bendUp : -s.bendDown);
         float la = s.amp.la, ld = s.amp.ld, lr = s.amp.lr, lrl = s.amp.lrLow, fla = s.feg.la, fld = s.feg.ld, flr = s.feg.lr, flrl = s.feg.lrLow;
+        c.ampAge = s.ampAge; c.fegAge = s.fegAge;
+        if (c.ampAge) std::memcpy(c.ampLr, s.ampRelAge, sizeof c.ampLr);
+        if (c.fegAge) std::memcpy(c.fegLr, s.fegRelAge, sizeof c.fegLr);
         for (int f = 0; f < 2; ++f) { c.cut[f] = s.flt[f].cut; c.feg[f] = s.flt[f].feg; c.res[f] = s.flt[f].res; }
         c.lfoPitch[0] = s.lfoPitch[0]; c.lfoPitch[1] = s.lfoPitch[1]; c.lfoPitch[2] = s.lfoPitch[2];
         c.osc[0] = s.osc[0]; c.osc[1] = s.osc[1]; c.osc[2] = s.osc[2];
@@ -1220,9 +1258,15 @@ void Core::render(float* const* L, float* const* R, uint32_t frames, uint32_t on
             const float k = -s.invSrLn2;
             auto tau = [&](int kind, int d, float stored) { return raw[d] == s.stored[d] ? stored : k * t.invTau[kind][raw[d]]; };
             la = tau(TAttack, DAmpAttack, la); ld = tau(TAmpDecay, DAmpDecay, ld);
-            if (raw[DAmpRelease] != s.stored[DAmpRelease]) { lr = k * t.invTau[TAmpRelease][raw[DAmpRelease]]; lrl = lr * (s.amp.lrLow / s.amp.lr); }  // the slower law keeps its ratio
+            if (raw[DAmpRelease] != s.stored[DAmpRelease]) {
+                lr = k * t.invTau[TAmpRelease][raw[DAmpRelease]]; lrl = lr * (s.amp.lrLow / s.amp.lr);
+                c.ampAge = releaseAgeRates(raw[DAmpRelease], s.ageing, s.invSrLn2, c.ampLr);
+            }  // the slower law keeps its ratio
             fla = tau(TAttack, DFegAttack, fla); fld = tau(TFegDecay, DFegDecay, fld);
-            if (raw[DFegRelease] != s.stored[DFegRelease]) { flr = k * t.invTau[TFegRelease][raw[DFegRelease]]; flrl = flr * (s.feg.lrLow / s.feg.lr); }
+            if (raw[DFegRelease] != s.stored[DFegRelease]) {
+                flr = k * t.invTau[TFegRelease][raw[DFegRelease]]; flrl = flr * (s.feg.lrLow / s.feg.lr);
+                c.fegAge = releaseAgeRates(raw[DFegRelease], s.ageing, s.invSrLn2, c.fegLr);
+            }
         }
         const float lk[8] = {la, ld, lr, lrl, fla, fld, flr, flrl};
         std::memcpy(c.lk, lk, sizeof lk);
@@ -1240,6 +1284,14 @@ void Core::render(float* const* L, float* const* R, uint32_t frames, uint32_t on
                 c.n = n; c.rn = 1.f / fn;
                 c.ka = stepCoef(c.lk[0] * fn); c.kd = stepCoef(c.lk[1] * fn); c.kr = stepCoef(c.lk[2] * fn); c.krl = stepCoef(c.lk[3] * fn);
                 c.fa = stepCoef(c.lk[4] * fn); c.fd = stepCoef(c.lk[5] * fn); c.fr = stepCoef(c.lk[6] * fn); c.frl = stepCoef(c.lk[7] * fn);
+                if (c.ampAge) {
+                    const float lowRatio = s.amp.lrLow / s.amp.lr;
+                    for (int k = 0; k < 16; ++k) { c.krv[k] = stepCoef(c.ampLr[k] * fn); c.krlv[k] = stepCoef(c.ampLr[k] * lowRatio * fn); }
+                }
+                if (c.fegAge) {
+                    const float lowRatio = s.feg.lrLow / s.feg.lr;
+                    for (int k = 0; k < 16; ++k) { c.frv[k] = stepCoef(c.fegLr[k] * fn); c.frlv[k] = stepCoef(c.fegLr[k] * lowRatio * fn); }
+                }
                 for (int o = 0; o < 3; ++o)
                     if (s.plan.oscEg[o]) {
                         const Env& e = s.oscEg[o];
