@@ -6,8 +6,8 @@
 TEST(parameter_metadata) {
     Inst a(false);
     const uint32_t n = a.params->count(a.p);
-    CHECK_EQ(n, 67u);  // level, pan, polyphony limit, knobs 1-8, ribbon, switches 1-2, 24 destinations (ids 14-37), foot controller 2 and foot switch (38-39),
-                       // the oscillators' waves and the portamento time (destinations, 40-43; docs/parameters.md), the output bus (44), the pitch, every LFO's speed and the amplitude LFO's depth, the unison detune and spread, mono/poly, the balance, the oscillators' sync pitch, EG and LFO depths, oscillators 1-2's FM level, the noise level and tone, oscillators 1-2's ring level (destinations, 45-66)
+    CHECK_EQ(n, 68u);  // level, pan, polyphony limit, knobs 1-8, ribbon, switches 1-2, 24 destinations (ids 14-37), foot controller 2 and foot switch (38-39),
+                       // the oscillators' waves and the portamento time (destinations, 40-43; docs/parameters.md), the output bus (44), the pitch, every LFO's speed and the amplitude LFO's depth, the unison detune and spread, mono/poly, the balance, the oscillators' sync pitch, EG and LFO depths, oscillators 1-2's FM level, the noise level and tone, oscillators 1-2's ring level (destinations, 45-66), the model (67)
     std::vector<clap_id> seen;
     for (uint32_t i = 0; i < n; ++i) {
         clap_param_info_t info{};

@@ -77,6 +77,7 @@ struct Cost { double voiceBlock, rest; };
 Cost estimateCost(const PlanDesc&);
 
 // ---- the engine --------------------------------------------------------------------------------
+constexpr int kModelCount = 2;       // 0 Neutral, 1 Yamaha AN-X (docs/models.md)
 constexpr uint32_t kMaxVoices = 64;  // voice slots; the caller assigns them
 constexpr uint32_t kMaxSounds = 8;   // sound slots (each has its own voices' lanes)
 }  // namespace vcore
@@ -93,11 +94,12 @@ public:
     Core& operator=(const Core&) = delete;
     void prepare(double sampleRate);  // drops every voice; reloads no sound (call load again)
     // Applies the laws to a patch for this core's rate (any thread; uses libm, never allocates).
-    void compile(Sound& out, const Patch& patch) const;
+    void compile(Sound& out, const Patch& patch, int model = 0) const;  // model: 0 Neutral, 1 Yamaha AN-X (docs/models.md)
     // Puts a compiled sound in a slot (a copy; the slot keeps its gain and pan). Audio thread, or
     // whenever the slot's voices do not render.
     void install(uint32_t sound, const Sound& s);
-    void load(uint32_t sound, const Patch& patch) { Sound s; compile(s, patch); install(sound, s); }
+    void load(uint32_t sound, const Patch& patch, int model = 0) { Sound s; compile(s, patch, model); install(sound, s); }
+    void setModel(uint32_t sound, int model);        // the model notes begun from now on play under (a sounding note keeps its own)
     void setGain(uint32_t sound, float gain, float pan);  // the caller's level (linear) and pan (-1..1)
 
     void noteOn(uint32_t voice, uint32_t sound, int channel, int key, float velocity);  // velocity 0..1

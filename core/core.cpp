@@ -534,6 +534,22 @@ VC_INLINE void filterHot(int type, const Lane* l, int S, int n, vf (*buf)[kSub])
     else if (type == T) filterRun<N, kKinds[T].a, kKinds[T].b>(l, S, n, buf);
     else filterStage<N>(type, l, S, n, buf);
 }
+// The models (docs/models.md). A voice's MDL is 1 under Yamaha AN-X: the sound's one-pole high-pass on its oscillators (the sync
+// kernels already have it, for every model) and, at the end, the inverted sign. Per lane, once a step: a lane of Neutral voices only
+// tests its MDL floats and leaves buf as it is.
+VC_INLINE bool anyModel(const Lane& l) { for (int i = 0; i < W; ++i) if (l.p->f[MDL][l.o + i] != 0.f) return true; return false; }
+VC_INLINE void modelIn(const Lane& l, const Sound& s, int n, vf* buf) {
+    if (!anyModel(l)) return;
+    const vf md = l(MDL), k = splat(s.hpK);
+    vf lp = l(HPL);
+    for (int j = 0; j < n; ++j) { lp = fma(k, buf[j] - lp, lp); buf[j] = buf[j] - md * lp; }
+    l.set(HPL, lp);
+}
+VC_INLINE void modelOut(const Lane& l, int n, vf* buf) {
+    if (!anyModel(l)) return;
+    const vf sg = splat(1.f) - splat(2.f) * l(MDL);
+    for (int j = 0; j < n; ++j) buf[j] = buf[j] * sg;
+}
 template <Wave O1, Wave O2, Wave O3, bool LP, bool HP, bool X = false>  // X: the sync kernels (oscillatorsX, every oscillator at run time)
 struct Plan {
     static constexpr bool kHot = !X && (VC_LAYOUT == 2 || (VC_LAYOUT == 1 && O1 == Wave::Saw && O2 != Wave::Pulse && LP));
@@ -549,9 +565,10 @@ struct Plan {
         }
         if constexpr (LP) { if constexpr (kHot) filterHot<N, 1>(s.flt[0].type, l, L1, c.n, buf); else filterStage<N>(s.flt[0].type, l, L1, c.n, buf); }
         if constexpr (HP) { if constexpr (kHot) filterHot<N, 5>(s.flt[1].type, l, H1, c.n, buf); else filterStage<N>(s.flt[1].type, l, H1, c.n, buf); }
+        if constexpr (!X) for (int m = 0; m < N; ++m) modelIn(l[m], s, c.n, buf[m]);
         if constexpr (X) if (s.plan.noise && s.noiseSel) for (int m = 0; m < N; ++m) noiseRun(l[m], c, c.n, buf[m]);  // to the amplifier
         if (s.sat) for (int m = 0; m < N; ++m) saturate(l[m], s.satK, c.n, buf[m]);
-        for (int m = 0; m < N; ++m) amp(l[m], buf[m], c.n, aL, aR);
+        for (int m = 0; m < N; ++m) { modelOut(l[m], c.n, buf[m]); amp(l[m], buf[m], c.n, aL, aR); }
     }
     static void run(Pool& p, const Sound& s, const Ctl& c, vf* aL, vf* aR, int interleave) {
         const int lanes_ = int(p.n + W - 1) / W;
@@ -599,7 +616,7 @@ void quietEnds(Pool& p, const Sound& s, const Ctl& c) {
         if (s.plan.osc[o] != Wave::Off) osc += (o < 2 ? t.oscLevel[511] : s.osc[2]) * (s.plan.osc[o] == Wave::Pulse ? 2.f : 1.f) * kTabPeak;
     if (s.plan.ring[0] || s.plan.ring[1]) osc *= kTabPeak / kSinePeak;  // a ring's factor 1 - r + r m is at most the modulator's peak over the sine's
     if (s.plan.noise) osc += c.noiseAmp * (c.noiseLow > c.noiseHigh ? c.noiseLow : c.noiseHigh);  // the white source within +-1, the shelf's larger gain
-    if (s.plan.sync[0] || s.plan.sync[1] || s.plan.sync[2] || s.plan.mod3 || s.plan.noise) osc *= 2;  // the sync kernels' high-pass: y - its mean, at most twice the peak
+    if (s.plan.sync[0] || s.plan.sync[1] || s.plan.sync[2] || s.plan.mod3 || s.plan.noise || s.model) osc *= 2;  // the sync kernels' high-pass: y - its mean, at most twice the peak
     float hp[2] = {1, 1};  // a high-pass's output gain at its loudest cutoff
     for (int f = 0; f < 2; ++f)
         if (s.flt[f].type >= 5) { hp[f] = 0; for (float g : t.hpGain[s.flt[f].type - 5]) hp[f] = g > hp[f] ? g : hp[f]; }
@@ -667,11 +684,16 @@ void Core::prepare(double sr) {
     for (auto& s : sound_) s.loaded = false;
 }
 
-void Core::compile(Sound& s, const Patch& q) const {
+void Core::compile(Sound& s, const Patch& q, int model) const {
     s = Sound{};
     applyLaws(s, q, sr_);
+    s.model = uint8_t(model > 0 && model < kModelCount ? model : 0);
     s.kernel = kernelFor(s);
     s.loaded = true;
+}
+
+void Core::setModel(uint32_t i, int model) {
+    if (i < kMaxSounds) sound_[i].model = uint8_t(model > 0 && model < kModelCount ? model : 0);
 }
 
 void Core::install(uint32_t i, const Sound& in) {
@@ -801,7 +823,7 @@ void Core::noteOn(uint32_t v, uint32_t si, int ch, int key, float vel) {
             if (p.voice[i] != u) continue;
             p.voice[i] = uint8_t(v); p.channel[i] = uint8_t(ch & 15);
             p.f[KEY][i] = k; p.f[GOFF][i] = 0;
-            if (!(monoNow && s.porta && keyHeld)) { retrigger_(si, i); p.f[VELG][i] = s.velAmp[vi] * s.keyAmp[kc]; }  // legato only in mono with portamento, a key held (it keeps its level)
+            if (!(monoNow && s.porta && keyHeld)) { retrigger_(si, i); p.f[VELG][i] = s.velAmp[vi] * s.keyAmp[kc]; p.f[MDL][i] = float(s.model); }  // legato only in mono with portamento, a key held (it keeps its level)
             if (s.porta && (s.portaFull || keyHeld)) glide_(si, i, from);
         }
         slot_[v] = {int8_t(si), uint8_t(take), false, 0, 0};
@@ -818,6 +840,7 @@ void Core::noteOn(uint32_t v, uint32_t si, int ch, int key, float vel) {
         for (uint32_t c = 0; c < s.unison; ++c) {  // each voice of the note: its own free-running phases, drift and LFO phases
             const uint32_t i = p.n++;
             clearPos(p, i);
+            p.f[MDL][i] = float(s.model);
             p.voice[i] = uint8_t(v); p.channel[i] = uint8_t(ch & 15);
             p.f[KEY][i] = float(key) + s.keyOffset;
             p.f[UC][i] = float(c);

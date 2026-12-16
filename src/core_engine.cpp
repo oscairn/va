@@ -55,7 +55,7 @@ public:
         vcore::Patch raw = p.raw;  // the knobs as the shell holds them (they start the sound's boxes)
         for (int k = 0; k < 8; ++k) raw.set(vcore::Param(vcore::PartAssignableKnob1Value + k), int(std::lround(p.p[kKnob1 + k].get() * 1023)));
         for (int d = 0; d < vcore::kDests; ++d) if (hasRaw(d)) raw.set(kDestRaw[d], int(std::lround(p.p[paramOf(d)].get())));  // as the shell holds them
-        core_.compile(e.sound, raw);
+        core_.compile(e.sound, raw, int(std::lround(p.p[kModel].get())));
         e.level = p.p[kLevel].get(); e.pan = p.p[kPan].get();
         const auto est = vcore::estimateCost(e.sound.plan);
         cost_[c].voice.store(est.voiceBlock * kNanosPerInstruction * 1e-3 * maxBlock_ / 128, std::memory_order_relaxed);
@@ -79,6 +79,7 @@ public:
             return;
         }
         if (destOf(p) >= 0) { core_.setDestination(c, destOf(p), int(std::lround(x))); return; }
+        if (p == kModel) { core_.setModel(c, int(std::lround(x))); return; }  // new notes only
         if (p == kLevel) level_[c] = float(x);
         else if (p == kPan) pan_[c] = float(x);
         else return;

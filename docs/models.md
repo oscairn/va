@@ -6,19 +6,29 @@ things act over time (its behavior, code). The parameters are in [parameters.md]
 
 ## What exists today
 
-- There is **one model**, the reference's, and it is **compiled in**. Its laws are knot tables
-  (`core/laws.inc`, `core/filters.inc`, `core/curves.inc`) and formulas (`core/laws.cpp`); the engine
-  applies them once per sound at load time (`Core::compile`).
-- There is **no model file format, no model id and no selector**. Nothing in the repository loads a
-  model from a file, and no parameter, state field or layout control chooses one.
+- There are **two models**, and both are **compiled in**: model 0 **Neutral** (id `neutral`, the default for a new sound and for
+  every sound saved without a model id) and model 1 **Yamaha AN-X** (id `yamaha-an-x`). They share every law: the knot tables
+  (`core/laws.inc`, `core/filters.inc`, `core/curves.inc`) and formulas (`core/laws.cpp`), which the engine applies once per
+  sound at load time (`Core::compile`).
+- **Neutral** is the engine as it was before models: the laws below and no more. It renders exactly as 0.12.1 did.
+- **Yamaha AN-X** is Neutral's sound with two behaviors of the reference (`core/core.cpp`, `modelIn` and `modelOut`): a
+  first-order high-pass at 17 Hz on the oscillators of every sound (the engine had it only on sounds with sync, noise or oscillator
+  3 as a modulator; the corner is the one measured there, `hpK` in `core/laws.cpp`), and the output inverted (the engine's
+  oscillators are the reference's inverted), applied after the saturators, before the amplitude. Nothing else differs.
+- The selector is the CLAP parameter **Model** (id 67, stepped, 0 Neutral and 1 Yamaha AN-X, `docs/parameters.md`), saved with the
+  sound after its output bus only when it is not Neutral. It is not on `Layouts/va.json`'s pages: the player does not see it.
+  A value change reaches the engine as `Core::setModel`, a byte, and a **note takes the model its sound has when it starts**: a
+  note already sounding keeps its own (switching the polarity under it would click), and the next note plays the new one. The
+  per-sample cost for a lane of Neutral voices is a test of four floats once a step.
+- There is **no model file format**; nothing loads a model from a file.
 - **No model sets a parameter default.** Every parameter default is the `def` of `kParams`
   (`src/engine.h`), which `Patch` copies (`src/engine.h:110`); see `docs/parameters.md`.
 - The model's **hidden settings** are the raw patch parameters: 671 values in `core/params.inc`. CLAP
   parameters show 52 of them (44 controller box destinations, `docs/parameters.md`, and the 8 knobs'
   values); the other 619 are hidden. A sound's raw values are saved with the patch text and the CLAP
   state.
-- The plan for a model that is data, with a file format and a selector, is not built: see
-  [plan.md](plan.md) and the sections at the end of this file.
+- The plan for a model that is data, with a file format, is not built: see [plan.md](plan.md) and the sections at the end of
+  this file.
 
 ## The law tables
 
@@ -81,7 +91,8 @@ The shell exposes 44 of them as controller box destinations (50 destinations, id
 
 ## How to make your own
 
-There is no model file to write and no model to select: a model here is a source change and a rebuild.
+A model here is a source change and a rebuild; the two models are numbered in `vcore::kModelCount` (`core/vcore.h`), selected by
+the Model parameter, and behave differently in `modelIn` and `modelOut` (`core/core.cpp`).
 
 1. **Change a law**: edit its table in `core/laws.inc` or `core/filters.inc`, or its formula in
    `core/laws.cpp`. Take the values from a source you can name and say which in a comment next to
