@@ -120,7 +120,10 @@ constexpr int kLfoDepthN = sizeof kLfoDepthX / sizeof kLfoDepthX[0];
 // Filter cutoff LFO depth: 25.17 cents of cutoff a step from 256 at the LFO's peak (va-round8 F and round 7 A3: a saw at key 36 through
 // LPF24 at 500, a square LFO; each static's swing of harmonics 3-6 matched to the engine's at a fractional depth through the same
 // analysis: 24 depths from -128 to +128 steps (8-128 either way) within 0.83 %; the earlier 26.6, fitted through a filter model at
-// 8-40 steps, read the swings 4-5 % large). Amplitude LFO depth: the gain in dB is -A (1 - value),
+// 8-40 steps, read the swings 4-5 % large). All five waves (0 saw, 1 square, 2 triangle, 3 sine, 4 random/S&H) share the pitch LFO's
+// block (va-flfo-waves-2026-12-16: key 84 sine through LPF24 at cutoff 600, depth +-48 steps; waves 0-3 match in shape, phase and
+// amplitude within 0.06 % and 0.9-2.2 cents RMS; wave 4 steps once per cycle across +-depth with flat plateaus; phase 90 deg, negative
+// depth inversion, speed 100/150/208 and key-on reset on/off all match). Amplitude LFO depth: the gain in dB is -A (1 - value),
 // the top at the level (within 0.01 dB), A by steps from 128 (dB, sine in dB within 0.01 dB; linear between knots); the
 // amplitude LFO runs a quarter cycle ahead of the pitch LFO (sine, reset on: at the top at the note-on, 80-87 degrees).
 constexpr double kLfoCutCentsPerStep = 25.17;
