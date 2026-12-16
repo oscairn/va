@@ -86,11 +86,11 @@ static void testCoverage() {
     CHECK(notCovered(plain(), g, 64) == 0);
     Patch p = plain();
     p.set(Filter1FilterResonance, 200); p.set(Filter1FilterCutoff, 500);
-    CHECK(notCovered(p, g, 64) == 0);  // resonance law measured at cutoffs 400-800
+    CHECK(notCovered(p, g, 64) == 0);
     p.set(Filter1FilterCutoff, 900);
-    CHECK(notCovered(p, g, 64) == 1 && g[0].param == Filter1FilterResonance);
-    p.set(Filter1FilterCutoff, 1000);
-    CHECK(notCovered(p, g, 64) == 1 && g[0].param == Filter1FilterResonance);  // the cutoff law itself reaches 1023
+    CHECK(notCovered(p, g, 64) == 0);  // low-pass resonance covered at all cutoffs up to 1023
+    p.set(Filter1FilterCutoff, 1023);
+    CHECK(notCovered(p, g, 64) == 0);
     p = plain(); p.set(Osc3OscillatorOutLevel, 50); p.set(Unison, 2);  // oscillator 3 under 90: no measured level law (unison: covered)
     CHECK(notCovered(p, g, 64) == 1 && g[0].param == Osc3OscillatorOutLevel);
     p = plain(); p.set(Osc1OscillatorPitchLFODepth, 300); p.set(PitchLFOWave, 3);
@@ -102,9 +102,7 @@ static void testCoverage() {
     CHECK(notCovered(p, g, 64) == 2 && g[0].param == Filter1FilterCutoffEGDepth && g[1].param == Filter2FilterCutoffEGDepth);
     p.set(Filter2FilterControllerBox1Switch, 0);
     CHECK(notCovered(p, g, 64) == 1 && g[0].param == Filter1FilterCutoffEGDepth);
-    p.set(Box1ControllerSetRatio, 255);  // past +192 steps it stops at 448, as the reference; the EG's peak then takes resonance 50 to the top
-    CHECK(notCovered(p, g, 64) == 1 && g[0].param == Filter1FilterResonance);
-    p.set(Filter1FilterResonance, 32);
+    p.set(Box1ControllerSetRatio, 255);  // past +192 steps it stops at 448, as the reference; high-cutoff resonance is covered
     CHECK(notCovered(p, g, 64) == 0);
     p = plain(); p.set(Filter1FilterCutoffLFODepth, 280); p.set(FilterCutoffLFOWave, 3);
     CHECK(notCovered(p, g, 64) == 0 && describe(p).lfo[1]);  // the filter LFO: depth verified to 128 steps (va-round8 F)
@@ -246,11 +244,27 @@ static void testFilterTypes() {
     static const float kHp24c600[] = {-98.50f, -74.50f, -50.72f, -27.79f, -11.01f, -8.15f, -7.37f, -6.81f, -6.60f, -6.45f, -6.39f, -6.35f, -6.34f, -6.33f, -6.32f};
     static const float kLp24c780r64[] = {-3.74f, -3.73f, -3.70f, -3.57f, -3.05f, -2.19f, -1.04f, 1.68f, 1.56f, -12.75f, -24.36f, -39.28f, -48.89f, -60.68f, -66.88f};
     static const float kLp12c600r128[] = {-5.77f, -5.63f, -5.09f, -2.47f, 3.95f, -11.47f, -18.22f, -26.31f, -31.63f, -38.83f, -43.80f, -50.58f, -55.15f, -60.88f, -63.94f};
+    static const float kLp12c880r255[] = {-13.58f, -13.58f, -13.57f, -13.55f, -13.48f, -13.36f, -13.18f, -12.67f, -11.89f, -9.19f, -3.09f, -8.42f, -18.15f, -26.79f, -31.10f};
+    static const float kLp12c1000r128[] = {-5.81f, -5.81f, -5.81f, -5.81f, -5.80f, -5.79f, -5.77f, -5.72f, -5.66f, -5.46f, -5.17f, -4.30f, -2.92f, 2.97f, 7.47f};
+    static const float kLp12c1000r255[] = {-13.58f, -13.58f, -13.58f, -13.58f, -13.57f, -13.56f, -13.54f, -13.49f, -13.42f, -13.22f, -12.94f, -12.06f, -10.67f, -4.56f, 1.16f};
+    static const float kLp12c1023r128[] = {-5.81f, -5.81f, -5.81f, -5.81f, -5.81f, -5.80f, -5.79f, -5.76f, -5.71f, -5.59f, -5.42f, -4.91f, -4.16f, -1.73f, 2.89f};
+    static const float kLp12c1023eg320r255[] = {-13.58f, -13.58f, -13.58f, -13.58f, -13.57f, -13.56f, -13.55f, -13.52f, -13.48f, -13.36f, -13.19f, -12.68f, -11.93f, -9.51f, -4.92f};
+    static const float kLp24c1000r128[] = {-5.81f, -5.81f, -5.81f, -5.81f, -5.80f, -5.79f, -5.77f, -5.72f, -5.65f, -5.45f, -5.16f, -4.30f, -2.94f, 2.78f, 7.04f};
+    static const float kLp24c1023r255[] = {-13.58f, -13.58f, -13.58f, -13.58f, -13.57f, -13.56f, -13.55f, -13.52f, -13.48f, -13.36f, -13.18f, -12.67f, -11.91f, -9.45f, -4.66f};
+    static const float kLp18c1000r255[] = {-13.58f, -13.58f, -13.58f, -13.58f, -13.57f, -13.56f, -13.55f, -13.52f, -13.47f, -13.34f, -13.14f, -12.49f, -11.37f, -5.82f, -0.55f};
     const struct { const char* extra; const float* ref; } cases[] = {
         {"Filter1FilterType=2 Filter1FilterCutoff=660", kLp18c660}, {"Filter1FilterType=3 Filter1FilterCutoff=840", kLp12c840},
         {"Filter1FilterType=1 Filter1FilterCutoff=900", kLp24c900}, {"Filter1FilterType=4 Filter1FilterCutoff=720", kLp6c720},
         {"Filter2FilterType=5 Filter2FilterCutoff=600", kHp24c600}, {"Filter1FilterType=1 Filter1FilterCutoff=780 Filter1FilterResonance=64", kLp24c780r64},
-        {"Filter1FilterType=3 Filter1FilterCutoff=600 Filter1FilterResonance=128", kLp12c600r128}};
+        {"Filter1FilterType=3 Filter1FilterCutoff=600 Filter1FilterResonance=128", kLp12c600r128},
+        {"Filter1FilterType=3 Filter1FilterCutoff=880 Filter1FilterResonance=255", kLp12c880r255},
+        {"Filter1FilterType=3 Filter1FilterCutoff=1000 Filter1FilterResonance=128", kLp12c1000r128},
+        {"Filter1FilterType=3 Filter1FilterCutoff=1000 Filter1FilterResonance=255", kLp12c1000r255},
+        {"Filter1FilterType=3 Filter1FilterCutoff=1023 Filter1FilterResonance=128", kLp12c1023r128},
+        {"Filter1FilterType=3 Filter1FilterCutoff=1023 Filter1FilterCutoffEGDepth=320 Filter1FilterResonance=255", kLp12c1023eg320r255},
+        {"Filter1FilterType=1 Filter1FilterCutoff=1000 Filter1FilterResonance=128", kLp24c1000r128},
+        {"Filter1FilterType=1 Filter1FilterCutoff=1023 Filter1FilterResonance=255", kLp24c1023r255},
+        {"Filter1FilterType=2 Filter1FilterCutoff=1000 Filter1FilterResonance=255", kLp18c1000r255}};
     for (const auto& c : cases) {
         double d[15], worst = 0;
         filterResponse(c.extra, K, 15, d);

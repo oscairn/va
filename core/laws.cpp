@@ -218,7 +218,8 @@ constexpr float kPanDb[65] = {0, 0, 0, 0, 0, -0.376, -0.376, -0.376, -0.376, -0.
 // 32.7 Hz saw's harmonics against thru. The cutoff law gives the reference's fc (Hz) at each raw value (F3: LPF12 every 8 raw
 // steps, its F and q fitted within 0.001 dB); a section's undamped coefficient is Ft = 2 sin(pi fc / 44100), its damping
 // q = 2^(1 - r / 32) at resonance r (r 64 / 128 / 192 / 255: 0.5 / 0.125 / 0.031 / 0.0079, within 1 %), F = Ft (1 - min(q, 1) Ft / 4)
-// (within 0.4 % at 600 / 780 / 900 over every resonance), q at most 3 - 2F (864-1023); a one-pole's c = 1 - e^(-2 pi fc / 44100)
+// (within 0.4 % over every cutoff and resonance), q at most max(1, 3 - 2F) (864-1023 at r < 32), and the resonant low-pass section
+// carries a one-zero (1 - k) lp[n] + k lp[n - 1] with k = max(0, fc / 44100 - 0.5 q^2); a one-pole's c = 1 - e^(-2 pi fc / 44100)
 // (LPF6 and LPF18 at 540-960 within 0.3 %). The filter EG adds 0.5 semitone of fc a depth step (F2: depth 300 at 540 sounds at
 // 22.0 semitones over the static cutoff).
 #include "filters.inc"

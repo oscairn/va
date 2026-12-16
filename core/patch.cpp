@@ -89,11 +89,7 @@ bool readPatch(const char* text, Patch& out, char* error, size_t cap) {
 
 // ---- coverage -----------------------------------------------------------------------------------
 namespace {
-// The filters' measured reach (va-round5; docs/coverage.md). Resonance: any value while the cutoff's highest frequency (the patch's
-// with its boxes, the EG at its peak, key follow up to the zone's top key, velocity) is at most kResAnyHz, up to 64 to kRes64Hz, up
-// to 32 anywhere (LPF12 and LPF18 within 1.3 dB at the peak harmonic there, LPF24 within 0.7 dB). HPF18 and HPF6 measured from
-// cutoff 340 to 960.
-constexpr float kResAnyHz[2] = {2100, 700}, kRes64Hz[2] = {5900, 2100};  // LPF12 / LPF18, LPF24
+// The filters' measured reach (va-round5; docs/coverage.md). HPF18 and HPF6 measured from cutoff 340 to 960.
 struct Gaps {
     Gap* out; uint32_t cap, n = 0;
     void add(Param p, const char* why) { if (n < cap) out[n] = {p, why}; ++n; }
@@ -323,16 +319,6 @@ uint32_t notCovered(const Patch& q, Gap* out, uint32_t cap) {
         const Dest dc = f ? DCutoff2 : DCutoff, dr = f ? DReso2 : DReso, dd = f ? DFegDepth2 : DFegDepth;
         if (high && r.hi[dr] > 0) g.add(flt(f, Filter1FilterResonance), "high-pass resonance: its pass-band gain not measured");
         if ((t == 6 || t == 8) && (r.lo[dc] < 340 || r.hi[dc] > 960)) g.add(flt(f, Filter1FilterCutoff), "HPF18 / HPF6: measured at cutoffs 340-960");
-        if (!high && t != 4 && r.hi[dr] > 32) {
-            const double depth = 0.5 * std::max(0, r.hi[dd]) + (f ? 0.0 : 1.5 * (q[PartFEGDepth] - 64) * (q[PartFEGDepth] > 64));
-            const int top = q[ZoneZoneNoteLimitHigh] < q[PartNoteLimitHigh] ? q[ZoneZoneNoteLimitHigh] : q[PartNoteLimitHigh];
-            static const double kf[6] = {0, 1 / 3.0, 0.5, 2 / 3.0, 1, 2};
-            const double vs = (q[flt(f, Filter1FilterCutoffVelocitySensitivity)] - 256) * 0.065 * (q[flt(f, Filter1FilterCutoffVelocitySensitivity)] > 256);
-            const double peak = cutoffHz(r.hi[dc]) * std::exp2((depth + kf[q[flt(f, Filter1FilterCutoffKeyFollow)]] * std::max(0, top - 60) + vs) / 12);
-            const int k = t == 1;
-            if (peak > kResAnyHz[k] && (r.hi[dr] > 64 || peak > kRes64Hz[k]))
-                g.add(flt(f, Filter1FilterResonance), "resonance at high cutoffs: the fit misses by over 1 dB there (any value to 2.1 kHz, LPF24 0.7 kHz; to 64 up to 5.9 / 2.1 kHz; 32 anywhere)");
-        }
         if (f == 1 && q[PartFilterCutoffFrequency] != 64 && !(q[Filter2FilterCutoff] == 0 && q[PartFilterCutoffFrequency] < 64))
             g.add(PartFilterCutoffFrequency, "the part's cutoff offset on filter 2: not measured");
         if (r.lo[dd] < -160) g.add(flt(f, Filter1FilterCutoffEGDepth), "EG depth (with its boxes) under 96: law measured 96-448 (it stops at 448)");
