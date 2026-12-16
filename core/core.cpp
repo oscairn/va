@@ -931,8 +931,13 @@ void Core::noteOn(uint32_t v, uint32_t si, int ch, int key, float vel) {
         sources_(si, ch, src);
         boxRaw(s, src, knob_[si], raw, dest_[si], mod_[si]);
         const bool mono = raw[DMono] == 0;
-        if (!mono) nheld_[si] = 0;  // keys held in mono no longer come back
-        mono_[si] = mono;
+        if (mono != mono_[si]) {
+            // Switching mono <-> poly while keys are held takes effect on the next note-on (va-vkm-2026-12-16):
+            // cut any sounding voices of this sound and clear the mono held-key stack so the new note starts cleanly.
+            while (p.n > 0) free_(si, p.voice[0]);
+            nheld_[si] = 0;
+            mono_[si] = mono;
+        }
     }
     const bool monoNow = mono_[si];
     const float k = float(key) + s.keyOffset;
@@ -976,7 +981,7 @@ void Core::noteOn(uint32_t v, uint32_t si, int ch, int key, float vel) {
             p.voice[i] = uint8_t(v); p.channel[i] = uint8_t(ch & 15);
             p.age[i] = kAgeRank[ageIdx_[si]++ & 15];
             p.f[KEY][i] = k; p.f[GOFF][i] = 0; p.f[PANM][i] = float(panSteps);
-            if (!(monoNow && s.porta && keyHeld)) { retrigger_(si, i); p.f[VELG][i] = s.velAmp[vi] * s.keyAmp[kc]; p.f[MDL][i] = float(s.model); }  // legato only in mono with portamento, a key held (it keeps its level)
+            if (!(monoNow && s.porta && keyHeld)) { retrigger_(si, i); const float g = s.velAmp[vi] * s.keyAmp[kc]; p.f[VELG][i] = g < s.ampHeadroom ? g : s.ampHeadroom; p.f[MDL][i] = float(s.model); }  // legato only in mono with portamento, a key held (it keeps its level)
             if (s.porta && (s.portaFull || keyHeld)) glide_(si, i, from);
         }
         slot_[v] = {int8_t(si), uint8_t(take), false, 0, 0};
@@ -1011,7 +1016,7 @@ void Core::noteOn(uint32_t v, uint32_t si, int ch, int key, float vel) {
                 p.f[DS3][i] = s.driftMean + (rnd() * 2 - 1) * s.driftStatic;
                 p.f[DA3][i] = rnd() * 2 - 1; p.f[DB3][i] = rnd() * 2 - 1; p.f[DP3][i] = rnd();
             }
-            p.f[VELG][i] = s.velAmp[vi] * s.keyAmp[kc];  // the note's level by its velocity and key
+            { const float g = s.velAmp[vi] * s.keyAmp[kc]; p.f[VELG][i] = g < s.ampHeadroom ? g : s.ampHeadroom; }  // the note's level by its velocity and key, capped at level 511
             {  // its own noise: the voice's drift seed hashed, far along the xorshift cycle from every other voice's (seeds a few states
                // apart give one stream a few samples apart, a comb); the sound's random sequence is not advanced (other sounds unchanged)
                 uint32_t z = p.rng[i] * 0x9E3779B9u;

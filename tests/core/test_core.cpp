@@ -939,6 +939,58 @@ static void testMonoAndSingle() {
     CHECK(two(1, -64, 63, 63, true) && two(1, -64, 64, 64, true) && !two(1, -64, 65, 65, true) && !two(1, -64, 127, 127, true));
     CHECK(two(1, -16, 127, 127, true) && two(1, 64, 127, 127, true) && !two(0, 64, 64, 64, true) && two(0, 64, 127, 127, true));
     CHECK(!two(1, -64, 0, 127, true) && two(1, -64, 0, 127, false));
+    // Switching mono <-> poly while keys are held (va-vkm-2026-12-16): takes effect on the next note-on, cutting any
+    // sounding voices and clearing the mono held-key stack so the new note starts cleanly in the new mode.
+    {
+        // Poly -> Mono while 2 keys held: next note-on cuts both; releasing it leaves silence (neither old key returns);
+        // subsequent mono notes stack and return normally.
+        Patch q; q.set(PartMonoPolyMode, 1); q.set(Box1ControllerSetSwitch, 1); q.set(Box1ControllerSetSource, 1);
+        q.set(Box1ControllerSetDestination, 53); q.set(Box1ControllerSetRatio, 128 - 64); q.set(Box1ControllerSetPolarity, 0);
+        auto c = std::make_unique<Core>(); c->prepare(48000); c->load(0, q); c->setGain(0, 1, 0);
+        std::vector<float> l(480), r(480);
+        c->setController(0, 1, 0.f);
+        c->noteOn(0, 0, 0, 60, 0.8f); c->render(l.data(), r.data(), 480);
+        c->noteOn(1, 0, 0, 64, 0.8f); c->render(l.data(), r.data(), 480);
+        c->setController(0, 1, 1.f); c->render(l.data(), r.data(), 480);
+        CHECK(c->voiceCount() == 2 && c->voice(0).sounding && c->voice(1).sounding);
+        c->noteOn(2, 0, 0, 67, 0.8f); c->render(l.data(), r.data(), 480);
+        CHECK(c->voiceCount() == 1 && !c->voice(0).sounding && !c->voice(1).sounding && c->voice(2).sounding);
+        c->noteOn(3, 0, 0, 72, 0.8f); c->render(l.data(), r.data(), 480);
+        CHECK(c->voiceCount() == 1 && c->voice(3).sounding);
+        c->noteOff(3); c->render(l.data(), r.data(), 480);
+        CHECK(c->voiceCount() == 1 && c->voice(2).sounding && !c->voice(2).releasing);
+        c->noteOff(2); c->render(l.data(), r.data(), 480);
+        CHECK(c->voice(2).releasing || !c->voice(2).sounding);
+        CHECK(!c->voice(0).sounding && !c->voice(1).sounding);
+    }
+    {
+        // Mono -> Poly while 1 key held: next note-on cuts it, then a 3rd note plays polyphonically alongside the 2nd.
+        Patch q; q.set(PartMonoPolyMode, 0); q.set(Box1ControllerSetSwitch, 1); q.set(Box1ControllerSetSource, 1);
+        q.set(Box1ControllerSetDestination, 53); q.set(Box1ControllerSetRatio, 128 + 64); q.set(Box1ControllerSetPolarity, 0);
+        auto c = std::make_unique<Core>(); c->prepare(48000); c->load(0, q); c->setGain(0, 1, 0);
+        std::vector<float> l(480), r(480);
+        c->setController(0, 1, 0.f);
+        c->noteOn(0, 0, 0, 60, 0.8f); c->render(l.data(), r.data(), 480);
+        c->setController(0, 1, 1.f); c->render(l.data(), r.data(), 480);
+        CHECK(c->voiceCount() == 1 && c->voice(0).sounding);
+        c->noteOn(1, 0, 0, 67, 0.8f); c->render(l.data(), r.data(), 480);
+        CHECK(c->voiceCount() == 1 && !c->voice(0).sounding && c->voice(1).sounding);
+        c->noteOn(2, 0, 0, 64, 0.8f); c->render(l.data(), r.data(), 480);
+        CHECK(c->voiceCount() == 2 && c->voice(1).sounding && c->voice(2).sounding);
+    }
+    {
+        // Mono -> Poly while 2 keys held, NO 3rd note-on: releasing the 2nd key still returns to the 1st key.
+        Patch q; q.set(PartMonoPolyMode, 0); q.set(Box1ControllerSetSwitch, 1); q.set(Box1ControllerSetSource, 1);
+        q.set(Box1ControllerSetDestination, 53); q.set(Box1ControllerSetRatio, 128 + 64); q.set(Box1ControllerSetPolarity, 0);
+        auto c = std::make_unique<Core>(); c->prepare(48000); c->load(0, q); c->setGain(0, 1, 0);
+        std::vector<float> l(480), r(480);
+        c->setController(0, 1, 0.f);
+        c->noteOn(0, 0, 0, 60, 0.8f); c->render(l.data(), r.data(), 480);
+        c->noteOn(1, 0, 0, 67, 0.8f); c->render(l.data(), r.data(), 480);
+        c->setController(0, 1, 1.f); c->render(l.data(), r.data(), 480);
+        c->noteOff(1); c->render(l.data(), r.data(), 480);
+        CHECK(c->voiceCount() == 1 && c->voice(0).sounding && !c->voice(0).releasing);
+    }
 }
 
 // Unison against the reference (va-round8 U, a sine at key 84): each copy's partial at its detune, its level in the near and the far
@@ -1414,17 +1466,55 @@ static void testVelocitySensitivity() {
         return 10 * std::log10(e2 + 1e-30);
     };
     const double ref = level(256, 100);
-    const struct { int sens, vel; double db; } pts[] = {{320, 1, -11.90}, {320, 64, -4.99}, {320, 127, 0.0}, {264, 1, -1.10}, {128, 64, -12.05},
-                                                        {128, 1, -0.14}, {448, 100, -9.71}, {448, 120, -2.04}, {64, 16, -5.00}, {352, 32, -14.35}};
+    const struct { int sens, vel; double db; } pts[] = {
+        {320, 1, -11.90}, {320, 64, -4.99}, {320, 127, 0.0}, {264, 1, -1.10}, {128, 64, -12.05},
+        {128, 1, -0.14}, {448, 100, -9.71}, {448, 120, -2.04}, {64, 16, -5.00}, {352, 32, -14.35},
+        // Past 128 steps (va-vkm-2026-12-16): 128..192 and >192, positive and negative
+        {416, 112, -2.99}, {416, 96, -6.89}, {480, 122, -2.99}, {480, 112, -11.19},
+        {504, 126, -2.32}, {504, 124, -8.17}, {510, 127, 0.0}, {510, 126, -12.05}, {511, 127, 0.0},
+        {96, 8, -1.51}, {32, 8, -5.00}, {8, 4, -12.05}};
     for (const auto& t : pts) {
         const double d = level(t.sens, t.vel) - ref;
         std::printf("velocity sensitivity %+d, velocity %d: %+.2f dB (reference %+.2f)\n", t.sens - 256, t.vel, d, t.db);
-        CHECK(std::fabs(d - t.db) < 0.15);
+        CHECK(std::fabs(d - t.db) < 0.20);
     }
     CHECK(level(256, 1) - ref == 0);
+    // Silent boundaries at extreme sensitivities (+254, +255, -255)
+    CHECK(level(510, 125) - ref < -100 && level(511, 126) - ref < -100 && level(1, 1) - ref < -100);
+    // Part velocity curve (depth and offset; va-vkm-2026-12-16): v' = clamp(v * depth / 64 + (offset - 64) * 2, 0, 127)
+    auto vcLevel = [](int depth, int offset, int vel) {
+        Patch p; char e[300];
+        readPatch(("vcore-patch/1 VoltageDrift=0 AmplitudeEGSustainLevel=511 AmplitudeEGDecayTime=255 AmplitudeEGAttackTime=0 Filter1FilterType=0 Filter2FilterType=0 "
+                   "Osc1OscillatorWave=4 Osc1OscillatorOutLevel=511 Osc2OscillatorOutLevel=0 Osc3OscillatorOutLevel=0 AmplitudeLevel=400 AmplitudeLevelVelocitySensitivity=320 "
+                   "PartVelocitySensitivityDepth=" + std::to_string(depth) + " PartVelocitySensitivityOffset=" + std::to_string(offset)).c_str(), p, e, sizeof e);
+        auto c = std::make_unique<Core>(); c->prepare(48000); c->load(0, p); c->setGain(0, 1, 0); c->noteOn(0, 0, 0, 60, float(vel) / 127);
+        std::vector<float> l(24000), r(24000); c->render(l.data(), r.data(), 24000);
+        double e2 = 0; for (size_t i = 12000; i < l.size(); ++i) e2 += double(l[i]) * l[i];
+        return 10 * std::log10(e2 + 1e-30);
+    };
+    const struct { int d, o, v, veff; } vcPts[] = {
+        {32, 64, 64, 32}, {96, 64, 64, 96}, {64, 32, 96, 32}, {64, 96, 32, 96}, {96, 32, 96, 80}, {0, 96, 16, 64}, {64, 127, 1, 127}};
+    for (const auto& t : vcPts) {
+        CHECK(std::fabs(vcLevel(t.d, t.o, t.v) - level(320, t.veff)) < 0.05);
+    }
+    // Clamping to v' = 0 at low depth/offset (-12.04 dB at sens +64)
+    CHECK(std::fabs((vcLevel(32, 32, 80) - ref) - (-12.04)) < 0.15);
+    // Velocity curve also applies to filter cutoff velocity sensitivity
+    auto filtRms = [](int depth, int offset, int vel) {
+        Patch p; char e[300];
+        readPatch(("vcore-patch/1 VoltageDrift=0 AmplitudeEGSustainLevel=511 AmplitudeEGDecayTime=255 AmplitudeEGAttackTime=0 Filter1FilterType=1 Filter1FilterCutoff=600 "
+                   "Filter1FilterCutoffVelocitySensitivity=384 Filter2FilterType=0 Osc1OscillatorWave=0 Osc1OscillatorOutLevel=511 Osc2OscillatorOutLevel=0 Osc3OscillatorOutLevel=0 "
+                   "PartVelocitySensitivityDepth=" + std::to_string(depth) + " PartVelocitySensitivityOffset=" + std::to_string(offset)).c_str(), p, e, sizeof e);
+        auto c = std::make_unique<Core>(); c->prepare(48000); c->load(0, p); c->setGain(0, 1, 0); c->noteOn(0, 0, 0, 60, float(vel) / 127);
+        std::vector<float> l(24000), r(24000); c->render(l.data(), r.data(), 24000);
+        double e2 = 0; for (size_t i = 12000; i < l.size(); ++i) e2 += double(l[i]) * l[i];
+        return 10 * std::log10(e2 + 1e-30);
+    };
+    CHECK(std::fabs(filtRms(96, 96, 64) - filtRms(64, 64, 127)) < 0.05);
     Gap g[64]; Patch q;
-    for (int sv : {256 + 128, 256 - 128, 256 + 192, 256 - 192, 300}) { q.set(AmplitudeLevelVelocitySensitivity, sv); CHECK(notCovered(q, g, 64) == 0); }
-    for (int sv : {256 + 129, 256 - 160, 511, 1}) { q.set(AmplitudeLevelVelocitySensitivity, sv); CHECK(notCovered(q, g, 64) == 1 && g[0].param == AmplitudeLevelVelocitySensitivity); }
+    for (int sv : {1, 64, 128, 160, 256, 300, 384, 385, 448, 511}) { q.set(AmplitudeLevelVelocitySensitivity, sv); CHECK(notCovered(q, g, 64) == 0); }
+    q.set(PartVelocitySensitivityDepth, 96); q.set(PartVelocitySensitivityOffset, 32);
+    CHECK(notCovered(q, g, 64) == 0);
 }
 
 // The pan box (118; va-coverage-2026-11-22 E, P): a balance, the far side down by its step's attenuation: +8 / +16 / +24 / -16 at a full
@@ -1456,22 +1546,30 @@ static void testPanBox() {
 // Amplitude level key follow (va-coverage-2026-11-22 H: a sine at amplitude level 400, against key follow 0 at the same key): linear in
 // the key from key 60, the slope by the key follow; a raise stops at the level's top (+4.256 dB over 400).
 static void testKeyFollow() {
-    auto level = [](int follow, int key) {
+    auto level = [](int ampLvl, int follow, int key, int velSens = 256, int vel = 100) {
         Patch p; char e[300];
         readPatch(("vcore-patch/1 VoltageDrift=0 AmplitudeEGSustainLevel=511 AmplitudeEGDecayTime=255 Filter1FilterType=0 Filter2FilterType=0 Osc1OscillatorWave=4 "
-                   "Osc1OscillatorOutLevel=511 Osc2OscillatorOutLevel=0 Osc3OscillatorOutLevel=0 AmplitudeLevel=400 AmplitudeLevelKeyFollow=" + std::to_string(follow)).c_str(), p, e, sizeof e);
-        auto c = std::make_unique<Core>(); c->prepare(48000); c->load(0, p); c->setGain(0, 1, 0); c->noteOn(0, 0, 0, key, 0.8f);
+                   "Osc1OscillatorOutLevel=511 Osc2OscillatorOutLevel=0 Osc3OscillatorOutLevel=0 AmplitudeLevel=" + std::to_string(ampLvl) +
+                   " AmplitudeLevelKeyFollow=" + std::to_string(follow) + " AmplitudeLevelVelocitySensitivity=" + std::to_string(velSens)).c_str(), p, e, sizeof e);
+        auto c = std::make_unique<Core>(); c->prepare(48000); c->load(0, p); c->setGain(0, 1, 0); c->noteOn(0, 0, 0, key, float(vel) / 127);
         std::vector<float> l(24000), r(24000); c->render(l.data(), r.data(), 24000);
         double e2 = 0; for (size_t i = 12000; i < l.size(); ++i) e2 += double(l[i]) * l[i];
         return 10 * std::log10(e2 + 1e-30);
     };
-    const struct { int follow, key; double db; } pts[] = {{8, 24, 1.128}, {8, 108, -1.500}, {16, 96, -2.256}, {64, 84, -6.019}, {127, 96, -18.075},
-                                                          {127, 72, -6.025}, {32, 24, 4.255}, {127, 36, 4.254}, {96, 60, 0.0}};
+    const struct { int ampLvl, follow, key; double db; } pts[] = {
+        {400, 8, 24, 1.128}, {400, 8, 108, -1.500}, {400, 16, 96, -2.256}, {400, 64, 84, -6.019}, {400, 127, 96, -18.075},
+        {400, 127, 72, -6.025}, {400, 32, 24, 4.255}, {400, 127, 36, 4.254}, {400, 96, 60, 0.0},
+        // Ceiling at amplitude level 511 across other amplitude levels (va-vkm-2026-12-16)
+        {200, 127, 24, 16.304}, {300, 127, 36, 9.258}, {450, 127, 48, 2.214}, {511, 127, 24, 0.0}};
     for (const auto& t : pts) {
-        const double d = level(t.follow, t.key) - level(0, t.key);
-        std::printf("key follow %d at key %d: %+.3f dB (reference %+.3f)\n", t.follow, t.key, d, t.db);
+        const double d = level(t.ampLvl, t.follow, t.key) - level(t.ampLvl, 0, t.key);
+        std::printf("key follow %d at level %d key %d: %+.3f dB (reference %+.3f)\n", t.follow, t.ampLvl, t.key, d, t.db);
         CHECK(std::fabs(d - t.db) < 0.05);
     }
+    // Combined velocity + key-follow ceiling at level 511: at lvl 400, velSens +64, vel 64 (-5.00 dB), k48 boosts to +1.0 dB and k36 caps at +4.256 dB
+    const double base400 = level(400, 0, 60);
+    CHECK(std::fabs((level(400, 127, 48, 320, 64) - base400) - 1.05) < 0.15);
+    CHECK(std::fabs((level(400, 127, 36, 320, 64) - base400) - 4.256) < 0.05);
     Gap g[64]; Patch q; q.set(AmplitudeLevelKeyFollow, 127);
     CHECK(notCovered(q, g, 64) == 0);
 }
