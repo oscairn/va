@@ -3,6 +3,12 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
+    inputs:
+      cache:
+        description: 'Use build caches (set false for a cold build)'
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -41,16 +47,18 @@ jobs:
           plugin_v=$(python3 tools/release/version.py)
           [ -n "$cmake_v" ] && [ "$cmake_v" = "$plugin_v" ] || { echo "CMake says '$cmake_v', the plugin descriptor says '$plugin_v'"; exit 1; }
       - uses: hendrikmuhs/ccache-action@v1.2.24
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && (github.event_name != 'workflow_dispatch' || inputs.cache != false) && vars.OSCAIRN_CI_CACHE != 'off'
         with:
           key: va-${{ matrix.os }}-${{ matrix.compiler }}-Release-none
           max-size: 200M
           evict-old-files: job
       - name: Configure
         if: runner.os != 'Windows'
+        env:
+          CMAKE_CXX_COMPILER_LAUNCHER: ${{ (github.event_name != 'workflow_dispatch' || inputs.cache != false) && vars.OSCAIRN_CI_CACHE != 'off' && 'ccache' || '' }}
         run: >
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          ${CMAKE_CXX_COMPILER_LAUNCHER:+-DCMAKE_CXX_COMPILER_LAUNCHER=$CMAKE_CXX_COMPILER_LAUNCHER}
       - name: Configure (MSVC)
         if: runner.os == 'Windows'
         run: cmake -S . -B build
@@ -76,14 +84,17 @@ jobs:
       - name: Lower ASLR entropy
         run: sudo sysctl vm.mmap_rnd_bits=28
       - uses: hendrikmuhs/ccache-action@v1.2.24
+        if: (github.event_name != 'workflow_dispatch' || inputs.cache != false) && vars.OSCAIRN_CI_CACHE != 'off'
         with:
           key: va-ubuntu-24.04-clang-Debug-${{ matrix.name }}
           max-size: 200M
           evict-old-files: job
       - name: Configure
+        env:
+          CMAKE_CXX_COMPILER_LAUNCHER: ${{ (github.event_name != 'workflow_dispatch' || inputs.cache != false) && vars.OSCAIRN_CI_CACHE != 'off' && 'ccache' || '' }}
         run: >
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=clang++
-          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          ${CMAKE_CXX_COMPILER_LAUNCHER:+-DCMAKE_CXX_COMPILER_LAUNCHER=$CMAKE_CXX_COMPILER_LAUNCHER}
           "-DCMAKE_CXX_FLAGS=${{ matrix.flags }} -g"
           "-DCMAKE_EXE_LINKER_FLAGS=${{ matrix.flags }}"
           "-DCMAKE_MODULE_LINKER_FLAGS=${{ matrix.flags }}"
