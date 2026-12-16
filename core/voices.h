@@ -136,6 +136,11 @@ struct Sound {
     float satC = 0, satCa = 0;
     float satK = 0;  // the x^2 term's DC is taken out (the reference's output carries none): a one-pole mean of it at 5 Hz, this a frame
     float gain = 1, panL = 0.70710678f, panR = 0.70710678f;  // the caller's level and pan
+    // Pan modulation (laws.cpp, core.cpp): per-note random, alternate and key-scaling steps added to box 118 before one +-64 clamp.
+    uint8_t panRand = 0;    // raw 0..127 (uniform within +-panRand/2 steps)
+    int8_t panAlt = 0;      // -63..+63 steps (raw - 64, -64 clamped to -63), flips sign every note-on
+    int8_t panScale = 0;    // -64..+64 steps per 32 keys (raw - 64, +63 as +64)
+    bool panMod = false;    // any pan modulation active (false: existing fast path, bit-for-bit unchanged)
     // Unison (laws.cpp): a note sounds as `unison` engine voices (1, 2 or 4), each a whole voice with its own free-running phases and
     // drift; copy c is detuned by uniMul[c] semitones a step of the detune and weighed by uniGain[spread][0 left, 1 right][c] (its level and
     // its place in the spread). The detune and the spread are box destinations: a voice keeps its copy's number (UC).
@@ -176,6 +181,7 @@ enum Field {
     SHM1, DSHM1, SHM2, DSHM2, SHM3, DSHM3, SHK1, DSHK1, SHK2, DSHK2, SHK3, DSHK3,  // wave shaper: mix m and drive k (ramped)
     OE1, OS1, OEND1, OLOW1, OE2, OS2, OEND2, OLOW2, OE3, OS3, OEND3, OLOW3, HPL,  // the oscillators' EGs; the high-pass's low-pass state
     NLP,  // the noise shelf's low-pass state
+    PANM, // per-voice pan modulation steps (alt + scaling + random)
     MDL,   // the model its note began under (0 or 1)
     QEND,  // released: the amplitude envelope level at or under which the note's output gain is below -96 dBFS (0: none; the end test only)
     NFIELDS

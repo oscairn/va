@@ -233,9 +233,6 @@ uint32_t notCovered(const Patch& q, Gap* out, uint32_t cap) {
     Reach r;
     reach(q, g, r);
     // common
-    g.need(q, RandomPanDepth, 0, 0, "pan modulation: not built");
-    g.need(q, AlternatePanDepth, 64, 64, "pan modulation: not built");
-    g.need(q, ScalingPanDepth, 64, 64, "pan modulation: not built");
     g.need(q, KeyOnDelayTimeLength, 0, 0, "key-on delay: not built");
     g.need(q, KeyOnDelayTempoSyncSwitch, 0, 0, "key-on delay: not built");
     g.need(q, OSCReset, 0, 0, "oscillator reset modes: not built (free running only)");
