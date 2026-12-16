@@ -13,7 +13,7 @@ mkdir -p "$OUT/runs"
 g++ $F "$SRC/core/core.cpp" "$SRC/core/laws.cpp" "$SRC/core/patch.cpp" "$SRC/tools/vcbench.cpp" -o "$OUT/vcbench"
 # the plugin as a host loads it, and the hosted driver (the shell's cost: hosted-* cases)
 I="-I$SRC/third_party/clap/include -I$SRC/third_party/oscairn-clap/include"
-g++ $F -shared -fPIC -fvisibility=hidden $I "$SRC/src/plugin.cpp" "$SRC/src/core_engine.cpp" "$SRC/core/core.cpp" "$SRC/core/laws.cpp" "$SRC/core/patch.cpp" -o "$OUT/va.clap"
+g++ $F -shared -fPIC -fvisibility=hidden $I "$SRC/src/plugin.cpp" "$SRC/src/core_engine.cpp" "$SRC/src/model.cpp" "$SRC/core/core.cpp" "$SRC/core/laws.cpp" "$SRC/core/patch.cpp" -o "$OUT/va.clap"
 g++ $F $I "$SRC/tools/hostbench.cpp" -o "$OUT/hostbench" -ldl
 run() {  # name args...
   n=$1; shift; d="$OUT/runs/$n"; rm -rf "$d"; mkdir -p "$d"

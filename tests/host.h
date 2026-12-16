@@ -5,6 +5,7 @@
 #pragma once
 #include <clap/clap.h>
 #include <dlfcn.h>
+#include <oscairn-clap/assets.h>
 #include <oscairn-clap/memory.h>
 #include <oscairn-clap/sound-contexts.h>
 #include <oscairn-clap/voice-budget.h>
@@ -136,6 +137,42 @@ inline const clap_host_t* testHost() {
     return &h;
 }
 
+struct AssetsHost {
+    std::string modelsRoot;
+    std::string userModelsRoot;
+    bool callbackRequested = false;
+    clap_host_t host{};
+    oscairn_host_assets_t assets{};
+
+    AssetsHost(std::string models, std::string userModels = {})
+        : modelsRoot(std::move(models)), userModelsRoot(std::move(userModels)) {
+        assets.resolve = nullptr;
+        assets.library_root = [](const void* owner, const char* library_id, const char*, char* path, uint32_t cap) -> bool {
+            const auto* h = static_cast<const clap_host_t*>(owner);
+            const auto* self = static_cast<const AssetsHost*>(h->host_data);
+            const std::string* root = nullptr;
+            if (!std::strcmp(library_id, "org.oscairn.va.models") && !self->modelsRoot.empty()) root = &self->modelsRoot;
+            else if (!std::strcmp(library_id, "org.oscairn.va.user-models") && !self->userModelsRoot.empty()) root = &self->userModelsRoot;
+            if (!root || root->size() + 1 > cap) return false;
+            std::memcpy(path, root->c_str(), root->size() + 1);
+            return true;
+        };
+        assets.create = nullptr;
+        assets.resolve_sample = nullptr;
+        host = {CLAP_VERSION, this, "va-tests", "oscairn", "", "1",
+                [](const clap_host_t* h, const char* ext) -> const void* {
+                    auto* self = static_cast<const AssetsHost*>(h->host_data);
+                    if (!std::strcmp(ext, OSCAIRN_EXT_ASSETS) || !std::strcmp(ext, OSCAIRN_EXT_ASSETS_DRAFT_3) ||
+                        !std::strcmp(ext, OSCAIRN_EXT_ASSETS_DRAFT_2))
+                        return &self->assets;
+                    return nullptr;
+                },
+                [](const clap_host_t*) {},
+                [](const clap_host_t*) { ++g_wakes; },
+                [](const clap_host_t* h) { static_cast<AssetsHost*>(h->host_data)->callbackRequested = true; }};
+    }
+};
+
 struct Inst {
     const clap_plugin_t* p = nullptr;
     const clap_plugin_params_t* params = nullptr;
@@ -158,10 +195,10 @@ struct Inst {
     bool badStatus = false, badTime = false;
     clap_process_status status = CLAP_PROCESS_CONTINUE;  // what the last block returned
 
-    explicit Inst(bool start = true) {
+    explicit Inst(bool start = true, const clap_host_t* customHost = nullptr) {
         auto& lib = library();
         if (!lib.factory) return;
-        p = lib.factory->create_plugin(lib.factory, testHost(), kId);
+        p = lib.factory->create_plugin(lib.factory, customHost ? customHost : testHost(), kId);
         if (!p) { ++g_failures; return; }
         // A host may refuse a plugin with any of these missing.
         if (!p->init || !p->destroy || !p->activate || !p->deactivate || !p->start_processing || !p->stop_processing ||

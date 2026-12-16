@@ -15,6 +15,7 @@
 #include <memory>
 
 #include "../core/vcore.h"
+#include "model.h"
 
 namespace va {
 
@@ -93,7 +94,7 @@ inline constexpr ParamInfo kParams[] = {
     {"Osc 1 FM Level", "", 0, 255, 0, false}, {"Osc 2 FM Level", "", 0, 255, 0, false},
     {"Noise Level", "", 0, 511, 0, false}, {"Noise Tone", "", 0, 127, 64, false},
     {"Osc 1 Ring Level", "", 0, 255, 0, false}, {"Osc 2 Ring Level", "", 0, 255, 0, false},
-    {"Model", "model", 0, vcore::kModelCount - 1, 0, true},
+    {"Model", "model", 0, kMaxModels - 1, 0, true},
     {"Osc 1 Wave Shaper", "", 0, 255, 0, false}, {"Osc 2 Wave Shaper", "", 0, 255, 0, false}, {"Osc 3 Wave Shaper", "", 0, 255, 0, false},
     {"Filter 1 Saturator Drive", "", 0, 80, 0, false}, {"Filter 2 Saturator Drive", "", 0, 80, 0, false},
     {"Osc 1 Pulse Width LFO Depth", "", 1, 255, 128, false}, {"Osc 2 Pulse Width LFO Depth", "", 1, 255, 128, false}};
@@ -148,6 +149,7 @@ class Engine {
 public:
     virtual ~Engine() = default;
     // Main thread, before processing. May allocate; may drop every loaded patch and voice.
+    virtual void setModels(const std::vector<Model>& models) = 0;
     virtual void prepare(double sampleRate, uint32_t maxBlock) = 0;
     virtual EngineMemory memory(double sampleRate, uint32_t maxBlock) const = 0;
     // Main thread, also while processing: the sound for `context` (kContexts slots), which the

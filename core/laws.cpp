@@ -23,21 +23,17 @@ float at(const Law& l, float x) {
     return l.y[l.n - 1];
 }
 
-// Calibration: the output level of this core against the reference's at part volume 127 (the host applies the part's volume),
-// one constant (dB), fitted on one held saw (key 60, out level 511, filters thru, amplitude level 511; measurement run va-round5
-// V1, three takes within 0.01 dB). The earlier constant (-15.96) was fitted on recordings at part volume 100, 4.12 dB down.
-constexpr double kCalibrationDb = -11.40;
-// The noise generator's white source (uniform, U: kurtosis 1.82 at tone 64) to the oscillators' scale (va-units-2026-12-14: tone 64,
-// level 511 -2.68 dB RMS under the sine at 511, the engine's render matched to it)
-constexpr float kNoiseGain = 1.1375f;
+// Calibration and noise gain defaults live in vcore::ModelParams (core/voices.h):
+//   calibrationDb = -11.40 dB (va-round5 V1: one held saw at key 60, out level 511, filters thru, amplitude level 511)
+//   noiseGain = 1.1375 (va-units-2026-12-14: tone 64, level 511 -2.68 dB RMS under the sine at 511)
 
 // Release laws (measured on sine probes at release 160 with sustain 140-511, on probe A, and at
 // release 145 on 78 notes of 0.005-1 s at sustains 140-511, decays 120-180 and attack 80): the law is
 // chosen by the level at the note-off alone, also during the attack or the decay. From a level at or
-// above the threshold the release follows its table and ends where a straight line in dB is 53 dB down;
-// under it the release runs 0.912 times as fast and ends 87 dB down.
-constexpr double kReleaseThreshold = 0.443;  // between 0.437 (low law) and 0.449 (high law) at the note-off
-constexpr double kLowReleaseRate = 0.912, kEndHighDb = -53.0, kEndLowDb = -87.0;
+// above the threshold (ModelParams::releaseThreshold = 0.443) the release follows its table and ends
+// where a straight line in dB is 53 dB down; under it the release runs ModelParams::lowReleaseRate (0.912)
+// times as fast and ends 87 dB down.
+constexpr double kEndHighDb = -53.0, kEndLowDb = -87.0;
 
 // Filter EG depth: 0.5 semitone of fc a step from 256 (va-round5 F2: depth 300 at cutoff 540 sounds 22.05 semitones over the static
 // cutoff; on the earlier cutoff scale 0.5025, depths 96-446 within 0.08-0.11 semitone RMS, conv-cutoff), 256 a true zero (sustain
@@ -60,10 +56,7 @@ constexpr int kPartCutoffPerUnit = 16;
 // The cutoff: a static offset per voice, uniform within +-the half-width (semitones; va-round8 DC: a saw at key 36 through LPF24 at 600,
 // each of 16 notes' cutoff fitted on harmonics 1-14 with the filter's own response, within 0.01 dB: sd 0.30 / 0.77 / 1.67 / 3.99 at
 // 64 / 80 / 100 / 127, means within their standard errors of 0; 32: half of 64's, not measured).
-constexpr float kDriftX[] = {0, 32, 64, 80, 100, 127}, kDriftMean[] = {0, 0.96f, 0.85f, 1.65f, 2.70f, 17.0f},
-                kDriftStaticSd[] = {0, 0.3f, 1.0f, 2.23f, 4.99f, 7.12f}, kDriftAmp[] = {0, 1.8f, 3.6f, 6.26f, 10.7f, 26.8f},
-                kDriftCut[] = {0, 0.256f, 0.513f, 1.341f, 2.884f, 6.902f};
-constexpr double kDriftPeriod = 2.85;
+constexpr float kDriftX[] = {0, 32, 64, 80, 100, 127};  // knot values (driftMean/StaticSd/Amp/Cut, driftPeriod) in ModelParams
 
 // Oscillator band-limiting (saw and pulse alone, filters thru, drift 0, every key 36-108): quarter-octave
 // levels of floor(2^(n/4)) harmonics; with u = 4 log2(F / f0), level floor(u) + 1 weighs u - floor(u)
@@ -290,15 +283,15 @@ void velocityLaws(Sound& s, int f, int cut, int feg, int res, int depth, int off
 double log2Coef(double tau, double sr) { return -1.0 / (tau * sr * std::log(2.0)); }  // per frame
 double attackTau(int raw) { return raw >= 100 ? at(kAmpAttack, float(raw)) : at(kShortAttack, float(raw < 96 ? raw : 96)); }
 
-void envelope(Env& e, double a, double d, double s, double r, double sr) {
+void envelope(Env& e, double a, double d, double s, double r, double sr, double releaseThreshold, double lowReleaseRate) {
     e.la = float(log2Coef(a, sr));
     e.ld = float(log2Coef(d, sr));
     e.lr = float(log2Coef(r, sr));
-    e.lrLow = float(log2Coef(r / kLowReleaseRate, sr));
+    e.lrLow = float(log2Coef(r / lowReleaseRate, sr));
     e.sustain = float(s);
     e.endHigh = float(std::pow(10.0, kEndHighDb / 20));
     e.endLow = float(std::pow(10.0, kEndLowDb / 20));
-    e.threshold = float(kReleaseThreshold);
+    e.threshold = float(releaseThreshold);
 }
 }  // namespace
 
@@ -553,7 +546,7 @@ const float* waveTable(int wave, bool square) {
     return bandTables() + set * kLevels * (kTabN + 1);
 }
 
-void applyLaws(Sound& s, const Patch& q, double sr) {
+void applyLaws(Sound& s, const Patch& q, double sr, const ModelParams& m) {
     s.plan = describe(q);
     const int stride = Osc2OscillatorWave - Osc1OscillatorWave;
     for (int n = 0; n < 3; ++n) {
@@ -569,7 +562,7 @@ void applyLaws(Sound& s, const Patch& q, double sr) {
         // laws (attack 128 / 192, decay 192, release 128 / 192 within 1-2 % of the attack, filter decay and filter release laws).
         s.stored[DSyncEg1 + n] = int16_t(P(Osc1OscillatorSelfSyncEGDepth)); s.stored[DSyncLfo1 + n] = int16_t(P(Osc1OscillatorSelfSyncLFODepth));
         envelope(s.oscEg[n], attackTau(P(Osc1OscillatorEGAttackTime)), fegDecayTau(P(Osc1OscillatorEGDecayTime)), P(Osc1OscillatorEGSustainLevel) / 511.0,
-                 fegReleaseTau(P(Osc1OscillatorEGReleaseTime)), sr);
+                 fegReleaseTau(P(Osc1OscillatorEGReleaseTime)), sr, m.releaseThreshold, m.lowReleaseRate);
         s.stored[DSync1 + n] = int16_t(P(Osc1OscillatorSelfSyncPitch));
         s.stored[DShaper1 + n] = int16_t(P(Osc1OscillatorWaveShaper));
         s.shaperEg[n] = at(kShaperEg, float(P(Osc1OscillatorWaveShaperEGDepth)));
@@ -625,9 +618,9 @@ void applyLaws(Sound& s, const Patch& q, double sr) {
     s.bendDown = q[PartReceivePitchBend] ? float(q[PartPitchBendRangeLower] - 64) : 0.f;
     {
         const float d = float(q[VoltageDrift]);
-        const Law mean{kDriftX, kDriftMean, 6, 0, 127}, sd{kDriftX, kDriftStaticSd, 6, 0, 127}, amp{kDriftX, kDriftAmp, 6, 0, 127}, cut{kDriftX, kDriftCut, 6, 0, 127};
+        const Law mean{kDriftX, m.driftMean, 6, 0, 127}, sd{kDriftX, m.driftStaticSd, 6, 0, 127}, amp{kDriftX, m.driftAmp, 6, 0, 127}, cut{kDriftX, m.driftCut, 6, 0, 127};
         s.driftMean = at(mean, d) / 100; s.driftStatic = at(sd, d) * std::sqrt(3.f) / 100; s.driftAmp = at(amp, d) / 100;
-        s.driftRate = float(1 / (kDriftPeriod * sr));
+        s.driftRate = float(1 / (m.driftPeriod * sr));
         s.driftCutMean = 0; s.driftCutSpread = at(cut, d);
     }
 
@@ -646,19 +639,19 @@ void applyLaws(Sound& s, const Patch& q, double sr) {
         x.cut = float(12 * std::log2(filterFc(f ? P(Filter1FilterCutoff) : cutoff)));
         x.feg = float(kFegSemisPerStep * std::max(-192.0, std::min(192.0, P(Filter1FilterCutoffEGDepth) - 256 + (f ? 0.0 : double(s.fegOffSteps)))));
         x.res = float(P(Filter1FilterResonance));
-        x.keyFollow = kKeyFollowSemis[std::min(5, P(Filter1FilterCutoffKeyFollow))];
+        x.keyFollow = m.keyFollowSemis[std::min(5, P(Filter1FilterCutoffKeyFollow))];
         velocityLaws(s, f, P(Filter1FilterCutoffVelocitySensitivity) - 256, P(Filter1FilterCutoffEGDepthVelocitySensitivity) - 256,
                      P(Filter1FilterResonanceVelocitySensitivity) - 256, q[PartVelocitySensitivityDepth], q[PartVelocitySensitivityOffset]);
     }
 
     // Envelopes: one-pole segments; sustain = level / 511, linear.
     envelope(s.amp, attackTau(q[AmplitudeEGAttackTime]), at(kAmpDecay, float(q[AmplitudeEGDecayTime])), q[AmplitudeEGSustainLevel] / 511.0,
-             ampReleaseTau(q[AmplitudeEGReleaseTime]), sr);
+             ampReleaseTau(q[AmplitudeEGReleaseTime]), sr, m.releaseThreshold, m.lowReleaseRate);
     envelope(s.feg, attackTau(q[FilterCutoffEGAttackTime]), fegDecayTau(q[FilterCutoffEGDecayTime]), q[FilterCutoffEGSustainLevel] / 511.0,
-             fegReleaseTau(q[FilterCutoffEGReleaseTime]), sr);
+             fegReleaseTau(q[FilterCutoffEGReleaseTime]), sr, m.releaseThreshold, m.lowReleaseRate);
     // Part pitch EG (va-osc-eg-2026-12-16): shares the filter EG's attack, decay and release laws (attack 128/160, decay 144/176, release 144/176).
     envelope(s.peg, attackTau(q[PitchEGAttackTime]), fegDecayTau(q[PitchEGDecayTime]), q[PitchEGSustainLevel] / 511.0,
-             fegReleaseTau(q[PitchEGReleaseTime]), sr);
+             fegReleaseTau(q[PitchEGReleaseTime]), sr, m.releaseThreshold, m.lowReleaseRate);
     s.invSrLn2 = float(1 / (sr * std::log(2.0)));
     s.ageing = uint8_t(q[Ageing]);
     s.ampAge = releaseAgeRates(q[AmplitudeEGReleaseTime], s.ageing, s.invSrLn2, s.ampRelAge);
@@ -748,7 +741,7 @@ void applyLaws(Sound& s, const Patch& q, double sr) {
     // Level: amplitude level law (dB), filter 1's out level, calibration. The out level: 6.0206 / 16 dB a step about 64 (va-coverage-2026-11-22
     // I: a sine through LPF24 at 1023 at 32-96, LPF12 and thru at 32 / 64 / 96: 0.37626 dB a step within 0.002 dB at every value, every type
     // alike; 0.375 before, 0.04 dB under it at 32 and 96)
-    double db = at(kAmpLevel, float(q[AmplitudeLevel])) + (q[Filter1FilterOutLevel] - 64) * (6.0206 / 16) + kCalibrationDb;
+    double db = at(kAmpLevel, float(q[AmplitudeLevel])) + (q[Filter1FilterOutLevel] - 64) * (6.0206 / 16) + m.calibrationDb;
     if (highPassAsGain(q)) {
         const int k = q[Filter2FilterType] - 5;
         db += at(Law{kHpTabX[k], kHpTabY[k], kHpTabN[k], 0, 0}, float(12 * std::log2(filterFc(q[Filter2FilterCutoff]))));
@@ -772,11 +765,13 @@ void applyLaws(Sound& s, const Patch& q, double sr) {
     s.satAmpA2 = ia > 0 ? float(kSatAmpA2[ia] / kSatUnit) : 0.f; s.satAmpGain = float(ga);
     // the synced sound's high-pass (va-units-2026-12-14 S: the windowed slave's waveform at sync 4-64 fits within 1e-5 of its energy only
     // through a first-order high-pass at 17 Hz, 16.8-17.5 at sync 4-12 and 64)
-    s.hpK = float(1 - std::exp(-2 * kPi * 17 / sr));
+    s.hpK = float(1 - std::exp(-2 * kPi * (m.oscHighpassHz > 0.f ? double(m.oscHighpassHz) : 17.0) / sr));
+    s.modelHpK = m.oscHighpassHz > 0.f ? float(1 - std::exp(-2 * kPi * double(m.oscHighpassHz) / sr)) : 0.f;
+    s.modelInvert = m.outputInvert ? 1.f : 0.f;
     // noise: out select 1 skips the filters (U: through LPF24 at 300, select 0 -54.5 dB, 1 as unfiltered); the white source's gain puts
     // tone 64 at level 511 at the reference's -2.68 dB under a full-scale sine (RMS, U N_l511 against CAL_a)
     s.noiseSel = q[NoiseGeneratorOutSelect] != 0;
-    s.noiseGain = kNoiseGain;
+    s.noiseGain = m.noiseGain;
     s.satK = float(1 - std::exp(-2 * kPi * 5 / sr));  // shortcut: the 5 Hz corner of the DC removal is not measured (only that no DC remains)
     s.levelBase = float(std::pow(10.0, db / 20));
     s.level = float(std::pow(10.0, db / 20) * g);
