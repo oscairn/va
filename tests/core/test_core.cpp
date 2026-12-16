@@ -2250,8 +2250,229 @@ static void testBoxSatAndPwLfo() {
     }
 }
 
+// Filter LFO waves 0-4 (va-flfo-waves-2026-12-16): all five waves share the pitch LFO's block (0 saw rising from 0,
+// 1 square +1/-1, 2 triangle, 3 sine, 4 random/S&H stepping once per cycle), with identical peak excursion (25.17 cents/step),
+// negative depth inversion, phase offset, speed law and key-on reset on/off.
+static void testFilterLfoWaves() {
+    auto flfoPatch = [](int wave, int speed, int depth, int reset = 1, int phase = 0, int cutoff = 600) {
+        Patch p;
+        p.set(VoltageDrift, 0);
+        p.set(Osc1OscillatorWave, 4); p.set(Osc1OscillatorOutLevel, 511);
+        p.set(Osc2OscillatorOutLevel, 0); p.set(Osc3OscillatorOutLevel, 0);
+        p.set(Filter1FilterType, 1); p.set(Filter1FilterCutoff, cutoff); p.set(Filter1FilterResonance, 0);
+        p.set(Filter1FilterCutoffEGDepth, 256); p.set(Filter1FilterCutoffLFODepth, depth);
+        p.set(Filter1FilterCutoffKeyFollow, 0); p.set(Filter1FilterCutoffVelocitySensitivity, 256);
+        p.set(Filter2FilterType, 0);
+        p.set(FilterCutoffLFOWave, wave); p.set(FilterCutoffLFOSpeed, speed);
+        p.set(FilterCutoffLFOKeyOnReset, reset); p.set(FilterCutoffLFOPhase, phase);
+        p.set(FilterCutoffLFODelayTime, 0); p.set(FilterCutoffLFOFadeInTime, 0);
+        p.set(AmplitudeEGAttackTime, 0); p.set(AmplitudeEGDecayTime, 160);
+        p.set(AmplitudeEGSustainLevel, 511); p.set(AmplitudeEGReleaseTime, 0);
+        return p;
+    };
+
+    // Coverage: all five waves covered; delay, fade-in, audio-rate speed and depth > 128 stay reported
+    {
+        Gap g[64];
+        for (int w = 0; w <= 4; ++w) {
+            CHECK(notCovered(flfoPatch(w, 150, 304), g, 64) == 0);
+            CHECK(notCovered(flfoPatch(w, 150, 128), g, 64) == 0);
+            CHECK(notCovered(flfoPatch(w, 150, 384), g, 64) == 0);
+        }
+        Patch bad = flfoPatch(0, 330, 304);
+        CHECK(notCovered(bad, g, 64) == 1 && g[0].param == FilterCutoffLFOSpeed);
+        bad = flfoPatch(0, 150, 304); bad.set(FilterCutoffLFODelayTime, 16);
+        CHECK(notCovered(bad, g, 64) == 1 && g[0].param == FilterCutoffLFODelayTime);
+        bad = flfoPatch(0, 150, 304); bad.set(FilterCutoffLFOFadeInTime, 128);
+        CHECK(notCovered(bad, g, 64) == 1 && g[0].param == FilterCutoffLFOFadeInTime);
+        bad = flfoPatch(0, 150, 400);
+        CHECK(notCovered(bad, g, 64) == 1 && g[0].param == Filter1FilterCutoffLFODepth);
+    }
+
+    // Build exact LPF24 transfer-function LUT (key 84 sine at 44100 Hz, cutoff 600 -> 460 Hz)
+    const double sr = 44100.0;
+    const double f0 = 440.0 * std::exp2((84 - 69) / 12.0);
+    const double pi = 3.14159265358979323846;
+    auto lpf24Db = [&](double fc) {
+        const double x = pi * fc / sr;
+        const double Ft = 2.0 * std::sin(x);
+        const double F = Ft * (1.0 - 0.25 * Ft);
+        const double zr = std::cos(2.0 * pi * f0 / sr), zi = std::sin(2.0 * pi * f0 / sr);
+        auto sec = [&](double q) {
+            // H(z) = F^2 * z / ((z - 1) * (z - 1 + q*F) + F^2 * z)
+            const double ar = zr - 1.0, ai = zi;
+            const double br = zr - 1.0 + q * F, bi = zi;
+            const double dr = ar * br - ai * bi + F * F * zr;
+            const double di = ar * bi + ai * br + F * F * zi;
+            return (F * F) / std::hypot(dr, di);
+        };
+        return 20.0 * std::log10(sec(2.0) * sec(1.0));
+    };
+    // Measure static reference level at cutoff 600 (depth 256)
+    auto iqTrace = [&](const Patch& p, double sec, double winMs = 4.0, double hopMs = 2.0) {
+        const uint32_t N = uint32_t(std::round(sec * sr));
+        std::vector<float> L(N, 0), R(N, 0);
+        auto c = std::make_unique<Core>(); c->prepare(sr); c->load(0, p); c->setGain(0, 1, 0);
+        c->noteOn(0, 0, 0, 84, 1.f);
+        c->render(L.data(), R.data(), N);
+        const int wlen = int(std::round(winMs * 1e-3 * sr));
+        const int hop = int(std::round(hopMs * 1e-3 * sr));
+        std::vector<double> wc(wlen), ws(wlen);
+        double wsum = 0;
+        for (int k = 0; k < wlen; ++k) wsum += 0.5 - 0.5 * std::cos(2.0 * pi * k / (wlen - 1));
+        for (int k = 0; k < wlen; ++k) {
+            const double w = (0.5 - 0.5 * std::cos(2.0 * pi * k / (wlen - 1))) / wsum;
+            const double a = 2.0 * pi * f0 * k / sr;
+            wc[k] = w * std::cos(a); ws[k] = w * std::sin(a);
+        }
+        std::vector<std::pair<double, double>> out;
+        for (int s = 0; s + wlen <= int(N); s += hop) {
+            double re = 0, im = 0;
+            for (int k = 0; k < wlen; ++k) { re += L[s + k] * wc[k]; im += L[s + k] * ws[k]; }
+            out.push_back({(s + 0.5 * wlen) / sr, 20.0 * std::log10(std::max(2.0 * std::hypot(re, im), 1e-12))});
+        }
+        return out;
+    };
+    const auto calTrace = iqTrace(flfoPatch(3, 150, 256), 0.15);
+    const double refDb = calTrace[calTrace.size() / 2].second;
+    const double fc0 = 460.0;
+    const double gainOff = refDb - lpf24Db(fc0);
+    // LUT: -2400..+2400 cents every 4 cents
+    std::vector<double> lutCents, lutDb;
+    for (int ct = -2400; ct <= 2400; ct += 4) {
+        lutCents.push_back(double(ct));
+        lutDb.push_back(lpf24Db(fc0 * std::exp2(ct / 1200.0)) + gainOff);
+    }
+    auto dbToCents = [&](double db) {
+        if (db <= lutDb.front()) return lutCents.front();
+        if (db >= lutDb.back()) return lutCents.back();
+        size_t lo = 0, hi = lutDb.size() - 1;
+        while (hi - lo > 1) { size_t m = (lo + hi) / 2; (lutDb[m] <= db ? lo : hi) = m; }
+        return lutCents[lo] + (db - lutDb[lo]) / (lutDb[hi] - lutDb[lo]) * (lutCents[hi] - lutCents[lo]);
+    };
+    auto modelWave = [&](int w, double ph) {
+        ph = ph - std::floor(ph);
+        if (w == 0) return ph < 0.5 ? 2.0 * ph : 2.0 * ph - 2.0;
+        if (w == 1) return ph < 0.5 ? 1.0 : -1.0;
+        if (w == 2) { double u = ph + 0.25; u -= std::floor(u); return 1.0 - 4.0 * std::fabs(u - 0.5); }
+        return std::sin(2.0 * pi * ph);
+    };
+
+    const double f150 = 1.2828;
+    const double expectedPeak = 48.0 * 25.17;
+
+    // Periodic waves 0..3: shape, phase, polarity and peak excursion relative to sine
+    double fitAmp[4] = {};
+    for (int w = 0; w < 4; ++w) {
+        const auto tr = iqTrace(flfoPatch(w, 150, 304, 1, 0), 2.0);
+        double num = 0, den = 0, se = 0;
+        int cnt = 0;
+        for (const auto& kv : tr) {
+            if (kv.first < 0.02 || kv.first > 1.95) continue;
+            const double p = f150 * kv.first - std::floor(f150 * kv.first);
+            if ((w == 0 || w == 1) && (std::fabs(p - 0.5) < 0.03 || p < 0.03 || p > 0.97)) continue;
+            const double u = modelWave(w, p), c = dbToCents(kv.second);
+            num += c * u; den += u * u;
+            const double d = c - expectedPeak * u;
+            se += d * d; ++cnt;
+        }
+        fitAmp[w] = num / den;
+        const double rms = std::sqrt(se / cnt);
+        std::printf("flfo wave %d: fit amp=%.1f ct (expected %.1f), rms=%.1f ct\n", w, fitAmp[w], expectedPeak, rms);
+        CHECK(rms < 15.0);
+        CHECK(std::fabs(fitAmp[w] - expectedPeak) / expectedPeak < 0.015);
+    }
+    for (int w = 0; w < 3; ++w) CHECK(std::fabs(fitAmp[w] - fitAmp[3]) / fitAmp[3] < 0.01);
+
+    // Negative depth (-48 steps -> depth 208) inverts saw and square
+    for (int w : {0, 1}) {
+        const auto tr = iqTrace(flfoPatch(w, 150, 208, 1, 0), 1.6);
+        double se = 0; int cnt = 0;
+        for (const auto& kv : tr) {
+            if (kv.first < 0.02 || kv.first > 1.55) continue;
+            const double p = f150 * kv.first - std::floor(f150 * kv.first);
+            if (std::fabs(p - 0.5) < 0.03 || p < 0.03 || p > 0.97) continue;
+            const double d = dbToCents(kv.second) + expectedPeak * modelWave(w, p);
+            se += d * d; ++cnt;
+        }
+        CHECK(std::sqrt(se / cnt) < 15.0);
+    }
+
+    // Phase 90 deg (phase=4) shifts saw, square and triangle by +0.25 cycle
+    for (int w : {0, 1, 2}) {
+        const auto tr = iqTrace(flfoPatch(w, 150, 304, 1, 4), 1.6);
+        double se = 0; int cnt = 0;
+        for (const auto& kv : tr) {
+            if (kv.first < 0.02 || kv.first > 1.55) continue;
+            const double p = f150 * kv.first + 0.25 - std::floor(f150 * kv.first + 0.25);
+            if ((w == 0 || w == 1) && (std::fabs(p - 0.5) < 0.03 || p < 0.03 || p > 0.97)) continue;
+            const double d = dbToCents(kv.second) - expectedPeak * modelWave(w, p);
+            se += d * d; ++cnt;
+        }
+        CHECK(std::sqrt(se / cnt) < 15.0);
+    }
+
+    // Wave 4 (Random / S&H) at speed 208 (5.0 Hz, T = 0.20 s): flat plateaus stepping once per cycle within +-depth
+    {
+        const auto tr = iqTrace(flfoPatch(4, 208, 304, 1, 0), 4.0);
+        std::vector<double> means;
+        int flatOk = 0;
+        for (int cyc = 0; cyc < 19; ++cyc) {
+            const double tA = cyc * 0.2 + 0.03, tB = (cyc + 1) * 0.2 - 0.03;
+            std::vector<double> seg;
+            for (const auto& kv : tr) if (kv.first >= tA && kv.first <= tB) seg.push_back(dbToCents(kv.second));
+            double sum = 0; for (double v : seg) sum += v;
+            const double mu = sum / seg.size();
+            double v2 = 0; for (double v : seg) v2 += (v - mu) * (v - mu);
+            if (std::sqrt(v2 / seg.size()) < 2.0) ++flatOk;
+            means.push_back(mu);
+            CHECK(std::fabs(mu) <= expectedPeak + 15.0);
+        }
+        CHECK(flatOk >= 18);
+        double lo = means[0], hi = means[0]; int changed = 0;
+        for (size_t i = 0; i < means.size(); ++i) {
+            lo = std::min(lo, means[i]); hi = std::max(hi, means[i]);
+            if (i > 0 && std::fabs(means[i] - means[i - 1]) > 20.0) ++changed;
+        }
+        std::printf("flfo wave 4 (S&H): %d/%zu plateaus flat, %d step changes, range [%.0f, %.0f] ct\n",
+                    flatOk, means.size(), changed, lo, hi);
+        CHECK(changed >= 14);
+        CHECK(lo < -0.5 * expectedPeak && hi > 0.5 * expectedPeak);
+    }
+
+    // Key-on reset: on -> identical phase on repeated notes; off -> varying starting phases across notes
+    {
+        const auto a = iqTrace(flfoPatch(0, 150, 304, 1, 0), 0.5);
+        const auto b = iqTrace(flfoPatch(0, 150, 304, 1, 0), 0.5);
+        double maxDiff = 0;
+        for (size_t i = 0; i < a.size(); ++i) maxDiff = std::max(maxDiff, std::fabs(a[i].second - b[i].second));
+        CHECK(maxDiff < 1e-3);
+
+        // Free-running (reset=0): 8 notes in one Core should not all start at the same cutoff
+        auto c = std::make_unique<Core>(); c->prepare(sr); c->load(0, flfoPatch(0, 150, 304, 0, 0)); c->setGain(0, 1, 0);
+        std::vector<double> starts;
+        for (int n = 0; n < 8; ++n) {
+            c->noteOn(0, 0, n, 84, 1.f);
+            std::vector<float> L(2048, 0), R(2048, 0);
+            c->render(L.data(), R.data(), 2048);
+            c->noteOff(n);
+            std::vector<float> tail(256, 0), tailR(256, 0);
+            c->render(tail.data(), tailR.data(), 256);
+            double re = 0, im = 0;
+            for (int k = 512; k < 1024; ++k) {
+                const double a1 = 2.0 * pi * f0 * k / sr;
+                re += L[k] * std::cos(a1); im += L[k] * std::sin(a1);
+            }
+            starts.push_back(20.0 * std::log10(std::max(std::hypot(re, im), 1e-12)));
+        }
+        double lo = starts[0], hi = starts[0];
+        for (double v : starts) { lo = std::min(lo, v); hi = std::max(hi, v); }
+        CHECK(hi - lo > 6.0);
+    }
+}
+
 int main() {
-    testText(); testCoverage(); testCutoffAgainstReference(); testFilterTypes(); testCalibration(); testOscLevel(); testAlias(); testReleaseThreshold(); testQuietEnd(); testLongSegment(); testBoxLaw(); testPitchDepthKnots(); testCurves();testFegDepthZero(); testTimeLaws(); testDrift(); testInterleaveIdentical(); testVoiceLifetime(); testPitchLfo(); testBoxDestinations(); testAgeing(); testPressureSource(); testWaveBox(); testWaves(); testSaturators(); testVelocitySensitivity(); testPanBox(); testPanModulation(); testKeyFollow(); testOutLevel(); testPortamento(); testPortamentoBox(); testMonoAndSingle(); testUnison(); testUnisonNotes(); testStatistics(); testSync(); testFm(); testNoise(); testRing(); testWaveShaper(); testOscEg(); testBoxSatAndPwLfo();
+    testText(); testCoverage(); testCutoffAgainstReference(); testFilterTypes(); testCalibration(); testOscLevel(); testAlias(); testReleaseThreshold(); testQuietEnd(); testLongSegment(); testBoxLaw(); testPitchDepthKnots(); testCurves();testFegDepthZero(); testTimeLaws(); testDrift(); testInterleaveIdentical(); testVoiceLifetime(); testPitchLfo(); testBoxDestinations(); testAgeing(); testPressureSource(); testWaveBox(); testWaves(); testSaturators(); testVelocitySensitivity(); testPanBox(); testPanModulation(); testKeyFollow(); testOutLevel(); testPortamento(); testPortamentoBox(); testMonoAndSingle(); testUnison(); testUnisonNotes(); testStatistics(); testSync(); testFm(); testNoise(); testRing(); testWaveShaper(); testOscEg(); testBoxSatAndPwLfo(); testFilterLfoWaves();
     std::printf("%s: %d failure(s)\n", failures ? "FAILED" : "ok", failures);
     return failures ? 1 : 0;
 }
