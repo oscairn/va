@@ -39,9 +39,25 @@ constexpr double kNanosPerInstruction = 1.15;
 
 class CoreEngine final : public Engine {
 public:
+    CoreEngine() {
+        models_[0] = vcore::ModelParams{};
+        recomputeHpK();
+    }
+    void setModels(const std::vector<Model>& models) override {
+        std::lock_guard<std::mutex> g(write_);
+        modelCount_ = 0;
+        for (const auto& m : models) {
+            if (modelCount_ >= kMaxModels) break;
+            models_[modelCount_++] = m.params;
+        }
+        if (modelCount_ == 0) { models_[0] = vcore::ModelParams{}; modelCount_ = 1; }
+        recomputeHpK();
+    }
     void prepare(double sr, uint32_t maxBlock) override {
         std::lock_guard<std::mutex> g(write_);
-        core_.prepare(sr > 0 ? sr : 48000);
+        sr_ = sr > 0 ? sr : 48000;
+        core_.prepare(sr_);
+        recomputeHpK();
         maxBlock_ = maxBlock ? maxBlock : 128;
         for (auto& s : staged_) s.middle.store(1, std::memory_order_relaxed), s.back = 0, s.front = 2;
     }
@@ -55,7 +71,9 @@ public:
         vcore::Patch raw = p.raw;  // the knobs as the shell holds them (they start the sound's boxes)
         for (int k = 0; k < 8; ++k) raw.set(vcore::Param(vcore::PartAssignableKnob1Value + k), int(std::lround(p.p[kKnob1 + k].get() * 1023)));
         for (int d = 0; d < vcore::kDests; ++d) if (hasRaw(d)) raw.set(kDestRaw[d], int(std::lround(p.p[paramOf(d)].get())));  // as the shell holds them
-        core_.compile(e.sound, raw, int(std::lround(p.p[kModel].get())));
+        const long mRaw = std::lround(p.p[kModel].get());
+        const uint32_t mi = mRaw >= 0 && uint32_t(mRaw) < modelCount_ ? uint32_t(mRaw) : 0;
+        core_.compile(e.sound, raw, models_[mi]);
         e.level = p.p[kLevel].get(); e.pan = p.p[kPan].get();
         const auto est = vcore::estimateCost(e.sound.plan);
         cost_[c].voice.store(est.voiceBlock * kNanosPerInstruction * 1e-3 * maxBlock_ / 128, std::memory_order_relaxed);
@@ -79,7 +97,12 @@ public:
             return;
         }
         if (destOf(p) >= 0) { core_.setDestination(c, destOf(p), int(std::lround(x))); return; }
-        if (p == kModel) { core_.setModel(c, int(std::lround(x))); return; }  // new notes only
+        if (p == kModel) {
+            const long mRaw = std::lround(x);
+            const uint32_t mi = mRaw >= 0 && uint32_t(mRaw) < modelCount_ ? uint32_t(mRaw) : 0;
+            core_.setModel(c, modelHpK_[mi], models_[mi].outputInvert);
+            return;
+        }  // new notes only
         if (p == kLevel) level_[c] = float(x);
         else if (p == kPan) pan_[c] = float(x);
         else return;
@@ -129,7 +152,18 @@ private:
             core_.setGain(c, level_[c], pan_[c]);
         }
     }
+    void recomputeHpK() {
+        constexpr double kPi = 3.14159265358979323846;
+        for (uint32_t i = 0; i < modelCount_; ++i) {
+            const float hz = models_[i].oscHighpassHz;
+            modelHpK_[i] = hz > 0.f ? float(1.0 - std::exp(-2.0 * kPi * double(hz) / sr_)) : 0.f;
+        }
+    }
     vcore::Core core_;
+    vcore::ModelParams models_[kMaxModels]{};
+    float modelHpK_[kMaxModels]{};
+    uint32_t modelCount_ = 1;
+    double sr_ = 48000;
     Staged staged_[kContexts];
     struct { std::atomic<double> voice{0}, rest{0}; } cost_[kContexts];
     float level_[kContexts] = {}, pan_[kContexts] = {};

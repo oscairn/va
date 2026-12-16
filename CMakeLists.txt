@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(oscairn_va VERSION 0.13.0 LANGUAGES C CXX)
+project(oscairn_va VERSION 0.14.0 LANGUAGES C CXX)
 
 # The binary's name (the release stem is NAME in tools/release/release.conf).
 set(VA_NAME oscairn-va)
@@ -25,7 +25,7 @@ endif()
 add_library(clap_headers INTERFACE)
 target_include_directories(clap_headers INTERFACE third_party/clap/include third_party/oscairn-clap/include)
 
-add_library(oscairn_va MODULE src/plugin.cpp src/core_engine.cpp)
+add_library(oscairn_va MODULE src/plugin.cpp src/core_engine.cpp src/model.cpp)
 target_link_libraries(oscairn_va PRIVATE vcore)
 target_link_libraries(oscairn_va PRIVATE clap_headers)
 if(NOT MSVC)
@@ -46,7 +46,7 @@ add_test(NAME core COMMAND vcore_tests)
 # The docs' drift test: the parameter table (docs/parameters.md) against kParams (src/engine.h) and the
 # model tables (docs/models.md) against core/laws.inc, core/filters.inc and core/params.inc. No plugin,
 # no ABI: it reads the source tree at VA_SOURCE_DIR.
-add_executable(docs_tests tests/docs_tests.cpp)
+add_executable(docs_tests tests/docs_tests.cpp src/model.cpp)
 target_link_libraries(docs_tests PRIVATE vcore)
 target_include_directories(docs_tests PRIVATE src)
 target_compile_definitions(docs_tests PRIVATE VA_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
@@ -66,7 +66,7 @@ add_executable(va_tests tests/test_main.cpp tests/alloc_guard.cpp tests/test_not
     tests/test_state.cpp tests/test_contexts.cpp tests/test_alloc.cpp tests/test_threads.cpp
     tests/test_fuzz.cpp tests/test_controls.cpp tests/test_sharing.cpp tests/test_sleep.cpp tests/test_saved_states.cpp tests/test_models.cpp)
 target_link_libraries(va_tests PRIVATE clap_headers ${CMAKE_DL_LIBS})
-target_compile_definitions(va_tests PRIVATE VA_STATES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/states")
+target_compile_definitions(va_tests PRIVATE VA_STATES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/states" VA_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 if(APPLE)
     # Counts allocations in every image of the process, the plugin's included (alloc_guard.cpp).
     add_library(va_alloc_interpose SHARED tests/alloc_interpose.c)

@@ -22,11 +22,11 @@ it. New parameters go at the end.
   user sees comes from the `oscairn.ui` hints (`paramHint`), not from the parameter list.
 - A value event is clamped to the range and rounded for a stepped parameter (`clampParam`); a value
   outside the range cannot reach the engine. `paramText` shows the oscillator waves (Saw, Saw 2, Square, Triangle, Sine), the switches (Off, On),
-  Mono/Poly, the Output Bus (Main, Bus 1 to 8) and the Model (Neutral, Yamaha AN-X) by name, any other stepped or destination parameter as
-  an integer and the others with three decimals; `paramFromText` reads a name (any case) or a decimal.
+  Mono/Poly, the Output Bus (Main, Bus 1 to 8) and the Model (Neutral, plus each loaded model's name) by name, any other stepped or destination parameter as
+  an integer and the others with three decimals; `paramFromText` reads a name (any case), a model id, or a decimal.
 - The shell's values (ids 0-13), the raw patch and the Output Bus are saved (`oscairn-va-state 5`,
-  `oscairn-va-contexts/5`), then the Model as one more token only when it is not Neutral (a state with no token is Neutral, as
-  every state saved before models: the same bytes as before); ids 38-39 are performance controllers and are not saved. A state 4 (no
+  `oscairn-va-contexts/5`), then the Model's stable id string as one more token only when it is not Neutral (a state with no token is Neutral, as
+  every state saved before models: the same bytes as before; legacy `yamaha-an-x` / `1` states still load, and an unknown or missing model id falls back to Neutral); ids 38-39 are performance controllers and are not saved. A state 4 (no
   Output Bus) still loads, on Main; older formats are not read (`kStateHeader4`, `src/plugin.cpp`).
 
 ## The table
@@ -106,7 +106,7 @@ model. See [models.md](models.md).
 | 64 | Noise Tone | none | 0 | 127 | 64 | no | raw steps of `NoiseGeneratorTone` | none | No | Controller box destination: the noise generator's tone (a first-order shelf, darker under 64, brighter over it). |
 | 65 | Osc 1 Ring Level | none | 0 | 255 | 0 | no | raw steps of `Osc1OscillatorRingLevel` | none | No | Controller box destination: oscillator 1's ring level (its output crossfaded with its product with oscillator 3's waveform). |
 | 66 | Osc 2 Ring Level | none | 0 | 255 | 0 | no | raw steps of `Osc2OscillatorRingLevel` | none | No | Controller box destination: oscillator 2's ring level. |
-| 67 | Model | `model` | 0 | 1 | 0 | yes | 0 Neutral, 1 Yamaha AN-X | none | No | The sound's model (docs/models.md): the engine's behavior as a whole; a note takes the model its sound has when it starts, and a sounding note keeps its own; not a destination, not on the layout's pages. |
+| 67 | Model | `model` | 0 | 63 | 0 | yes | 0 Neutral, 1..N-1 loaded model assets (at runtime `paramInfo` reports `N - 1`, at most 63) | none | No | The sound's model (docs/models.md): index 0 is built-in Neutral, followed by loaded model JSON assets sorted by id; a note takes the model its sound has when it starts, and a sounding note keeps its own; not a destination, not on the layout's pages. |
 | 68 | Osc 1 Wave Shaper | none | 0 | 255 | 0 | no | raw steps of `Osc1OscillatorWaveShaper` | none | No | Controller box destination: oscillator 1's wave shaper (measured on sine and square; acts before the out level). |
 | 69 | Osc 2 Wave Shaper | none | 0 | 255 | 0 | no | raw steps of `Osc2OscillatorWaveShaper` | none | No | Controller box destination: oscillator 2's wave shaper. |
 | 70 | Osc 3 Wave Shaper | none | 0 | 255 | 0 | no | raw steps of `Osc3OscillatorWaveShaper` | none | No | Controller box destination: oscillator 3's wave shaper. |

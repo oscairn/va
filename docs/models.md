@@ -6,29 +6,58 @@ things act over time (its behavior, code). The parameters are in [parameters.md]
 
 ## What exists today
 
-- There are **two models**, and both are **compiled in**: model 0 **Neutral** (id `neutral`, the default for a new sound and for
-  every sound saved without a model id) and model 1 **Yamaha AN-X** (id `yamaha-an-x`). They share every law: the knot tables
-  (`core/laws.inc`, `core/filters.inc`, `core/curves.inc`) and formulas (`core/laws.cpp`), which the engine applies once per
-  sound at load time (`Core::compile`).
-- **Neutral** is the engine as it was before models: the laws below and no more. It renders exactly as 0.12.1 did.
-- **Yamaha AN-X** is Neutral's sound with two behaviors of the reference (`core/core.cpp`, `modelIn` and `modelOut`): a
-  first-order high-pass at 17 Hz on the oscillators of every sound (the engine had it only on sounds with sync, noise or oscillator
-  3 as a modulator; the corner is the one measured there, `hpK` in `core/laws.cpp`), and the output inverted (the engine's
-  oscillators are the reference's inverted), applied after the saturators, before the amplitude. Nothing else differs.
-- The selector is the CLAP parameter **Model** (id 67, stepped, 0 Neutral and 1 Yamaha AN-X, `docs/parameters.md`), saved with the
-  sound after its output bus only when it is not Neutral. It is not on `Layouts/va.json`'s pages: the player does not see it.
-  A value change reaches the engine as `Core::setModel`, a byte, and a **note takes the model its sound has when it starts**: a
-  note already sounding keeps its own (switching the polarity under it would click), and the next note plays the new one. The
-  per-sample cost for a lane of Neutral voices is a test of four floats once a step.
-- There is **no model file format**; nothing loads a model from a file.
+- **Asset-based models** (`src/model.h`, `src/model.cpp`): a model is a JSON data file of kind
+  `org.oscairn.va/model`, format version 1 (`docs/model.schema.json`). Every omitted model field falls back to the
+  built-in **Neutral** model's value; unknown fields and out-of-range values are strictly refused.
+- **Built-in model (index 0)**: **Neutral** (id `org.oscairn.va.neutral`, name `Neutral`) is always available with zero
+  files installed. It is the engine as it was before models (0.12.1) and the default for a new sound and for every sound
+  saved without a model id.
+- **Shipped model asset**: `Models/yamaha-an-x.json` (id `org.oscairn.va.yamaha-an-x`, name `Yamaha AN-X`) sets
+  `osc_highpass_hz: 17` (a first-order high-pass at 17 Hz on the oscillators of every sound) and `output_invert: true`
+  (output polarity inverted after the saturators, before amplitude). It is bundled as the Format 4 asset library
+  `org.oscairn.va.models` (`ASSET_PARTS` in `tools/release/release.conf`).
+- **Dynamic discovery**: at `plugin.init`, the plugin queries the host's `oscairn.assets` extension (`library_root`,
+  draft 2 or later) for `org.oscairn.va.models` (version `1.0.0` or later) and `org.oscairn.va.user-models` (any version)
+  and reads `Models/*.json` from each. Under a host without `oscairn.assets`, it falls back to `Oscairn VA/Models` and
+  `Models` beside the `.clap` bundle. Valid asset models are sorted by `id` after Neutral (at most 64 models total).
+  Refused files and duplicate ids are skipped and logged.
+- **Selector & state**: the CLAP parameter **Model** (id 67, stepped `0..N-1`, `docs/parameters.md`) selects among the
+  loaded models and is not on `Layouts/va.json`'s pages. Saved states write the stable model **id** string after the
+  output bus only when it is not Neutral (omitted for Neutral, preserving 0.12.1 bytes); legacy `yamaha-an-x` and `1`
+  tokens still load as `org.oscairn.va.yamaha-an-x`, and an unknown or missing model id falls back safely to Neutral.
+- **Per-note latching**: a note latches its model's oscillator high-pass coefficient and output polarity when it starts
+  (`MHPK` and `MINV` in `core/voices.h`): a sounding note keeps its own (no click on model switch), and the next note
+  plays the new one. The per-sample cost for a lane of Neutral voices is a test of four floats once a step.
 - **No model sets a parameter default.** Every parameter default is the `def` of `kParams`
-  (`src/engine.h`), which `Patch` copies (`src/engine.h:110`); see `docs/parameters.md`.
+  (`src/engine.h`), which `Patch` copies (`src/engine.h`); see `docs/parameters.md`.
 - The model's **hidden settings** are the raw patch parameters: 671 values in `core/params.inc`. CLAP
   parameters show 59 of them (51 controller box destinations, `docs/parameters.md`, and the 8 knobs'
   values); the other 612 are hidden. A sound's raw values are saved with the patch text and the CLAP
   state.
-- The plan for a model that is data, with a file format, is not built: see [plan.md](plan.md) and the sections at the end of
-  this file.
+
+## The model file format
+
+`docs/model.schema.json` is the JSON Schema 2020-12 definition. Files are at most 1 MiB (`kMaxModelFileBytes`).
+
+| Member | Type | Required | Range | Meaning |
+|---|---|---|---|---|
+| `kind` | const | yes | `"org.oscairn.va/model"` | What the file is. |
+| `version` | const | yes | `1` | The format version. |
+| `id` | string | yes | 1 to 128 characters: `A-Z`, `a-z`, `0-9`, `.`, `-`, `_` | Stable reverse-DNS identity saved in states. |
+| `name` | string | yes | 1 to 64 characters, no control characters | Display name shown by the Model parameter. |
+| `notes` | string | no | 1 to 4096 characters | Free text for provenance and notes; not read by the engine. |
+| `osc_highpass_hz` | number | no | 0 to 500 | First-order high-pass corner (Hz) on the oscillators of every sound; 0 disables it (Neutral: 0; Yamaha AN-X: 17). |
+| `output_invert` | boolean | no | true or false | Output polarity inversion after saturators, before amplitude (Neutral: false; Yamaha AN-X: true). |
+| `calibration_db` | number | no | -24 to 12 | Output level calibration in dB (Neutral: -11.4). |
+| `noise_gain` | number | no | 0 to 4 | Noise generator linear gain calibration (Neutral: 1.1375). |
+| `drift_period_s` | number | no | 0.1 to 30 | Voltage drift random-walk knot spacing in seconds (Neutral: 2.85). |
+| `release_threshold` | number | no | 0 to 1 | Envelope level at note-off separating high and low release laws (Neutral: 0.443). |
+| `low_release_rate` | number | no | 0.1 to 2 | Release speed multiplier below `release_threshold` (Neutral: 0.912). |
+| `key_follow_semis` | array | no | 6 numbers, 0 to 4 | Cutoff key-follow semitones per key for settings 0 to 5. |
+| `drift_mean_cents` | array | no | 6 numbers, -100 to 100 | Voltage drift pitch mean (cents) at drift settings 0, 32, 64, 80, 100 and 127. |
+| `drift_static_sd_cents` | array | no | 6 numbers, 0 to 100 | Voltage drift static pitch SD (cents) at drift settings 0, 32, 64, 80, 100 and 127. |
+| `drift_amp_cents` | array | no | 6 numbers, 0 to 100 | Voltage drift random-walk amplitude (cents) at drift settings 0, 32, 64, 80, 100 and 127. |
+| `drift_cut_semis` | array | no | 6 numbers, 0 to 24 | Voltage drift static cutoff half-width (semitones) at drift settings 0, 32, 64, 80, 100 and 127. |
 
 ## The law tables
 
@@ -94,22 +123,16 @@ The shell exposes 51 of them as controller box destinations (57 destinations, id
 
 ## How to make your own
 
-A model here is a source change and a rebuild; the two models are numbered in `vcore::kModelCount` (`core/vcore.h`), selected by
-the Model parameter, and behave differently in `modelIn` and `modelOut` (`core/core.cpp`).
-
-1. **Change a law**: edit its table in `core/laws.inc` or `core/filters.inc`, or its formula in
-   `core/laws.cpp`. Take the values from a source you can name and say which in a comment next to
-   them, as the tables do; a measured law keeps its measured points and is not replaced by a fit.
-2. **Add a raw parameter**: add its `X(...)` line to `core/params.inc` (the id, name, range and
-   default), give it a use in `core/laws.cpp` or report it from `vcore::notCovered`
-   (`core/patch.cpp`), and record it in [coverage.md](coverage.md). The parameter count in this file
-   and the table above are checked by `tests/docs_tests.cpp`.
-3. **Expose it to the host** (optional): add a `ParamInfo` to `kParams` (`src/engine.h`) and, if it is
-   a controller box destination, to `kDestRaw`/`destOf`; then add its row to
-   [parameters.md](parameters.md). `tests/docs_tests.cpp` checks that table against `kParams`.
+1. **Create a model JSON file**: copy `Models/yamaha-an-x.json`, give it your own reverse-DNS `id` (e.g.
+   `com.example.va.warm`) and `name`, and set any fields from the table above. Omitted fields keep Neutral's defaults.
+2. **Install it**: under Oscairn, package it into the `org.oscairn.va.user-models` asset library under `Models/`.
+   Under any other CLAP host, copy the `.json` file into `Oscairn VA/Models/` (or `Models/`) beside the `.clap` bundle.
+   No recompilation is required.
+3. **Change a compiled law or add a raw parameter**: edit its table in `core/laws.inc` or `core/filters.inc`, or its
+   formula in `core/laws.cpp`, and record it in [coverage.md](coverage.md). `tests/docs_tests.cpp` checks the tables
+   above against the code.
 4. **Build and test**: `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build && ctest
-   --test-dir build --output-on-failure`. The core's own tests (`vcore_tests`) and the ABI tests
-   (`va_tests`) run; `tests/docs_tests.cpp` fails if a table above is stale.
+   --test-dir build --output-on-failure`.
 
 ## The plan (not built)
 

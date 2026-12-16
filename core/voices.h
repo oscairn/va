@@ -76,6 +76,30 @@ struct LawTables { float cutSemi[1024], hpGain[4][kHpN], pitchSemi[495], oscLeve
 const LawTables& lawTables();
 bool releaseAgeRates(int raw, int ageing, float invSrLn2, float outLr[16]);
 
+struct ModelParams {
+    float oscHighpassHz = 0.0f;       // 0..500 Hz (0: off, Neutral; 17: Yamaha AN-X)
+    bool outputInvert = false;         // false: Neutral; true: Yamaha AN-X
+    double calibrationDb = -11.40;     // -24..12 dB
+    float noiseGain = 1.1375f;         // 0..4 linear
+    double driftPeriod = 2.85;         // 0.1..30 s
+    double releaseThreshold = 0.443;   // 0..1
+    double lowReleaseRate = 0.912;     // 0.1..2
+    float keyFollowSemis[6] = {0.f, 1.f / 3.f, 0.5f, 2.f / 3.f, 1.f, 2.f};
+    float driftMean[6] = {0.f, 0.96f, 0.85f, 1.65f, 2.70f, 17.0f};
+    float driftStaticSd[6] = {0.f, 0.3f, 1.0f, 2.23f, 4.99f, 7.12f};
+    float driftAmp[6] = {0.f, 1.8f, 3.6f, 6.26f, 10.7f, 26.8f};
+    float driftCut[6] = {0.f, 0.256f, 0.513f, 1.341f, 2.884f, 6.902f};
+};
+inline bool sameCompileLaws(const ModelParams& a, const ModelParams& b) {
+    if (a.calibrationDb != b.calibrationDb || a.noiseGain != b.noiseGain || a.driftPeriod != b.driftPeriod ||
+        a.releaseThreshold != b.releaseThreshold || a.lowReleaseRate != b.lowReleaseRate) return false;
+    for (int i = 0; i < 6; ++i)
+        if (a.keyFollowSemis[i] != b.keyFollowSemis[i] || a.driftMean[i] != b.driftMean[i] ||
+            a.driftStaticSd[i] != b.driftStaticSd[i] || a.driftAmp[i] != b.driftAmp[i] ||
+            a.driftCut[i] != b.driftCut[i]) return false;
+    return true;
+}
+
 struct Kernel;  // core.cpp
 struct Sound {
     bool loaded = false;
@@ -172,7 +196,8 @@ struct Sound {
     float shaperEg[3] = {}, shaperLfo[2] = {};  // wave shaper EG depth (steps at EG 1) and LFO depth (steps at LFO 1)
     Env oscEg[3]{};
     float hpK = 0;
-    uint8_t model = 0;      // the model (docs/models.md): 0 Neutral, 1 Yamaha AN-X; a voice takes it at its note-on (field MDL)
+    float modelHpK = 0;     // model oscillator high-pass coefficient (0: off); latched per note in MHPK
+    float modelInvert = 0;  // model output polarity invert (0: normal, 1: inverted); latched per note in MINV
 };
 // The destinations' raw values with the boxes at the given source values (src: 0..1023 per source; knob: 0..1).
 // stored: each destination's value before the boxes (null: the sound's own); mod: added to each destination's box sum before
@@ -194,7 +219,7 @@ enum Field {
     OE1, OS1, OEND1, OLOW1, OE2, OS2, OEND2, OLOW2, OE3, OS3, OEND3, OLOW3, HPL,  // the oscillators' EGs; the high-pass's low-pass state
     NLP,  // the noise shelf's low-pass state
     PANM, // per-voice pan modulation steps (alt + scaling + random)
-    MDL,   // the model its note began under (0 or 1)
+    MHPK, MINV,  // the model's oscillator high-pass coefficient (0: off) and output polarity invert (0 or 1) latched at note-on
     QEND,  // released: the amplitude envelope level at or under which the note's output gain is below -96 dBFS (0: none; the end test only)
     NFIELDS
 };
