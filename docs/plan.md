@@ -20,7 +20,7 @@ comparison with the reference: [acceptance.md](acceptance.md); cost: [cost.md](c
 | Envelopes | pitch, filter, oscillator and amplitude envelopes (decay law over 100-255, pitch/filter/oscillator release over 55-255) | envelope time velocity sensitivity |
 | LFOs | pitch LFO (speed 0-320); the filter LFO shares its block; amplitude LFO with the sine | audio-rate LFO speeds; the amplitude LFO's other waves, phase, delay and fade in; the part LFO with any depth |
 | Level | amplitude level 56-511; amplitude LFO depth; level velocity sensitivity to 128 steps either way and at 192; level key follow | level velocity sensitivity past 128 steps (but 192); the velocity curve's depth and offset; part detune |
-| Modulation | 16 controller boxes, sources 0-3 and 6-17 (foot controller 2 and the foot switch as plugin parameters), the box destinations as modulatable parameters ([parameters.md](parameters.md)), among them the part's pitch, every LFO's speed, the amplitude LFO's depth, the unison detune and spread, mono/poly, the pan (a balance) the sync pitch with its EG and LFO depths, the FM and ring levels, the noise level and tone; knobs 1-8, ribbon and switches 1-2 as parameters | other box destinations (the saturator drive, the pulse width LFO depth; effect, send and arpeggio destinations are the host's); sequenced and envelope-following sources; unmeasured curves; Key Controller Sets |
+| Modulation | 16 controller boxes, sources 0-3 and 6-17 (foot controller 2 and the foot switch as plugin parameters), the box destinations as modulatable parameters ([parameters.md](parameters.md)), among them the part's pitch, every LFO's speed, the amplitude LFO's depth, the unison detune and spread, mono/poly, the pan (a balance), the filter saturator drive (0-32), the pulse width LFO depth (oscillators 1-2), the sync pitch with its EG and LFO depths, the FM and ring levels, the noise level and tone; knobs 1-8, ribbon and switches 1-2 as parameters | other box destinations (effect, send and arpeggio destinations are the host's; pitch and pulse width EGs, part LFO, wave shaper EG/LFO depths, modifier); sequenced and envelope-following sources; unmeasured curves; Key Controller Sets |
 | Voices | mono and poly, key assign, portamento (switch, time, mode, time mode), pitch bend range, note shift, zone limits and transposes, polyphony limit, pan modulation (random, alternate, scaling) | legato slope other than 0; part envelope and resonance offsets; key-on delay; micro tuning |
 | Modifier | wave folder only at its neutral depth | the wave folder |
 | Outputs | an output bus per sound (main or sound bus 1-8) | - |
@@ -97,7 +97,7 @@ parameter id.
 | `Osc2OscillatorSelfSyncEGDepth`: sync: out of scope | 25 | 37 | yes | done (after 0.11.8): measured (va-units-2026-12-14) and played |
 | `Osc2OscillatorWaveShaper`: wave shaper: out of scope | 25 | 36 | yes | open |
 | `FilterCutoffLFODelayTime`: filter LFO delay: not measured on the filter LFO | 25 | 31 | yes | open |
-| `Osc1OscillatorPulseWidthLFODepth`: pulse width LFO depth: measured 128-192 | 23 | 31 | yes | open |
+| `Osc1OscillatorPulseWidthLFODepth`: pulse width LFO depth: measured 128-192 | 23 | 31 | yes | done: measured across 1-255 (negative depths invert phase) and with box 127 |
 | `Osc3OscillatorSelfSyncPitch`: sync: out of scope | 23 | 31 | yes | done (after 0.11.8): measured (va-units-2026-12-14) and played |
 | `Filter2FilterResonance`: resonance at high cutoffs: the fit misses by over 1 dB there (any value to 2.1 kHz, LPF24 0.7 kHz; to 64 up to 5.9 / 2.1 kHz; 32 anywhere) | 23 | 26 | yes | open |
 | `PartLfoLFODepth1`: part LFO: not built | 22 | 37 | yes | open |
@@ -112,7 +112,7 @@ parameter id.
 | `ModifierWaveFolder`: wave folder: out of scope | 18 | 30 | yes | open |
 | `PartKeyControllerSet4Switch`: key controller boxes: not built | 18 | 24 | yes | open |
 | `FilterCutoffEGTimeVelocitySensitivity`: EG time velocity sensitivity: no measured law | 17 | 24 | yes | open |
-| `Osc2OscillatorPulseWidthLFODepth`: pulse width LFO depth: measured 128-192 | 16 | 23 | yes | open |
+| `Osc2OscillatorPulseWidthLFODepth`: pulse width LFO depth: measured 128-192 | 16 | 23 | yes | done: measured across 1-255 and with box 127 |
 | `AmplitudeLFODelayTime`: amplitude LFO delay: not measured | 16 | 20 | yes | open |
 | `FilterCutoffLFOSpeed`: filter LFO speed over 320: audio rate, not built | 15 | 20 | yes | open |
 | `Osc2OscillatorOutLevel`: out level under 90 (with its boxes): no measured law | 15 | 19 | yes | open |

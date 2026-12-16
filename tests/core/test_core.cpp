@@ -129,7 +129,7 @@ static void testCoverage() {
     CHECK(notCovered(p, g, 64) == 0);
     p.set(Box3ControllerSetSource, 1); p.set(Box3ControllerSetCurveType, 5);
     CHECK(notCovered(p, g, 64) == 1 && g[0].param == Box3ControllerSetCurveType);
-    p.set(Box3ControllerSetCurveType, 0); p.set(Box3ControllerSetDestination, 146);
+    p.set(Box3ControllerSetCurveType, 0); p.set(Box3ControllerSetDestination, 402);
     CHECK(notCovered(p, g, 64) == 1 && g[0].param == Box3ControllerSetDestination);
     // classified: an effect's parameter or a send is the host's; a box on a unit out of scope says so
     for (int d : {1, 34, 50, 51, 356, 369}) { p.set(Box3ControllerSetDestination, d); CHECK(notCovered(p, g, 64) == 1 && std::strstr(g[0].why, "the host's")); }
@@ -2018,8 +2018,240 @@ static void testOscEg() {
     }
 }
 
+static void testBoxSatAndPwLfo() {
+    auto satPatch = [](int f1Type, int f1Drive, int f2Type = 0, int f2Drive = 0) {
+        Patch p;
+        p.set(VoltageDrift, 0);
+        p.set(Osc1OscillatorWave, 4); p.set(Osc1OscillatorOutLevel, 511); p.set(Osc1OscillatorOctave, 3);
+        p.set(Osc2OscillatorOutLevel, 0); p.set(Osc3OscillatorOutLevel, 0);
+        p.set(Filter1FilterType, f1Type); p.set(Filter1FilterCutoff, 1023); p.set(Filter1FilterSaturatorDrive, f1Drive);
+        p.set(Filter2FilterType, f2Type); p.set(Filter2FilterCutoff, 1023); p.set(Filter2FilterSaturatorDrive, f2Drive);
+        p.set(AmplitudeLevel, 511); p.set(AmplitudeEGAttackTime, 0); p.set(AmplitudeEGDecayTime, 255);
+        p.set(AmplitudeEGSustainLevel, 511); p.set(AmplitudeEGReleaseTime, 0);
+        return p;
+    };
+    auto satHarm = [](const Patch& p, float mw = 0.0f) {
+        auto c = std::make_unique<Core>(); c->prepare(44100); c->load(0, p); c->setGain(0, 1, 0);
+        if (mw > 0.f) c->setController(0, 1, mw);
+        c->noteOn(0, 0, 0, 36, 1.f);
+        const uint32_t N = 44100;
+        std::vector<float> L(N, 0), R(N, 0);
+        c->render(L.data(), R.data(), N);
+        const double f0 = 440.0 * std::exp2((36 - 69) / 12.0);
+        const uint32_t i0 = 15000, len = uint32_t(std::round(36.0 * 44100.0 / f0));
+        auto mag = [&](int k) {
+            double re = 0, im = 0, ws = 0;
+            for (uint32_t i = 0; i < len; ++i) {
+                const double w = 0.5 - 0.5 * std::cos(2 * 3.141592653589793 * i / (len - 1));
+                const double a = 2 * 3.141592653589793 * k * f0 * i / 44100.0;
+                re += L[i0 + i] * w * std::cos(a); im -= L[i0 + i] * w * std::sin(a); ws += w;
+            }
+            return 2.0 * std::hypot(re, im) / ws;
+        };
+        const double h1 = mag(1), h2 = mag(2);
+        return std::pair<double, double>{h1, h2 / h1};
+    };
+
+    // 1. Box 146 (Filter 1-2 Saturator Drive): span 80, positive/negative ratios, clamping at 0, raising from 0, Filter 2
+    {
+        const auto ref0 = satHarm(satPatch(1, 0));
+        auto checkSatBox = [&](int base, int ratio, int wantDrive, bool f2 = false) {
+            Patch pb = f2 ? satPatch(0, 0, 1, base) : satPatch(1, base);
+            pb.set(Box1ControllerSetSwitch, 1); pb.set(Box1ControllerSetSource, 1);
+            pb.set(Box1ControllerSetDestination, 146); pb.set(Box1ControllerSetPolarity, 0);
+            pb.set(Box1ControllerSetRatio, 128 + ratio);
+            Patch ps = f2 ? satPatch(0, 0, 1, wantDrive) : satPatch(1, wantDrive);
+            const auto hb = satHarm(pb, 1.0f), hs = satHarm(ps, 0.0f);
+            const double dbDiff = std::fabs(20 * std::log10(hb.first / hs.first));
+            CHECK(dbDiff < 0.005);
+            if (wantDrive == 0) CHECK(hb.second < 1e-5);
+            else CHECK(std::fabs(hb.second - hs.second) / hs.second < 0.005);
+            CHECK(describe(pb).sat);
+        };
+        checkSatBox(16, +8, 26);
+        checkSatBox(16, +12, 31);
+        checkSatBox(16, -8, 6);
+        checkSatBox(16, -16, 0);
+        checkSatBox(0, +8, 10);
+        checkSatBox(0, +16, 20);
+        checkSatBox(16, +8, 26, true);  // Filter 2
+
+        // Live modulation during a held note (CC1=0 -> CC1=1 mid-note)
+        {
+            Patch pb = satPatch(1, 0);
+            pb.set(Box1ControllerSetSwitch, 1); pb.set(Box1ControllerSetSource, 1);
+            pb.set(Box1ControllerSetDestination, 146); pb.set(Box1ControllerSetPolarity, 0);
+            pb.set(Box1ControllerSetRatio, 128 + 16);
+            auto c = std::make_unique<Core>(); c->prepare(44100); c->load(0, pb); c->setGain(0, 1, 0);
+            c->noteOn(0, 0, 0, 36, 1.f);
+            std::vector<float> L1(22050, 0), R1(22050, 0), L2(44100, 0), R2(44100, 0);
+            c->render(L1.data(), R1.data(), 22050);
+            c->setController(0, 1, 1.0f);
+            c->render(L2.data(), R2.data(), 44100);
+            const auto ref20 = satHarm(satPatch(1, 20));
+            const double f0 = 440.0 * std::exp2((36 - 69) / 12.0);
+            auto mag = [&](const std::vector<float>& x, uint32_t i0, uint32_t len, int k) {
+                double re = 0, im = 0, ws = 0;
+                for (uint32_t i = 0; i < len; ++i) {
+                    const double w = 0.5 - 0.5 * std::cos(2 * 3.141592653589793 * i / (len - 1));
+                    const double a = 2 * 3.141592653589793 * k * f0 * i / 44100.0;
+                    re += x[i0 + i] * w * std::cos(a); im -= x[i0 + i] * w * std::sin(a); ws += w;
+                }
+                return 2.0 * std::hypot(re, im) / ws;
+            };
+            CHECK(std::fabs(20 * std::log10(mag(L1, 4000, 14000, 1) / ref0.first)) < 0.01);
+            CHECK(std::fabs(20 * std::log10(mag(L2, 16000, 24000, 1) / ref20.first)) < 0.01);
+        }
+
+        // Host setDestination / modulateDestination on DSat1 (even with static drive 0 and no box), plus safe clamping >32
+        {
+            Patch p = satPatch(1, 0);
+            auto c = std::make_unique<Core>(); c->prepare(44100); c->load(0, p); c->setGain(0, 1, 0);
+            c->setDestination(0, DSat1, 20);
+            c->noteOn(0, 0, 0, 36, 1.f);
+            std::vector<float> L(44100, 0), R(44100, 0);
+            c->render(L.data(), R.data(), 44100);
+            const auto ref20 = satHarm(satPatch(1, 20));
+            const double f0 = 440.0 * std::exp2((36 - 69) / 12.0);
+            double re = 0, im = 0, ws = 0;
+            for (uint32_t i = 0; i < 24000; ++i) {
+                const double w = 0.5 - 0.5 * std::cos(2 * 3.141592653589793 * i / 23999.0);
+                const double a = 2 * 3.141592653589793 * f0 * i / 44100.0;
+                re += L[15000 + i] * w * std::cos(a); im -= L[15000 + i] * w * std::sin(a); ws += w;
+            }
+            CHECK(std::fabs(20 * std::log10((2.0 * std::hypot(re, im) / ws) / ref20.first)) < 0.01);
+            c->setDestination(0, DSat1, 80);  // clamps safely to 32
+            L.assign(1024, 0); R.assign(1024, 0);
+            c->render(L.data(), R.data(), 1024);
+            for (float s : L) CHECK(std::isfinite(s));
+        }
+
+        // Coverage for box 146
+        {
+            Gap g[64];
+            Patch p = satPatch(1, 16);
+            p.set(Box1ControllerSetSwitch, 1); p.set(Box1ControllerSetSource, 1);
+            p.set(Box1ControllerSetDestination, 146); p.set(Box1ControllerSetPolarity, 0);
+            p.set(Box1ControllerSetRatio, 128 + 12);  // 16 + 15 = 31 <= 32
+            CHECK(notCovered(p, g, 64) == 0);
+            p.set(Box1ControllerSetRatio, 128 + 16);  // 16 + 20 = 36 > 32
+            CHECK(notCovered(p, g, 64) == 1 && g[0].param == Filter1FilterSaturatorDrive);
+            // Box raising Filter 1 drive above 0 while Filter 2 is a filter
+            Patch p2 = satPatch(1, 0, 1, 0);
+            p2.set(Box1ControllerSetSwitch, 1); p2.set(Box1ControllerSetSource, 1);
+            p2.set(Box1ControllerSetDestination, 146); p2.set(Box1ControllerSetPolarity, 0);
+            p2.set(Box1ControllerSetRatio, 128 + 8);
+            CHECK(notCovered(p2, g, 64) == 1 && g[0].param == Filter1FilterSaturatorDrive);
+        }
+    }
+
+    // 2. Box 127 (Oscillator 1-2 Pulse Width LFO Depth): span 127, negative depths 1-127, high depths 193-255, Osc 2
+    {
+        auto pwPatch = [](int depth, int oscIdx = 0) {
+            Patch p;
+            p.set(VoltageDrift, 0); p.set(Filter1FilterType, 0); p.set(Filter2FilterType, 0);
+            p.set(Osc1OscillatorOutLevel, 0); p.set(Osc2OscillatorOutLevel, 0); p.set(Osc3OscillatorOutLevel, 0);
+            const int stride = Osc2OscillatorWave - Osc1OscillatorWave;
+            auto O = [&](Param x) { return Param(x + oscIdx * stride); };
+            p.set(O(Osc1OscillatorWave), 2); p.set(O(Osc1OscillatorPulseWidth), 128);
+            p.set(O(Osc1OscillatorOutLevel), 511); p.set(O(Osc1OscillatorOctave), 3);
+            p.set(O(Osc1OscillatorLFOWave), 3); p.set(O(Osc1OscillatorLFOSpeed), 150);
+            p.set(O(Osc1OscillatorLFOKeyOnReset), 1); p.set(O(Osc1OscillatorPulseWidthLFODepth), depth);
+            p.set(AmplitudeLevel, 511); p.set(AmplitudeEGAttackTime, 0); p.set(AmplitudeEGDecayTime, 255);
+            p.set(AmplitudeEGSustainLevel, 511); p.set(AmplitudeEGReleaseTime, 0);
+            return p;
+        };
+        auto renderPw = [](const Patch& p, float mw = 0.0f) {
+            auto c = std::make_unique<Core>(); c->prepare(44100); c->load(0, p); c->setGain(0, 1, 0);
+            if (mw > 0.f) c->setController(0, 1, mw);
+            c->noteOn(0, 0, 0, 48, 1.f);
+            std::vector<float> L(44100, 0), R(44100, 0);
+            c->render(L.data(), R.data(), 44100);
+            return L;
+        };
+        auto maxDiff = [](const std::vector<float>& a, const std::vector<float>& b) {
+            float m = 0;
+            for (size_t i = 0; i < a.size(); ++i) m = std::max(m, std::fabs(a[i] - b[i]));
+            return m;
+        };
+        auto checkPwBox = [&](int base, int ratio, int wantDepth, int oscIdx = 0) {
+            Patch pb = pwPatch(base, oscIdx);
+            pb.set(Box1ControllerSetSwitch, 1); pb.set(Box1ControllerSetSource, 1);
+            pb.set(Box1ControllerSetDestination, 127); pb.set(Box1ControllerSetPolarity, 0);
+            pb.set(Box1ControllerSetRatio, 128 + ratio);
+            const auto xb = renderPw(pb, 1.0f), xs = renderPw(pwPatch(wantDepth, oscIdx), 0.0f);
+            CHECK(maxDiff(xb, xs) < 1e-5f);
+            CHECK(describe(pb).osc[oscIdx] == Wave::Pulse && describe(pb).oscLfo[oscIdx]);
+        };
+        checkPwBox(128, +16, 159);
+        checkPwBox(128, +32, 191);
+        checkPwBox(128, +64, 255);
+        checkPwBox(128, -32, 65);
+        checkPwBox(160, -16, 129);
+        checkPwBox(192, +64, 255);
+        checkPwBox(128, +32, 191, 1);  // Osc 2
+
+        // Negative depth inverts phase vs positive depth (waveforms differ)
+        const auto pos64 = renderPw(pwPatch(192)), neg64 = renderPw(pwPatch(64));
+        CHECK(maxDiff(pos64, neg64) > 0.1f);
+
+        // Live modulation during a held note
+        {
+            Patch pb = pwPatch(128);
+            pb.set(Box1ControllerSetSwitch, 1); pb.set(Box1ControllerSetSource, 1);
+            pb.set(Box1ControllerSetDestination, 127); pb.set(Box1ControllerSetPolarity, 0);
+            pb.set(Box1ControllerSetRatio, 128 + 32);
+            auto c = std::make_unique<Core>(); c->prepare(44100); c->load(0, pb); c->setGain(0, 1, 0);
+            c->noteOn(0, 0, 0, 48, 1.f);
+            std::vector<float> L1(22050, 0), R1(22050, 0), L2(22050, 0), R2(22050, 0);
+            c->render(L1.data(), R1.data(), 22050);
+            c->setController(0, 1, 1.0f);
+            c->render(L2.data(), R2.data(), 22050);
+            // Pre-mod is plain square (even harmonic 2 tiny); post-mod has strong even harmonic 2
+            const double f0 = 440.0 * std::exp2((48 - 69) / 12.0);
+            const uint32_t len = uint32_t(std::round(40.0 * 44100.0 / f0));
+            auto h2Ratio = [&](const std::vector<float>& x) {
+                double r1 = 0, i1 = 0, r2 = 0, i2 = 0;
+                for (uint32_t i = 0; i < len; ++i) {
+                    const double w = 0.5 - 0.5 * std::cos(2 * 3.141592653589793 * i / (len - 1));
+                    const double a1 = 2 * 3.141592653589793 * f0 * i / 44100.0;
+                    r1 += x[4000 + i] * w * std::cos(a1); i1 -= x[4000 + i] * w * std::sin(a1);
+                    r2 += x[4000 + i] * w * std::cos(2 * a1); i2 -= x[4000 + i] * w * std::sin(2 * a1);
+                }
+                return std::hypot(r2, i2) / std::hypot(r1, i1);
+            };
+            CHECK(h2Ratio(L1) < 1e-3);
+            CHECK(h2Ratio(L2) > 0.15);
+        }
+
+        // Coverage for PW LFO depth (1-255) and box 127
+        {
+            Gap g[64];
+            for (int dep : {1, 64, 96, 128, 160, 192, 224, 255}) {
+                CHECK(notCovered(pwPatch(dep, 0), g, 64) == 0);
+                CHECK(notCovered(pwPatch(dep, 1), g, 64) == 0);
+            }
+            Patch pb = pwPatch(128, 0);
+            pb.set(Box1ControllerSetSwitch, 1); pb.set(Box1ControllerSetSource, 1);
+            pb.set(Box1ControllerSetDestination, 127); pb.set(Box1ControllerSetRatio, 128 + 32);
+            CHECK(notCovered(pb, g, 64) == 0);
+            // Box 127 on Osc 3 is reported
+            Patch p3 = pwPatch(128, 0);
+            p3.set(Osc3OscillatorWave, 2); p3.set(Osc3OscillatorOutLevel, 511);
+            p3.set(Box1ControllerSetSwitch, 1); p3.set(Box1ControllerSetSource, 1);
+            p3.set(Box1ControllerSetDestination, 127); p3.set(Box1ControllerSetRatio, 128 + 32);
+            CHECK(notCovered(p3, g, 64) == 1 && g[0].param == Box1ControllerSetDestination);
+            // Wave shaper on square with box 127 stays reported
+            Patch pSh = pwPatch(128, 0); pSh.set(Osc1OscillatorWaveShaper, 64);
+            pSh.set(Box1ControllerSetSwitch, 1); pSh.set(Box1ControllerSetSource, 1);
+            pSh.set(Box1ControllerSetDestination, 127); pSh.set(Box1ControllerSetRatio, 128 + 32);
+            CHECK(notCovered(pSh, g, 64) == 1 && g[0].param == Osc1OscillatorWaveShaper);
+        }
+    }
+}
+
 int main() {
-    testText(); testCoverage(); testCutoffAgainstReference(); testFilterTypes(); testCalibration(); testOscLevel(); testAlias(); testReleaseThreshold(); testQuietEnd(); testLongSegment(); testBoxLaw(); testPitchDepthKnots(); testCurves();testFegDepthZero(); testTimeLaws(); testDrift(); testInterleaveIdentical(); testVoiceLifetime(); testPitchLfo(); testBoxDestinations(); testAgeing(); testPressureSource(); testWaveBox(); testWaves(); testSaturators(); testVelocitySensitivity(); testPanBox(); testPanModulation(); testKeyFollow(); testOutLevel(); testPortamento(); testPortamentoBox(); testMonoAndSingle(); testUnison(); testUnisonNotes(); testStatistics(); testSync(); testFm(); testNoise(); testRing(); testWaveShaper(); testOscEg();
+    testText(); testCoverage(); testCutoffAgainstReference(); testFilterTypes(); testCalibration(); testOscLevel(); testAlias(); testReleaseThreshold(); testQuietEnd(); testLongSegment(); testBoxLaw(); testPitchDepthKnots(); testCurves();testFegDepthZero(); testTimeLaws(); testDrift(); testInterleaveIdentical(); testVoiceLifetime(); testPitchLfo(); testBoxDestinations(); testAgeing(); testPressureSource(); testWaveBox(); testWaves(); testSaturators(); testVelocitySensitivity(); testPanBox(); testPanModulation(); testKeyFollow(); testOutLevel(); testPortamento(); testPortamentoBox(); testMonoAndSingle(); testUnison(); testUnisonNotes(); testStatistics(); testSync(); testFm(); testNoise(); testRing(); testWaveShaper(); testOscEg(); testBoxSatAndPwLfo();
     std::printf("%s: %d failure(s)\n", failures ? "FAILED" : "ok", failures);
     return failures ? 1 : 0;
 }

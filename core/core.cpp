@@ -20,7 +20,8 @@ struct Ctl {  // one sound's constants for one control step of n frames
     float piOverSr;
     float cut[2], feg[2], res[2];             // each filter's cutoff, EG move at level 1 (semitones) and resonance, with the boxes now
     float lfoPitch[3], osc[3];                // pitch LFO depth (semitones), oscillator out level (linear)
-    float freq[3], pwRaw[2], lfoCut;          // the boxes' frequency offsets (semitones), pulse widths (raw), filter LFO depth (semitones)
+    float freq[3], pwRaw[2], pwDepth[2], lfoCut;  // the boxes' frequency offsets (semitones), pulse widths & LFO depths (raw), filter LFO depth (semitones)
+    float level, satC, satCa; bool sat;       // live level and saturator terms (box 146)
     float lfoRate[5];                         // the pitch, filter, amplitude and oscillators 1-2's LFO speeds (cycles a frame)
     float lfoAmp;                             // the amplitude LFO's depth (Sound::lfoAmp)
     float balL, balR;                         // the pan box's balance (1 at the center)
@@ -476,7 +477,7 @@ VC_INLINE void controlBody(const Lane& l, const Sound& s, const Ctl& c) {
     for (int o = 0; o < 2; ++o)
         if (s.plan.osc[o] == Wave::Pulse && (s.plan.oscLfo[o] || s.plan.oscEg[o])) {
             vf raw = splat(c.pwRaw[o]);
-            if (s.plan.oscLfo[o]) raw = fma(olfo[o], splat(s.pwDepth[o]), raw);
+            if (s.plan.oscLfo[o]) raw = fma(olfo[o], splat(c.pwDepth[o]), raw);
             if (s.plan.oscEg[o]) raw = fma(l(OE1 + 4 * o), splat(s.pwEg[o]), raw);
             const vf w = vmax(vmin(fma(raw, splat(0.98f / 256.f), splat(0.01f)), splat(0.99f)), splat(0.01f));
             l.ramp(PW1 + 2 * o, DPW1 + 2 * o, w, fresh, rn);
@@ -541,7 +542,7 @@ VC_INLINE void controlBody(const Lane& l, const Sound& s, const Ctl& c) {
     // amplitude: EG x volume x fade x the sound's level and gain, equal-power pan
     vf fade = vmax(l(FADE) - l(DFADE) * splat(float(c.n)), splat(0.f));
     l.set(FADE, fade);
-    vf g = l(AENV) * l(VOL) * l(VELG) * fade * splat(s.level * s.gain) * fg;
+    vf g = l(AENV) * l(VOL) * l(VELG) * fade * splat(c.level * s.gain) * fg;
     if (s.plan.lfo[2]) g = g * exp2v(lamp);
     if (s.panMod) {
         alignas(16) float bl[W], br[W];
@@ -559,7 +560,7 @@ VC_INLINE void controlBody(const Lane& l, const Sound& s, const Ctl& c) {
         l.ramp(GL, DGL, g * splat(s.panL * c.balL) * load(ul), vm{}, rn);  // a unison copy's level and place in the spread (1: one voice)
         l.ramp(GR, DGR, g * splat(s.panR * c.balR) * load(ur), vm{}, rn);
     }
-    if (s.sat) l.set(SATC, fma(splat(s.satCa), l(AENV), splat(s.satC)) * fg);  // the x^2 term on the buffer (the filters' gain and the EG come later)
+    if (c.sat) l.set(SATC, fma(splat(c.satCa), l(AENV), splat(c.satC)) * fg);  // the x^2 term on the buffer (the filters' gain and the EG come later)
     l.set(FRESH, splat(0.f));
 }
 template <bool LP, bool HP, bool O3, bool Sy = false>
@@ -634,7 +635,7 @@ struct Plan {
         if constexpr (HP) { if constexpr (kHot) filterHot<N, 5>(s.flt[1].type, l, H1, c.n, buf); else filterStage<N>(s.flt[1].type, l, H1, c.n, buf); }
         if constexpr (!X) for (int m = 0; m < N; ++m) modelIn(l[m], s, c.n, buf[m]);
         if constexpr (X) if (s.plan.noise && s.noiseSel) for (int m = 0; m < N; ++m) noiseRun(l[m], c, c.n, buf[m]);  // to the amplifier
-        if (s.sat) for (int m = 0; m < N; ++m) saturate(l[m], s.satK, c.n, buf[m]);
+        if (c.sat) for (int m = 0; m < N; ++m) saturate(l[m], s.satK, c.n, buf[m]);
         for (int m = 0; m < N; ++m) { modelOut(l[m], c.n, buf[m]); amp(l[m], buf[m], c.n, aL, aR); }
     }
     static void run(Pool& p, const Sound& s, const Ctl& c, vf* aL, vf* aR, int interleave) {
@@ -715,12 +716,12 @@ void quietEnds(Pool& p, const Sound& s, const Ctl& c) {
             if (kind.b == SLow || kind.b == SHigh) x *= peak(qm < 1.f ? qm : 1.f);
             fg *= hp[f];
         }
-        if (s.sat) {  // y = x + c x^2 - (its mean): at most x (1 + 2 |c| x), c falls with the envelope in the release
-            const float sc = (s.satC < 0 ? -s.satC : s.satC) + (s.satCa < 0 ? -s.satCa : s.satCa) * p.f[AENV][i];
+        if (c.sat) {  // y = x + c x^2 - (its mean): at most x (1 + 2 |c| x), c falls with the envelope in the release
+            const float sc = (c.satC < 0 ? -c.satC : c.satC) + (c.satCa < 0 ? -c.satCa : c.satCa) * p.f[AENV][i];
             x *= 1.f + 2.f * sc * fg * x;
         }
         const float pan = s.panL > s.panR ? s.panL : s.panR, uni = s.uniGain[0][0][int(p.f[UC][i]) & 3];  // the near side's level (spread 0: both)
-        k[i] = p.f[VOL][i] * p.f[VELG][i] * s.level * s.gain * fg * pan * uni * x;
+        k[i] = p.f[VOL][i] * p.f[VELG][i] * c.level * s.gain * fg * pan * uni * x;
     }
     for (uint32_t i = 0; i < p.n; ++i) {
         if (p.f[ASTG][i] < kStageRelease) continue;
@@ -1142,7 +1143,8 @@ void Core::render(float* const* L, float* const* R, uint32_t frames, uint32_t on
         c.osc[0] = s.osc[0]; c.osc[1] = s.osc[1]; c.osc[2] = s.osc[2];
         for (int o = 0; o < 3; ++o) { c.tab[o] = s.tab[o]; c.stride[o] = s.stride[o]; }
         c.portaRate = s.portaRate;
-        c.freq[0] = c.freq[1] = c.freq[2] = 0; c.pwRaw[0] = s.pwRaw[0]; c.pwRaw[1] = s.pwRaw[1]; c.lfoCut = s.lfoCut;
+        c.freq[0] = c.freq[1] = c.freq[2] = 0; c.pwRaw[0] = s.pwRaw[0]; c.pwRaw[1] = s.pwRaw[1]; c.pwDepth[0] = s.pwDepth[0]; c.pwDepth[1] = s.pwDepth[1]; c.lfoCut = s.lfoCut;
+        c.level = s.level; c.sat = s.sat; c.satC = s.satC; c.satCa = s.satCa;
         for (int k = 0; k < 3; ++k) c.lfoRate[k] = s.lfo[k].rate;
         c.lfoRate[3] = s.oscLfo[0].rate; c.lfoRate[4] = s.oscLfo[1].rate; c.lfoAmp = s.lfoAmp;
         auto uni = [&](int det, int sp) { for (int k = 0; k < 4; ++k) { c.uniDet[k] = s.uniMul[k] * float(det); c.uniL[k] = s.uniGain[sp][0][k]; c.uniR[k] = s.uniGain[sp][1][k]; } };
@@ -1182,6 +1184,18 @@ void Core::render(float* const* L, float* const* R, uint32_t frames, uint32_t on
             }
             for (int n = 0; n < 3; ++n) c.freq[n] = float(raw[DFreq1 + n] + raw[DPitch]) * 0.01f;  // each oscillator's offset and the part's pitch
             c.pwRaw[0] = float(raw[DPw1]); c.pwRaw[1] = float(raw[DPw2]);
+            c.pwDepth[0] = float(raw[DPwLfo1] - 128); c.pwDepth[1] = float(raw[DPwLfo2] - 128);
+            if (raw[DSat1] != s.stored[DSat1] || raw[DSat2] != s.stored[DSat2]) {
+                float g = 1.f, cc = 0.f;
+                for (int f = 0; f < 2; ++f) {
+                    if (!s.flt[f].type) continue;
+                    int d = raw[DSat1 + f];
+                    if (d > kSatDrives - 1) d = kSatDrives - 1;
+                    if (d > 0) { cc += t.satFiltA2[d] * g; g *= t.satFiltGain[d]; }
+                }
+                c.satC = cc; c.satCa = s.satAmpA2 * g; c.sat = c.satC != 0.f || c.satCa != 0.f;
+                c.level = s.levelBase * g * s.satAmpGain;
+            }
             if (raw[DLfoCutDepth] != s.stored[DLfoCutDepth]) c.lfoCut = float(raw[DLfoCutDepth] - 256) * s.lfoCutPerStep;
             for (int o = 0; o < 3; ++o)  // a wave the boxes moved (coverage: only where no pulse of another width than 0.5 is involved)
                 if (raw[DWave1 + o] != s.stored[DWave1 + o]) { c.tab[o] = waveTable(raw[DWave1 + o], true); c.stride[o] = raw[DWave1 + o] == 4 ? 0.f : float(kTabN + 1); }
