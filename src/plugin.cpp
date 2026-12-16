@@ -936,17 +936,17 @@ const clap_plugin_factory_t kFactory = {
         return &(new Plugin(h))->plugin;
     }};
 
+bool entryInit(const char* path) {
+    if (path && *path) {
+        std::lock_guard<std::mutex> g(pluginPathMutex());
+        pluginPathStorage() = path;
+    }
+    return true;
+}
+
 }  // namespace
 }  // namespace va
 
 extern "C" CLAP_EXPORT const clap_plugin_entry_t clap_entry = {
-    CLAP_VERSION,
-    [](const char* path) {
-        if (path && *path) {
-            std::lock_guard<std::mutex> g(va::pluginPathMutex());
-            va::pluginPathStorage() = path;
-        }
-        return true;
-    },
-    []() {},
+    CLAP_VERSION, va::entryInit, []() {},
     [](const char* id) -> const void* { return !std::strcmp(id, CLAP_PLUGIN_FACTORY_ID) ? &va::kFactory : nullptr; }};
