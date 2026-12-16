@@ -158,16 +158,24 @@ double portaRate(int t) {  // semitones a second
 }
 
 
-// The saturators (va-round7 X1: a 65.4 Hz sine through LPF24 at 1023; h1 against drive 0, h2 against h1 with its sign): y = g (x + a2 x^2),
-// x the filters' output over a single sine's at oscillator level 511 (1.1663 in the engine's units); h3 under -51 dB re h1 to drive 32.
-// Filter 1's and filter 2's are one law (S2_* within 0.03 dB and 0.0004); a filter's acts only where the filter does (thru: none). g is not
-// monotonic in the drive (it rises and falls about every ten steps), so every drive is its own value: 2, 4, 7, 8, 12, 15, 16, 23 from X1,
-// the others from va-coverage-2026-11-22 S (every drive 1-80, the same probe; at the X1 drives it reads g within 0.015 dB and the filter's
-// a2 5 % over X1's, the amplitude's within 1 %: X1's kept). Past 32 not built: at 48 g moves with the level (filter +2.58 / +3.04 / +3.10 dB
-// at oscillator levels 511 / 300 / 160) and h3 rises over -50 dB from 38 (filter) and 34 (amplitude); at 32 g and a2 hold within 0.04 dB
-// and 0.8 % (filter), 0.07 dB and 1.4 % (amplitude) from level 160 to 511.
-constexpr float kSatFiltDb[kSatDrives] = {0, 0.07f, 0.166f, 0.309f, 0.537f, 0.785f, 0.984f, 1.07f, 1.165f, 1.247f, 1.281f, 1.316f, 1.131f, 0.926f, 0.839f, 1.072f, 1.298f, 1.378f, 1.288f, 1.198f, 0.908f, 0.603f, 0.53f, 0.727f, 0.906f, 1.09f, 1.231f, 1.369f, 1.509f, 1.589f, 1.581f, 1.573f, 1.562f};
+// The saturators (va-round7 X1, va-coverage-2026-11-22 S, va-sat-drive-2026-12-16):
+// Filter 1 and filter 2 share one memoryless waveshaper over the full drive range 0-80 (a filter's acts only where the filter does;
+// thru: none): z = g_in(d) x, s = z / sqrt(1 + z^2), y = (g_small(d) / g_in(d)) (s + 0.25 s^2 - dc), x the filter's output over a single
+// sine at oscillator level 511 (1.1663 in engine units). For small z (drive 1-32), this reduces to g_small(d) (x + a2 x^2 - dc) with
+// a2 = 0.25 g_in(d). Above 32, g_in(d) = 0.104285 * 2^((d - 32) / 8) (exact 6.0206 dB per 8 steps, verified across drives 33-80 and
+// oscillator levels 64, 128, 256, 511 and 2-osc in phase: compression within 0.05 dB and harmonics h2-h6 within ~0.1 dB; filter 2 and
+// F1+F2 in series match within 0.03 dB on gain and 0.3 dB on h2-h4). g_small(d) is not monotonic in the drive, so every drive 0-80 has
+// its own measured small-signal gain (0-31 from X1 / S; 32-80 measured at low amplitude with the tiny compression backed out).
+// The amplitude saturator (after the amplitude EG) remains built for 0-32 (y = g (x + a2 x^2 - dc)).
+constexpr float kSatFiltDb[kSatFiltDrives] = {
+    0, 0.07f, 0.166f, 0.309f, 0.537f, 0.785f, 0.984f, 1.07f, 1.165f, 1.247f, 1.281f, 1.316f, 1.131f, 0.926f, 0.839f, 1.072f,
+    1.298f, 1.378f, 1.288f, 1.198f, 0.908f, 0.603f, 0.53f, 0.727f, 0.906f, 1.09f, 1.231f, 1.369f, 1.509f, 1.589f, 1.581f, 1.573f,
+    1.594f, 1.727f, 1.908f, 2.089f, 2.268f, 2.447f, 2.612f, 2.546f, 2.483f, 2.414f, 2.347f, 2.281f, 2.334f, 2.529f, 2.722f, 2.912f,
+    3.105f, 3.297f, 3.449f, 3.581f, 3.713f, 3.846f, 3.976f, 4.111f, 4.243f, 4.382f, 4.514f, 4.649f, 4.782f, 5.060f, 5.497f, 5.931f,
+    6.368f, 6.805f, 7.349f, 7.981f, 8.615f, 9.247f, 9.881f, 10.446f, 10.980f, 11.517f, 12.145f, 12.806f, 13.467f, 14.128f, 14.780f, 15.432f,
+    16.085f};
 constexpr float kSatFiltA2[kSatDrives] = {0, 0.00181f, 0.00188f, 0.00216f, 0.00224f, 0.00257f, 0.0028f, 0.00291f, 0.00318f, 0.00363f, 0.00396f, 0.00431f, 0.00448f, 0.00513f, 0.0056f, 0.00581f, 0.00633f, 0.00726f, 0.00791f, 0.00862f, 0.0094f, 0.01025f, 0.01117f, 0.01159f, 0.01328f, 0.01448f, 0.01578f, 0.01721f, 0.01876f, 0.02044f, 0.02228f, 0.02427f, 0.02644f};
+constexpr double kSatFiltIn32 = 0.104285;  // g_in(32) in reference sine units (a2 = 0.25 * g_in); doubles every 8 drive steps
 constexpr float kSatAmpDb[kSatDrives] = {0, 0.05f, 0.148f, 0.272f, 0.363f, 0.481f, 0.544f, 0.579f, 0.609f, 0.644f, 0.675f, 0.714f, 0.768f, 0.807f, 0.827f, 0.859f, 0.878f, 0.889f, 0.909f, 1.103f, 1.291f, 1.484f, 1.617f, 1.716f, 1.787f, 1.588f, 1.291f, 0.995f, 1.026f, 1.08f, 1.133f, 1.189f, 1.243f};
 constexpr float kSatAmpA2[kSatDrives] = {0, 0.00115f, 0.00124f, 0.00137f, 0.00148f, 0.00162f, 0.00177f, 0.00191f, 0.00209f, 0.00229f, 0.0025f, 0.00273f, 0.00295f, 0.00324f, 0.00354f, 0.00383f, 0.00417f, 0.00458f, 0.00499f, 0.00545f, 0.00594f, 0.00647f, 0.00705f, 0.00763f, 0.00838f, 0.00914f, 0.00996f, 0.01085f, 0.01182f, 0.01287f, 0.01401f, 0.01526f, 0.01661f};
 constexpr double kSatUnit = 1.1663;  // the engine's single sine at oscillator level 511, filter open
@@ -402,9 +410,10 @@ static bool buildLaws() {
         gLaw.noiseCorner[i] = at(kNoiseCorner, float(i));
     }
     for (int i = 0; i <= 64; ++i) gLaw.panFar[i] = kPanDb[i] <= -200 ? 0.f : float(std::pow(10.0, kPanDb[i] / 20.0));
-    for (int i = 0; i < kSatDrives; ++i) {
+    for (int i = 0; i < kSatFiltDrives; ++i) {
         gLaw.satFiltGain[i] = float(std::pow(10.0, kSatFiltDb[i] / 20.0));
-        gLaw.satFiltA2[i] = float(kSatFiltA2[i] / kSatUnit);
+        const double gi = i == 0 ? 0.0 : i < kSatDrives ? 4.0 * kSatFiltA2[i] : kSatFiltIn32 * std::exp2((i - 32) / 8.0);
+        gLaw.satFiltIn[i] = float(gi / kSatUnit);
     }
     for (int i = 0; i < 256; ++i) {
         gLaw.resGain[i] = float(std::pow(10.0, at(Law{kResGainX, kResGainY, kResGainN, 0, 255}, float(i)) / 20));
@@ -737,19 +746,21 @@ void applyLaws(Sound& s, const Patch& q, double sr) {
         db += at(Law{kHpTabX[k], kHpTabY[k], kHpTabN[k], 0, 0}, float(12 * std::log2(filterFc(q[Filter2FilterCutoff]))));
     }
     // the saturators in series (filter 1, filter 2, then the amplitude's after the amplitude EG: va-round7 S2, its h2 falls with the EG's
-    // level, the filters' does not), each on the one before's output: their gains multiply, their x^2 terms add (a later one's scaled by
-    // the gains before it, the amplitude's also by the EG at the control step; the x^3 and x^4 cross terms, under -75 dB to drive 23,
-    // are dropped)
-    double g = 1, c = 0;
+    // level, the filters' does not): each active filter saturator has input scale g_in(d) scaled by the small-signal gains before it, and
+    // their small-signal gains multiply into s.level.
+    const LawTables& lt = lawTables();
+    double g = 1;
+    float f1 = 0.f, f2 = 0.f;
     for (int f = 0; f < 2; ++f) {
-        const int i = q[f ? Filter2FilterType : Filter1FilterType] ? satIndex(q[f ? Filter2FilterSaturatorDrive : Filter1FilterSaturatorDrive]) : 0;
-        if (i > 0) { c += kSatFiltA2[i] * g; g *= std::pow(10.0, kSatFiltDb[i] / 20); }
+        const int d = q[f ? Filter2FilterType : Filter1FilterType] ? std::max(0, std::min(kSatFiltDrives - 1, q[f ? Filter2FilterSaturatorDrive : Filter1FilterSaturatorDrive])) : 0;
+        if (d > 0) { (f ? f2 : f1) = float(lt.satFiltIn[d] * g); g *= lt.satFiltGain[d]; }
     }
     const int ia = satIndex(q[AmplitudeSaturatorDrive]);
     const double ca = ia > 0 ? kSatAmpA2[ia] * g : 0;
     const double ga = ia > 0 ? std::pow(10.0, kSatAmpDb[ia] / 20) : 1.0;
     if (ia > 0) g *= ga;
-    s.sat = c != 0 || ca != 0; s.satC = float(c / kSatUnit); s.satCa = float(ca / kSatUnit);
+    s.satF1 = f1; s.satF2 = f2; s.satCa = float(ca / kSatUnit);
+    s.sat = s.satF1 != 0.f || s.satF2 != 0.f || s.satCa != 0.f;
     s.satAmpA2 = ia > 0 ? float(kSatAmpA2[ia] / kSatUnit) : 0.f; s.satAmpGain = float(ga);
     // the synced sound's high-pass (va-units-2026-12-14 S: the windowed slave's waveform at sync 4-64 fits within 1e-5 of its energy only
     // through a first-order high-pass at 17 Hz, 16.8-17.5 at sync 4-12 and 64)

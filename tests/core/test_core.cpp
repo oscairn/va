@@ -1515,8 +1515,50 @@ static void testSaturators() {
     decaying("Filter1FilterSaturatorDrive=23", &fall, &h2fall);
     std::printf("filter saturator 23 over the EG's decay: level falls %.1f dB, h2 against h1 %.1f dB\n", fall, h2fall);
     CHECK(fall > 10 && std::fabs(h2fall) < 0.2);
+    // Filter saturator drive above 32 (va-sat-drive-2026-12-16): level-dependent saturation across 33-80
+    // Reference values (65.4 Hz sine through LPF24 open, after undoing the reference output's 24 Hz high-pass)
+    {
+        const struct { int drive; double gain, h2, h3; } hi[] = {
+            {40, +2.337, -31.9, -45.6}, {48, +2.576, -26.5, -34.2}, {56, +2.471, -22.6, -24.1},
+            {64, +1.704, -21.4, -16.7}, {72, +1.786, -23.2, -12.7}, {80, +1.409, -27.2, -10.7}};
+        double hh[5];
+        for (const auto& c : hi) {
+            harmonics((sine + "Filter1FilterSaturatorDrive=" + std::to_string(c.drive)).c_str(), 36, hh, 5);
+            std::printf("filter sat drive %d (osc 511): h1 %+.3f dB (ref %+.3f), h2 %.1f (%.1f), h3 %.1f (%.1f)\n",
+                        c.drive, hh[0] - h0[0], c.gain, hh[1] - hh[0], c.h2, hh[2] - hh[0], c.h3);
+            CHECK(std::fabs(hh[0] - h0[0] - c.gain) < 0.15);
+            CHECK(std::fabs(hh[1] - hh[0] - c.h2) < 0.5);
+            CHECK(std::fabs(hh[2] - hh[0] - c.h3) < 0.5);
+        }
+        // Level-dependent gain compression across input amplitudes (osc1=256, osc1=128)
+        const struct { const char* osc; int drive; double gain, h2, h3, h3tol; } lvls[] = {
+            {"Osc1OscillatorOutLevel=256 ", 48, +3.067, -37.7, -57.3, 0.5},
+            {"Osc1OscillatorOutLevel=256 ", 64, +5.836, -26.5, -34.1, 0.5},
+            {"Osc1OscillatorOutLevel=256 ", 80, +11.404, -21.4, -16.7, 0.5},
+            {"Osc1OscillatorOutLevel=128 ", 80, +15.555, -26.5, -34.1, 1.5}};  // oscLevel(128) is 0.55 dB under -24.08 dB
+        for (const auto& c : lvls) {
+            const std::string base = std::string("Osc1OscillatorWave=4 Filter1FilterType=1 Filter1FilterCutoff=1023 ") + c.osc;
+            double b0[1], bh[3];
+            harmonics(base.c_str(), 36, b0, 1);
+            harmonics((base + "Filter1FilterSaturatorDrive=" + std::to_string(c.drive)).c_str(), 36, bh, 3);
+            std::printf("filter sat drive %d (%s): h1 %+.3f dB (ref %+.3f), h2 %.1f (%.1f), h3 %.1f (%.1f)\n",
+                        c.drive, c.osc, bh[0] - b0[0], c.gain, bh[1] - bh[0], c.h2, bh[2] - bh[0], c.h3);
+            CHECK(std::fabs(bh[0] - b0[0] - c.gain) < 0.15);
+            CHECK(std::fabs(bh[1] - bh[0] - c.h2) < 1.0);
+            CHECK(std::fabs(bh[2] - bh[0] - c.h3) < c.h3tol);
+        }
+        // Filter 2 above 32 and series F1 + F2
+        double hf2_0[1], hf2[3];
+        const std::string f2base = "Osc1OscillatorWave=4 Osc1OscillatorOutLevel=511 Filter1FilterType=0 Filter2FilterType=5 Filter2FilterCutoff=0 ";
+        harmonics(f2base.c_str(), 36, hf2_0, 1);
+        harmonics((f2base + "Filter2FilterSaturatorDrive=64").c_str(), 36, hf2, 3);
+        CHECK(std::fabs(hf2[0] - hf2_0[0] - 1.704) < 0.2 && std::fabs(hf2[2] - hf2[0] - (-16.7)) < 0.5);
+        double hser[3];
+        harmonics((sine + "Filter2FilterType=5 Filter2FilterCutoff=0 Filter1FilterSaturatorDrive=64 Filter2FilterSaturatorDrive=32").c_str(), 36, hser, 3);
+        CHECK(std::fabs(hser[0] - hf2_0[0] - 3.276) < 0.25 && std::fabs(hser[2] - hser[0] - (-16.8)) < 0.8);
+    }
     // no DC (va-round7 X1: the reference's mean over whole periods under 1e-5 of the fundamental at every drive; c x^2 alone gives 6e-3 at 23)
-    for (const char* extra : {"Filter1FilterSaturatorDrive=23", "AmplitudeSaturatorDrive=23"}) {
+    for (const char* extra : {"Filter1FilterSaturatorDrive=23", "Filter1FilterSaturatorDrive=80", "AmplitudeSaturatorDrive=23"}) {
         std::vector<float> L; double h[1];
         harmonics((sine + extra).c_str(), 36, h, 1, 0, 2 * 44100, &L);
         const size_t from = 22050, n = size_t(44100 / 65.406 * 40);  // 40 whole periods
@@ -1532,11 +1574,9 @@ static void testSaturators() {
     q = Patch();  // the model's default: filter 2 a high-pass at 0 (under 5.2 Hz, its gain only)
     q.set(Filter1FilterSaturatorDrive, 23); q.set(Filter2FilterSaturatorDrive, 15); q.set(AmplitudeSaturatorDrive, 8);
     CHECK(notCovered(q, g, 64) == 0);
-    q.set(Filter1FilterSaturatorDrive, 32); q.set(AmplitudeSaturatorDrive, 32);
-    CHECK(notCovered(q, g, 64) == 0);  // every drive to 32 (va-coverage-2026-11-22 S)
-    q.set(Filter1FilterSaturatorDrive, 33);
-    CHECK(notCovered(q, g, 64) == 1 && g[0].param == Filter1FilterSaturatorDrive);
-    q.set(Filter1FilterSaturatorDrive, 32); q.set(AmplitudeSaturatorDrive, 33);
+    q.set(Filter1FilterSaturatorDrive, 80); q.set(Filter2FilterSaturatorDrive, 80); q.set(AmplitudeSaturatorDrive, 32);
+    CHECK(notCovered(q, g, 64) == 0);  // filter saturators built 0-80, amplitude saturator 0-32
+    q.set(AmplitudeSaturatorDrive, 33);
     CHECK(notCovered(q, g, 64) == 1 && g[0].param == AmplitudeSaturatorDrive);
 }
 
@@ -2268,10 +2308,34 @@ static void testBoxSatAndPwLfo() {
                 re += L[15000 + i] * w * std::cos(a); im -= L[15000 + i] * w * std::sin(a); ws += w;
             }
             CHECK(std::fabs(20 * std::log10((2.0 * std::hypot(re, im) / ws) / ref20.first)) < 0.01);
-            c->setDestination(0, DSat1, 80);  // clamps safely to 32
-            L.assign(1024, 0); R.assign(1024, 0);
-            c->render(L.data(), R.data(), 1024);
+            c->setDestination(0, DSat1, 80);  // reaches full drive 80
+            L.assign(44100, 0); R.assign(44100, 0);
+            c->render(L.data(), R.data(), 44100);
             for (float s : L) CHECK(std::isfinite(s));
+            const auto ref80 = satHarm(satPatch(1, 80));
+            re = 0; im = 0; ws = 0;
+            for (uint32_t i = 0; i < 24000; ++i) {
+                const double w = 0.5 - 0.5 * std::cos(2 * 3.141592653589793 * i / 23999.0);
+                const double a = 2 * 3.141592653589793 * f0 * i / 44100.0;
+                re += L[15000 + i] * w * std::cos(a); im -= L[15000 + i] * w * std::sin(a); ws += w;
+            }
+            CHECK(std::fabs(20 * std::log10((2.0 * std::hypot(re, im) / ws) / ref80.first)) < 0.01);
+        }
+
+        // Box 146 moving drive past 32 (stored 16, MW ratio +64 -> drive 56 at MW=0.5, drive 80 at MW=1.0; and Filter 2)
+        {
+            Patch p = satPatch(1, 16);
+            p.set(Box1ControllerSetSwitch, 1); p.set(Box1ControllerSetSource, 1);
+            p.set(Box1ControllerSetDestination, 146); p.set(Box1ControllerSetPolarity, 0);
+            p.set(Box1ControllerSetRatio, 128 + 64);
+            const auto ref56 = satHarm(satPatch(1, 56));
+            const auto ref80 = satHarm(satPatch(1, 80));
+            const auto mod56 = satHarm(p, 0.5f);
+            const auto mod80 = satHarm(p, 1.0f);
+            CHECK(std::fabs(20 * std::log10(mod56.first / ref56.first)) < 0.02);
+            CHECK(std::fabs(20 * std::log10(mod80.first / ref80.first)) < 0.02);
+            CHECK(std::fabs(20 * std::log10(mod80.second / ref80.second)) < 0.1);
+            checkSatBox(16, +48, 76, true);  // Filter 2 past 32
         }
 
         // Coverage for box 146
@@ -2280,10 +2344,8 @@ static void testBoxSatAndPwLfo() {
             Patch p = satPatch(1, 16);
             p.set(Box1ControllerSetSwitch, 1); p.set(Box1ControllerSetSource, 1);
             p.set(Box1ControllerSetDestination, 146); p.set(Box1ControllerSetPolarity, 0);
-            p.set(Box1ControllerSetRatio, 128 + 12);  // 16 + 15 = 31 <= 32
+            p.set(Box1ControllerSetRatio, 128 + 64);  // 16 + 80 -> clamped to 80, fully covered
             CHECK(notCovered(p, g, 64) == 0);
-            p.set(Box1ControllerSetRatio, 128 + 16);  // 16 + 20 = 36 > 32
-            CHECK(notCovered(p, g, 64) == 1 && g[0].param == Filter1FilterSaturatorDrive);
             // Box raising Filter 1 drive above 0 while Filter 2 is a filter
             Patch p2 = satPatch(1, 0, 1, 0);
             p2.set(Box1ControllerSetSwitch, 1); p2.set(Box1ControllerSetSource, 1);

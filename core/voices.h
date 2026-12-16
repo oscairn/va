@@ -70,8 +70,9 @@ constexpr int kHpN = 182;
 constexpr float kTopSemi = 173.2756f;
 constexpr int kFilterTypes = 9;  // thru, LPF24, LPF18, LPF12, LPF6, HPF24, HPF18, HPF12, HPF6 (the band-passes are not built)
 constexpr int kShaperN = 256;
-constexpr int kSatDrives = 33;  // 0-32
-struct LawTables { float cutSemi[1024], hpGain[4][kHpN], pitchSemi[495], oscLevel[512], resGain[256], invTau[kTaus][256], invTauRelBase[256], lfoHz[416], portaRate[128], lfoAmp[256], panFar[65], fmIdx[256], ringMix[256], noiseLevel[512], noiseLow[128], noiseHigh[128], noiseCorner[128], waveShaper[kShaperN + 1], satFiltGain[kSatDrives], satFiltA2[kSatDrives]; };
+constexpr int kSatDrives = 33;      // 0-32 (amplitude saturator)
+constexpr int kSatFiltDrives = 81;  // 0-80 (filter 1-2 saturators)
+struct LawTables { float cutSemi[1024], hpGain[4][kHpN], pitchSemi[495], oscLevel[512], resGain[256], invTau[kTaus][256], invTauRelBase[256], lfoHz[416], portaRate[128], lfoAmp[256], panFar[65], fmIdx[256], ringMix[256], noiseLevel[512], noiseLow[128], noiseHigh[128], noiseCorner[128], waveShaper[kShaperN + 1], satFiltGain[kSatFiltDrives], satFiltIn[kSatFiltDrives]; };
 const LawTables& lawTables();
 bool releaseAgeRates(int raw, int ageing, float invSrLn2, float outLr[16]);
 
@@ -138,12 +139,13 @@ struct Sound {
     float lfoAmp = 0;        // amplitude LFO: log2 gain = lfoAmp x value - |lfoAmp| (the top is the level; the sign inverts)
     float level = 0;        // linear: amplitude level law, filter out level, calibration (and the saturators' gain)
     float levelBase = 0;    // linear: level without saturator gains (for live filter saturator drive modulation)
-    // The saturators (laws.cpp): after the filters, y = x + (satC + satCa e) x^2 per sample (x the filters' output in the engine's units,
-    // e the amplitude EG: the amplitude saturator acts after it), their gain in `level`; sat: any saturator acts.
+    // The saturators (laws.cpp): after the filters, each active filter saturator runs s = z / sqrt(1 + z^2), y = (s + 0.25 s^2 - dc) / k
+    // with z = k x (satF1, satF2 in engine units; satF2 includes filter 1's small-signal gain), followed by the amplitude saturator
+    // y = x + (satCa e) x^2 - dc (e the amplitude EG); their small-signal gains sit in `level`; sat: any saturator acts.
     bool sat = false;
-    float satC = 0, satCa = 0;
+    float satF1 = 0, satF2 = 0, satCa = 0;
     float satAmpA2 = 0, satAmpGain = 1;  // the amplitude saturator's own a2/kSatUnit and linear gain (fixed)
-    float satK = 0;  // the x^2 term's DC is taken out (the reference's output carries none): a one-pole mean of it at 5 Hz, this a frame
+    float satK = 0;  // DC removal one-pole coefficient at 5 Hz (per frame)
     float gain = 1, panL = 0.70710678f, panR = 0.70710678f;  // the caller's level and pan
     // Pan modulation (laws.cpp, core.cpp): per-note random, alternate and key-scaling steps added to box 118 before one +-64 clamp.
     uint8_t panRand = 0;    // raw 0..127 (uniform within +-panRand/2 steps)
@@ -185,7 +187,7 @@ enum Field {
     GL, DGL, GR, DGR,
     AENV, ASTG, AEND, ALOW, FENV, FSTG, FEND, FLOW, PENV, PSTG, PEND, PLOW,
     LP0, LP1, LP2, LR0, LR1, LR2, LT,
-    KEY, GOFF, GRATE, DS1, DS2, DS3, DA1, DB1, DP1, DA2, DB2, DP2, DA3, DB3, DP3, DCUT, DCUT2, VFEG, VFEG2, VRES, VRES2, VOL, VELG, FADE, DFADE, FRESH, SATC, SDC, UC,
+    KEY, GOFF, GRATE, DS1, DS2, DS3, DA1, DB1, DP1, DA2, DB2, DP2, DA3, DB3, DP3, DCUT, DCUT2, VFEG, VFEG2, VRES, VRES2, VOL, VELG, FADE, DFADE, FRESH, SAT1, SAT2, SATC, SDC, SDC2, SDCA, UC,
     PS1, PS2, PS3, SR1, DSR1, SR2, DSR2, SR3, DSR3, SD1, SD2, SD3,  // sync: the slave's phase, its ratio (ramped) and the window's depth
     SHM1, DSHM1, SHM2, DSHM2, SHM3, DSHM3, SHK1, DSHK1, SHK2, DSHK2, SHK3, DSHK3,  // wave shaper: mix m and drive k (ramped)
     OE1, OS1, OEND1, OLOW1, OE2, OS2, OEND2, OLOW2, OE3, OS3, OEND3, OLOW3, HPL,  // the oscillators' EGs; the high-pass's low-pass state

@@ -140,6 +140,12 @@ VC_INLINE vf uniformStep(uint32_t* s) { uint32_t x = *s; x ^= x << 13; x ^= x >>
 
 #if VC_NEON
 VC_INLINE vf vsqrt(vf a) { return {vsqrtq_f32(a.v)}; }
+VC_INLINE vf vrsqrt(vf a) {
+    float32x4_t y = vrsqrteq_f32(a.v);
+    y = vmulq_f32(y, vrsqrtsq_f32(vmulq_f32(a.v, y), y));
+    y = vmulq_f32(y, vrsqrtsq_f32(vmulq_f32(a.v, y), y));
+    return {y};
+}
 // x = m 2^e with m in [1, 2), for x > 0 (normal)
 VC_INLINE void vsplit(vf x, vf& e, vf& m) {
     const int32x4_t b = vreinterpretq_s32_f32(x.v);
@@ -148,6 +154,11 @@ VC_INLINE void vsplit(vf x, vf& e, vf& m) {
 }
 #elif VC_SSE2
 VC_INLINE vf vsqrt(vf a) { return {_mm_sqrt_ps(a.v)}; }
+VC_INLINE vf vrsqrt(vf a) {
+    __m128 y = _mm_rsqrt_ps(a.v);
+    y = _mm_mul_ps(_mm_mul_ps(_mm_set1_ps(0.5f), y), _mm_sub_ps(_mm_set1_ps(3.f), _mm_mul_ps(_mm_mul_ps(a.v, y), y)));
+    return {y};
+}
 VC_INLINE void vsplit(vf x, vf& e, vf& m) {
     const __m128i b = _mm_castps_si128(x.v);
     e.v = _mm_cvtepi32_ps(_mm_sub_epi32(_mm_srli_epi32(b, 23), _mm_set1_epi32(127)));
@@ -155,6 +166,7 @@ VC_INLINE void vsplit(vf x, vf& e, vf& m) {
 }
 #else
 VC_INLINE vf vsqrt(vf a) { return {std::sqrt(a.v)}; }
+VC_INLINE vf vrsqrt(vf a) { return {1.f / std::sqrt(a.v)}; }
 VC_INLINE void vsplit(vf x, vf& e, vf& m) {
     int32_t b; std::memcpy(&b, &x.v, 4);
     e.v = float((b >> 23) - 127); b = (b & 0x7fffff) | 0x3f800000; std::memcpy(&m.v, &b, 4);
