@@ -133,7 +133,7 @@ static void testCoverage() {
     CHECK(notCovered(p, g, 64) == 1 && g[0].param == Box3ControllerSetDestination);
     // classified: an effect's parameter or a send is the host's; a box on a unit out of scope says so
     for (int d : {1, 34, 50, 51, 356, 369}) { p.set(Box3ControllerSetDestination, d); CHECK(notCovered(p, g, 64) == 1 && std::strstr(g[0].why, "the host's")); }
-    for (int d : {131, 406}) { p.set(Box3ControllerSetDestination, d); CHECK(notCovered(p, g, 64) == 1 && std::strstr(g[0].why, "out of scope")); }
+    for (int d : {132, 406}) { p.set(Box3ControllerSetDestination, d); CHECK(notCovered(p, g, 64) == 1 && std::strstr(g[0].why, "out of scope")); }
     p.set(Box3ControllerSetRatio, 128);  // ratio 0 drives nothing, whatever the destination
     CHECK(notCovered(p, g, 64) == 0);
     CHECK(keySounds(probeA(), 84, 100) && keySounds(probeA(), 96, 1) && !keySounds(probeA(), 60, 100) && !keySounds(probeA(), 97, 100));
@@ -1515,8 +1515,117 @@ static void testRing() {
     CHECK(notCovered(p, g, 64) == 1 && g[0].param == Osc3OscillatorRingLevel);
 }
 
+// Wave shaper on sine and square (va-units-2026-12-14 U, W): sine harmonics match the reference takes across 32-255, acts before out
+// level, EG depth = 2 (depth - 128), LFO depth = depth - 128, box 131 span 255; square (width 128) is unchanged; saw, saw 2, triangle,
+// non-square pulse, osc 3 LFO and combinations with sync or FM stay reported.
+static void testWaveShaper() {
+    const double f48 = 440 * std::exp2((48 - 69) / 12.0) / 44100;
+    std::vector<float> L, R, L2, R2;
+    renderSine("", 48, L, R, 44100);
+    const double base = dftDb(L, 22050, 22050, f48);
+    // Reference harmonics (dB re plain sine at key 48, 17 Hz HPF in both): v = 32, 64, 128, 192, 255
+    const struct { int v; double h1, h3; } cases[] = {{32, 0.11, -33.03}, {64, 0.18, -19.10}, {128, 0.44, -21.17}, {192, 1.33, -13.75}, {255, 1.98, -9.51}};
+    for (const auto& c : cases) {
+        renderSine(("Osc1OscillatorWaveShaper=" + std::to_string(c.v)).c_str(), 48, L, R, 44100);
+        const double h1 = dftDb(L, 22050, 22050, f48) - base, h3 = dftDb(L, 22050, 22050, 3 * f48) - base;
+        std::printf("shaper %d: h1 %+.2f (ref %+.2f), h3 %+.2f (ref %+.2f) dB\n", c.v, h1, c.h1, h3, c.h3);
+        CHECK(std::fabs(h1 - c.h1) < 0.15 && std::fabs(h3 - c.h3) < 0.25);
+    }
+    // Acts before out level: out level 256 has the same harmonic ratios re h1 as out level 511
+    renderSine("Osc1OscillatorWaveShaper=128", 48, L, R, 44100);
+    renderSine("Osc1OscillatorWaveShaper=128 Osc1OscillatorOutLevel=256", 48, L2, R2, 44100);
+    const double r511 = dftDb(L, 22050, 22050, 3 * f48) - dftDb(L, 22050, 22050, f48);
+    const double r256 = dftDb(L2, 22050, 22050, 3 * f48) - dftDb(L2, 22050, 22050, f48);
+    CHECK(std::fabs(r511 - r256) < 0.05);
+
+    // EG depth (base=64, held at sustain 511 or 256): 160 -> 128, 192 -> 192, 192 s256 -> 128, 96 -> 0
+    const std::string egBase = "Osc1OscillatorWaveShaper=64 Osc1OscillatorEGAttackTime=0 Osc1OscillatorEGDecayTime=100 Osc1OscillatorEGSustainLevel=";
+    for (const auto& c : std::initializer_list<std::tuple<int, int, int>>{{160, 511, 128}, {192, 511, 192}, {192, 256, 128}, {96, 511, 0}}) {
+        const int dep = std::get<0>(c), sus = std::get<1>(c), want = std::get<2>(c);
+        renderSine((egBase + std::to_string(sus) + " Osc1OscillatorWaveShaperEGDepth=" + std::to_string(dep)).c_str(), 48, L, R, 44100);
+        renderSine(("Osc1OscillatorWaveShaper=" + std::to_string(want)).c_str(), 48, L2, R2, 44100);
+        const double h1a = dftDb(L, 22050, 22050, f48), h1b = dftDb(L2, 22050, 22050, f48);
+        const double h3a = dftDb(L, 22050, 22050, 3 * f48), h3b = dftDb(L2, 22050, 22050, 3 * f48);
+        CHECK(std::fabs(h1a - h1b) < 0.1 && (want == 0 ? h3a < base - 80 : std::fabs(h3a - h3b) < 0.2));
+    }
+
+    // LFO depth (base=128, depth=192 -> swings 64..192 at speed 150 ~1.28 Hz): h1 swings between v=80..96 (-0.8 dB) and 192 (+1.33 dB)
+    renderSine("", 48, L2, R2, 44100);
+    const double baseShort = dftDb(L2, 4410, 1764, f48);
+    renderSine("Osc1OscillatorWaveShaper=128 Osc1OscillatorWaveShaperLFODepth=192 Osc1OscillatorLFOWave=3 Osc1OscillatorLFOSpeed=150 Osc1OscillatorLFOKeyOnReset=1", 48, L, R, 44100);
+    double h1Min = 1e9, h1Max = -1e9;
+    for (int i = 0; i < 20; ++i) {
+        const double h1 = dftDb(L, 4410 + i * 1764, 1764, f48) - baseShort;
+        h1Min = std::min(h1Min, h1); h1Max = std::max(h1Max, h1);
+    }
+    std::printf("shaper LFO 192: h1 range [%+.2f, %+.2f] dB\n", h1Min, h1Max);
+    CHECK(h1Min < -0.5 && h1Max > 1.1);
+
+    // Box 131 (mod wheel = 1.0): +16 from 64 -> 127, +32 from 64 -> 191, -16 from 128 -> 65
+    for (const auto& c : std::initializer_list<std::tuple<int, int, int>>{{64, 144, 127}, {64, 160, 191}, {128, 112, 65}}) {
+        const int st = std::get<0>(c), ratio = std::get<1>(c), want = std::get<2>(c);
+        auto core = std::make_unique<Core>(); core->prepare(44100);
+        Patch p; char e[200];
+        const std::string txt = "vcore-patch/1 VoltageDrift=0 AmplitudeEGSustainLevel=511 AmplitudeEGDecayTime=255 Filter1FilterType=0 Filter2FilterType=0 Osc1OscillatorWave=4 Osc1OscillatorOutLevel=511 Osc2OscillatorOutLevel=0 Osc3OscillatorOutLevel=0 Osc1OscillatorWaveShaper=" +
+            std::to_string(st) + " Box1ControllerSetSwitch=1 Box1ControllerSetSource=1 Box1ControllerSetDestination=131 Box1ControllerSetPolarity=0 Box1ControllerSetRatio=" + std::to_string(ratio) + " Osc1OscillatorControllerSet1Switch=1";
+        CHECK(readPatch(txt.c_str(), p, e, sizeof e));
+        core->load(0, p); core->setGain(0, 1, 0); core->setController(0, 1, 1.0f); core->noteOn(0, 0, 0, 48, 0.8f);
+        L.assign(44100, 0); R.assign(44100, 0); core->render(L.data(), R.data(), 44100);
+        renderSine(("Osc1OscillatorWaveShaper=" + std::to_string(want)).c_str(), 48, L2, R2, 44100);
+        CHECK(std::fabs(dftDb(L, 22050, 22050, f48) - dftDb(L2, 22050, 22050, f48)) < 0.05 &&
+              std::fabs(dftDb(L, 22050, 22050, 3 * f48) - dftDb(L2, 22050, 22050, 3 * f48)) < 0.1);
+    }
+
+    // Square (width 128) invariance: shaper 64 and 192 match plain square identically
+    auto renderSq = [&](int sh, std::vector<float>& out) {
+        auto core = std::make_unique<Core>(); core->prepare(44100);
+        Patch p; char e[200];
+        const std::string txt = "vcore-patch/1 VoltageDrift=0 Filter1FilterType=0 Filter2FilterType=0 AmplitudeLevel=511 AmplitudeEGAttackTime=0 AmplitudeEGSustainLevel=511 Osc1OscillatorWave=2 Osc1OscillatorPulseWidth=128 Osc1OscillatorOutLevel=511 Osc1OscillatorWaveShaper=" + std::to_string(sh);
+        CHECK(readPatch(txt.c_str(), p, e, sizeof e));
+        core->load(0, p); core->noteOn(0, 0, 0, 48, 100 / 127.f);
+        out.assign(4096, 0); std::vector<float> rr(4096, 0); core->render(out.data(), rr.data(), 4096);
+    };
+    renderSq(0, L); renderSq(64, L2); renderSq(192, R2);
+    double maxDiff = 0;
+    for (size_t i = 0; i < L.size(); ++i) maxDiff = std::max(maxDiff, double(std::max(std::fabs(L[i] - L2[i]), std::fabs(L[i] - R2[i]))));
+    CHECK(maxDiff == 0.0);
+
+    // Coverage: sine & square covered (static, EG, LFO on osc 1-2, box 131); saw / saw 2 / triangle / non-square pulse / osc 3 LFO / sync+shaper / FM+shaper / vel sens reported
+    Gap g[64];
+    Patch p = plain(); p.set(Osc1OscillatorWave, 4); p.set(Osc1OscillatorWaveShaper, 128);
+    p.set(Osc1OscillatorWaveShaperEGDepth, 192); p.set(Osc1OscillatorWaveShaperLFODepth, 160);
+    p.set(Osc1OscillatorEGDecayTime, 120); p.set(Osc1OscillatorEGReleaseTime, 120);
+    p.set(Box1ControllerSetSwitch, 1); p.set(Box1ControllerSetSource, 1); p.set(Box1ControllerSetDestination, 131); p.set(Box1ControllerSetRatio, 144); p.set(Osc1OscillatorControllerSet1Switch, 1);
+    CHECK(notCovered(p, g, 64) == 0 && describe(p).shaper[0] && describe(p).oscEg[0] && describe(p).oscLfo[0]);
+    // Square (width 128) covered without entering shaper kernel
+    p = plain(); p.set(Osc1OscillatorWave, 2); p.set(Osc1OscillatorPulseWidth, 128); p.set(Osc1OscillatorWaveShaper, 192);
+    CHECK(notCovered(p, g, 64) == 0 && !describe(p).shaper[0]);
+    // Non-square pulse reported
+    p.set(Osc1OscillatorPulseWidth, 64);
+    CHECK(notCovered(p, g, 64) == 1 && g[0].param == Osc1OscillatorWaveShaper);
+    // Saw, saw 2, triangle reported
+    for (int w : {0, 1, 3}) {
+        p = plain(); p.set(Osc1OscillatorWave, w); p.set(Osc1OscillatorWaveShaper, 64);
+        CHECK(notCovered(p, g, 64) == 1 && g[0].param == Osc1OscillatorWaveShaper);
+    }
+    // Osc 3 sine LFO depth reported; static & EG covered
+    p = plain(); p.set(Osc3OscillatorOutLevel, 300); p.set(Osc3OscillatorWave, 4); p.set(Osc3OscillatorWaveShaper, 128);
+    p.set(Osc3OscillatorWaveShaperEGDepth, 192); p.set(Osc3OscillatorEGDecayTime, 120); p.set(Osc3OscillatorEGReleaseTime, 120);
+    CHECK(notCovered(p, g, 64) == 0 && describe(p).shaper[2]);
+    p.set(Osc3OscillatorWaveShaperLFODepth, 160);
+    CHECK(notCovered(p, g, 64) == 1 && g[0].param == Osc3OscillatorWaveShaperLFODepth);
+    // Sine shaper combined with sync or FM reported
+    p = plain(); p.set(Osc1OscillatorWave, 4); p.set(Osc1OscillatorWaveShaper, 128); p.set(Osc1OscillatorSelfSyncPitch, 64);
+    CHECK(notCovered(p, g, 64) == 1 && g[0].param == Osc1OscillatorWaveShaper);
+    p = plain(); p.set(Osc1OscillatorWave, 4); p.set(Osc1OscillatorWaveShaper, 128); p.set(Osc1OscillatorFMLevel, 64);
+    CHECK(notCovered(p, g, 64) == 1 && g[0].param == Osc1OscillatorWaveShaper);
+    // Velocity sensitivity still reported
+    p = plain(); p.set(Osc1OscillatorWave, 4); p.set(Osc1OscillatorWaveShaperVelocitySensitivity, 300);
+    CHECK(notCovered(p, g, 64) == 1 && g[0].param == Osc1OscillatorWaveShaperVelocitySensitivity);
+}
+
 int main() {
-    testText(); testCoverage(); testCutoffAgainstReference(); testFilterTypes(); testCalibration(); testOscLevel(); testAlias(); testReleaseThreshold(); testQuietEnd(); testLongSegment(); testBoxLaw(); testPitchDepthKnots(); testCurves();testFegDepthZero(); testTimeLaws(); testDrift(); testInterleaveIdentical(); testVoiceLifetime(); testPitchLfo(); testBoxDestinations(); testAgeing(); testPressureSource(); testWaveBox(); testWaves(); testSaturators(); testVelocitySensitivity(); testPanBox(); testKeyFollow(); testOutLevel(); testPortamento(); testPortamentoBox(); testMonoAndSingle(); testUnison(); testUnisonNotes(); testStatistics(); testSync(); testFm(); testNoise(); testRing();
+    testText(); testCoverage(); testCutoffAgainstReference(); testFilterTypes(); testCalibration(); testOscLevel(); testAlias(); testReleaseThreshold(); testQuietEnd(); testLongSegment(); testBoxLaw(); testPitchDepthKnots(); testCurves();testFegDepthZero(); testTimeLaws(); testDrift(); testInterleaveIdentical(); testVoiceLifetime(); testPitchLfo(); testBoxDestinations(); testAgeing(); testPressureSource(); testWaveBox(); testWaves(); testSaturators(); testVelocitySensitivity(); testPanBox(); testKeyFollow(); testOutLevel(); testPortamento(); testPortamentoBox(); testMonoAndSingle(); testUnison(); testUnisonNotes(); testStatistics(); testSync(); testFm(); testNoise(); testRing(); testWaveShaper();
     std::printf("%s: %d failure(s)\n", failures ? "FAILED" : "ok", failures);
     return failures ? 1 : 0;
 }

@@ -17,7 +17,7 @@ it. New parameters go at the end.
 - Every parameter is automatable (`CLAP_PARAM_IS_AUTOMATABLE`). A stepped parameter also carries
   `CLAP_PARAM_IS_STEPPED` and takes whole numbers (`paramInfo`, `src/plugin.cpp`).
 - A parameter whose `destOf` is not -1 also carries `CLAP_PARAM_IS_MODULATABLE` (ids 14-37, 40-43,
-  45-66): a `CLAP_EVENT_PARAM_MOD` adds raw steps to the destination together with its boxes.
+  45-66, 68-70): a `CLAP_EVENT_PARAM_MOD` adds raw steps to the destination together with its boxes.
 - The CLAP `module` string of every parameter is empty (`paramInfo` leaves it zeroed). The grouping a
   user sees comes from the `oscairn.ui` hints (`paramHint`), not from the parameter list.
 - A value event is clamped to the range and rounded for a stepped parameter (`clampParam`); a value
@@ -107,6 +107,9 @@ model. See [models.md](models.md).
 | 65 | Osc 1 Ring Level | none | 0 | 255 | 0 | no | raw steps of `Osc1OscillatorRingLevel` | none | No | Controller box destination: oscillator 1's ring level (its output crossfaded with its product with oscillator 3's waveform). |
 | 66 | Osc 2 Ring Level | none | 0 | 255 | 0 | no | raw steps of `Osc2OscillatorRingLevel` | none | No | Controller box destination: oscillator 2's ring level. |
 | 67 | Model | `model` | 0 | 1 | 0 | yes | 0 Neutral, 1 Yamaha AN-X | none | No | The sound's model (docs/models.md): the engine's behavior as a whole; a note takes the model its sound has when it starts, and a sounding note keeps its own; not a destination, not on the layout's pages. |
+| 68 | Osc 1 Wave Shaper | none | 0 | 255 | 0 | no | raw steps of `Osc1OscillatorWaveShaper` | none | No | Controller box destination: oscillator 1's wave shaper (measured on sine and square; acts before the out level). |
+| 69 | Osc 2 Wave Shaper | none | 0 | 255 | 0 | no | raw steps of `Osc2OscillatorWaveShaper` | none | No | Controller box destination: oscillator 2's wave shaper. |
+| 70 | Osc 3 Wave Shaper | none | 0 | 255 | 0 | no | raw steps of `Osc3OscillatorWaveShaper` | none | No | Controller box destination: oscillator 3's wave shaper. |
 
 The knobs, the ribbon and the switches are what the reference's controller boxes read (box sources 8-15 = knobs 1-8). A change takes
 effect at the next control step of the core (at most 16 frames). Whatever the boxes add, the cutoff stops at the
