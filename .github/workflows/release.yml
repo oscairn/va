@@ -10,6 +10,10 @@ on:
         description: 'Build, check and self-check without creating a release; upload the files as a workflow artifact'
         type: boolean
         default: true
+      cache:
+        description: 'Use build caches (set false for a cold build)'
+        type: boolean
+        default: true
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -28,13 +32,17 @@ jobs:
         include:
           - name: macos-arm64
             os: macos-15
+            compiler: appleclang
           - name: linux-arm64
             os: ubuntu-24.04-arm
+            compiler: gcc
           - name: linux-x86_64
             os: ubuntu-24.04
+            compiler: gcc
           # Unexercised so far (no remote to run it on).
           - name: windows-x86_64
             os: windows-2022
+            compiler: msvc
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     defaults:
@@ -42,7 +50,15 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+      - uses: hendrikmuhs/ccache-action@v1.2.24
+        if: runner.os != 'Windows' && (github.event_name != 'workflow_dispatch' || inputs.cache != false) && vars.OSCAIRN_CI_CACHE != 'off'
+        with:
+          key: va-${{ matrix.os }}-${{ matrix.compiler }}-Release-none
+          max-size: 200M
+          evict-old-files: job
       - name: Build
+        env:
+          CMAKE_CXX_COMPILER_LAUNCHER: ${{ runner.os != 'Windows' && (github.event_name != 'workflow_dispatch' || inputs.cache != false) && vars.OSCAIRN_CI_CACHE != 'off' && 'ccache' || '' }}
         run: |
           set -euo pipefail
           tools/release/build.sh '${{ matrix.name }}' dist

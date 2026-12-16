@@ -28,7 +28,11 @@ case $os in MINGW*|MSYS*|CYGWIN*) os=Windows ;; esac
 mkdir -p "$out"
 build=$out/build-$platform
 rm -rf "$build"
-cmake -S . -B "$build" -DCMAKE_BUILD_TYPE=Release
+set -- -S . -B "$build" -DCMAKE_BUILD_TYPE=Release
+if [ -n "${CMAKE_CXX_COMPILER_LAUNCHER:-}" ]; then
+  set -- "$@" "-DCMAKE_CXX_COMPILER_LAUNCHER=$CMAKE_CXX_COMPILER_LAUNCHER"
+fi
+cmake "$@"
 cmake --build "$build" --parallel --config Release
 clap=$build/$CLAP_TARGET.clap
 [ -f "$clap" ] || clap=$build/Release/$CLAP_TARGET.clap  # multi-config generators (Visual Studio)
