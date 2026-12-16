@@ -15,9 +15,9 @@ comparison with the reference: [acceptance.md](acceptance.md); cost: [cost.md](c
 
 | Area | Played today | Not yet (reported, not approximated) |
 |---|---|---|
-| Oscillators | three oscillators, all five waves; octave and pitch; pitch LFO depth; pulse width on oscillators 1 and 2 with its LFO; out level 90-511; unison with detune and spread; voltage drift; self sync on all three with its EG depth (the oscillator EG) and, on oscillators 1-2, its LFO depth; FM and ring on oscillators 1-2 (oscillator 3 the modulator); the noise generator (level, tone, out select) | oscillator wave shaper; oscillator 3's ring; FM on a synced oscillator; the velocity sensitivities of FM and self sync and oscillator 3's sync LFO; oscillator pitch and pulse width envelopes; velocity sensitivities of the oscillator levels; oscillator 3's pulse width other than 128; out select and invert; oscillator reset modes; the noise generator's velocity sensitivity |
+| Oscillators | three oscillators, all five waves; octave and pitch; pitch EG (shared part pitch EG) and pitch LFO depth; pulse width on oscillators 1 and 2 with its EG (oscillator EG) and LFO; out level 90-511; unison with detune and spread; voltage drift; self sync on all three with its EG depth (the oscillator EG) and, on oscillators 1-2, its LFO depth; wave shaper on sine and square (width 128) with EG, LFO and box 131; FM and ring on oscillators 1-2 (oscillator 3 the modulator); the noise generator (level, tone, out select) | wave shaper on saw, saw 2, triangle and non-square pulse; oscillator 3's ring; FM on a synced oscillator; the velocity sensitivities of pitch EG, FM, pulse width and self sync and oscillator 3's sync LFO; velocity sensitivities of the oscillator levels; oscillator 3's pulse width other than 128 (and its pulse width EG); out select and invert; oscillator reset modes; the noise generator's velocity sensitivity |
 | Filters | two filters: low-pass 24/18/12/6, high-pass 24/18/12/6 and thru; cutoff 0-1023; key follow; cutoff velocity; envelope depth 96-448; LFO depth; resonance where the cutoff stays under 2.1 kHz; filter 1's out level; saturator drive 0-32 | band-pass types; resonance at high cutoffs; filter 2's out level other than 64; saturator drive past 32; saturator velocity sensitivity |
-| Envelopes | filter and amplitude envelopes (decay law over 100-255, filter release over 55-255) | pitch envelope depth; envelope time velocity sensitivity |
+| Envelopes | pitch, filter, oscillator and amplitude envelopes (decay law over 100-255, pitch/filter/oscillator release over 55-255) | envelope time velocity sensitivity |
 | LFOs | pitch LFO (speed 0-320); the filter LFO shares its block; amplitude LFO with the sine | audio-rate LFO speeds; the amplitude LFO's other waves, phase, delay and fade in; the part LFO with any depth |
 | Level | amplitude level 56-511; amplitude LFO depth; level velocity sensitivity to 128 steps either way and at 192; level key follow | level velocity sensitivity past 128 steps (but 192); the velocity curve's depth and offset; part detune |
 | Modulation | 16 controller boxes, sources 0-3 and 6-17 (foot controller 2 and the foot switch as plugin parameters), the box destinations as modulatable parameters ([parameters.md](parameters.md)), among them the part's pitch, every LFO's speed, the amplitude LFO's depth, the unison detune and spread, mono/poly, the pan (a balance) the sync pitch with its EG and LFO depths, the FM and ring levels, the noise level and tone; knobs 1-8, ribbon and switches 1-2 as parameters | other box destinations (the saturator drive, the pulse width LFO depth; effect, send and arpeggio destinations are the host's); sequenced and envelope-following sources; unmeasured curves; Key Controller Sets |
@@ -59,11 +59,11 @@ parameter id.
 | `AlternatePanDepth`: pan modulation: not built | 83 | 104 | yes | done |
 | `Osc1OscillatorFMLevel`: FM: out of scope | 79 | 133 | yes | done (after 0.11.8): measured (va-units-2026-12-14) and played |
 | `Osc1OscillatorSelfSyncEGDepth`: sync: out of scope | 72 | 97 | yes | done (after 0.11.8): measured (va-units-2026-12-14) and played |
-| `Osc1OscillatorPitchEGDepth`: pitch EG: not built | 68 | 103 | yes | open |
+| `Osc1OscillatorPitchEGDepth`: pitch EG: not built | 68 | 103 | yes | done |
 | `Osc1OscillatorSelfSyncPitch`: sync: out of scope | 67 | 94 | yes | done (after 0.11.8): measured (va-units-2026-12-14) and played |
 | `PartKeyControllerSet2Switch`: key controller boxes: not built | 63 | 87 | yes | open |
 | `BoxN ControllerSetSource`: controller box source: not built (sequenced and envelope-following sources) | 63 | 81 | yes | open |
-| `Osc2OscillatorPitchEGDepth`: pitch EG: not built | 56 | 72 | yes | open |
+| `Osc2OscillatorPitchEGDepth`: pitch EG: not built | 56 | 72 | yes | done |
 | `Osc2OscillatorOutLevelVelocitySensitivity`: velocity sensitivity: no measured law | 55 | 80 | yes | open |
 | `Osc2OscillatorSelfSyncPitch`: sync: out of scope | 52 | 75 | yes | done (after 0.11.8): measured (va-units-2026-12-14) and played |
 | `Osc1OscillatorOutLevelVelocitySensitivity`: velocity sensitivity: no measured law | 51 | 77 | yes | open |
@@ -86,12 +86,12 @@ parameter id.
 | `PitchLFOFadeInTime`: pitch LFO fade-in under 96: shorter than 76 ms, not resolved | 29 | 40 | yes | open |
 | `Filter1FilterResonanceVelocitySensitivity`: resonance velocity sensitivity: measured at velocities 1 and 127 only | 29 | 38 | yes | open |
 | `BoxN ControllerSetDestination`: controller box on oscillator 3's pulse width: not built | 28 | 30 | yes | open |
-| `Osc3OscillatorPitchEGDepth`: pitch EG: not built | 27 | 43 | yes | open |
+| `Osc3OscillatorPitchEGDepth`: pitch EG: not built | 27 | 43 | yes | done |
 | `Osc2OscillatorRingLevel`: ring: out of scope | 27 | 40 | yes | done (after 0.11.8): measured (va-units-2026-12-14) and played |
 | `PartKeyControllerSet3Switch`: key controller boxes: not built | 27 | 40 | yes | open |
 | `BoxN ControllerSetDestination`: controller box on filter 2's cutoff LFO depth: not measured | 27 | 38 | yes | open |
 | `ScalingPanDepth`: pan modulation: not built | 27 | 30 | yes | done |
-| `Osc1OscillatorPulseWidthEGDepth`: pulse width EG: not built | 26 | 39 | yes | open |
+| `Osc1OscillatorPulseWidthEGDepth`: pulse width EG: not built | 26 | 39 | yes | done |
 | `Filter1FilterSaturatorDrive`: filter 1's saturator with filter 2 a filter: the saturators run after both filters, so not built | 26 | 37 | yes | open |
 | `FilterCutoffLFOFadeInTime`: filter LFO fade-in: not measured on the filter LFO | 26 | 32 | yes | open |
 | `Osc2OscillatorSelfSyncEGDepth`: sync: out of scope | 25 | 37 | yes | done (after 0.11.8): measured (va-units-2026-12-14) and played |
@@ -117,7 +117,7 @@ parameter id.
 | `FilterCutoffLFOSpeed`: filter LFO speed over 320: audio rate, not built | 15 | 20 | yes | open |
 | `Osc2OscillatorOutLevel`: out level under 90 (with its boxes): no measured law | 15 | 19 | yes | open |
 | `Osc3OscillatorSelfSyncLFODepth`: sync: out of scope | 15 | 18 | yes | open: oscillator 3's LFO is not built |
-| `Osc2OscillatorPulseWidthEGDepth`: pulse width EG: not built | 14 | 27 | yes | open |
+| `Osc2OscillatorPulseWidthEGDepth`: pulse width EG: not built | 14 | 27 | yes | done |
 | `Osc1OscillatorWaveShaperLFODepth`: wave shaper: out of scope | 14 | 20 | yes | open |
 | `Osc3OscillatorSelfSyncEGDepth`: sync: out of scope | 14 | 19 | yes | done (after 0.11.8): measured (va-units-2026-12-14) and played |
 | `Filter2FilterCutoffLFODepth`: filter 2 LFO depth: not measured | 14 | 16 | yes | open |
@@ -133,7 +133,7 @@ parameter id.
 | `PartLfoLFODepth2`: part LFO: not built | 10 | 16 | yes | open |
 | `Osc1OscillatorRingLevelVelocitySensitivity`: velocity sensitivity: no measured law | 10 | 13 | yes | open |
 | `Osc1OscillatorSelfSyncPitchVelocitySensitivity`: velocity sensitivity: no measured law | 10 | 12 | yes | open |
-| `Osc3OscillatorPulseWidthEGDepth`: pulse width EG: not built | 10 | 12 | yes | open |
+| `Osc3OscillatorPulseWidthEGDepth`: pulse width EG: not built | 10 | 12 | yes | open: oscillator 3's pulse is built at width 128 only |
 | `Osc2OscillatorPitchEGDepthVelocitySensitivity`: velocity sensitivity: no measured law | 10 | 11 | yes | open |
 | `Filter1FilterCutoffLFODepth`: filter LFO depth (with its boxes): verified up to 128 steps from 256 | 9 | 11 | yes | open |
 | `Filter1FilterCutoffLFODepth`: filter LFO depth: verified up to 128 steps from 256 | 9 | 11 | yes | open |

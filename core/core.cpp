@@ -35,6 +35,7 @@ struct Ctl {  // one sound's constants for one control step of n frames
     float fm[2], ring[2];                     // oscillators 1-2's phase modulation (cycles a unit of oscillator 3's table value) and ring level (0-1)
     float noiseAmp, noiseC, noiseLow, noiseHigh;  // the noise's level (with its gain), its shelf's one-pole coefficient and gains
     float ok[3][4];                           // the oscillators' EG coefficients over n frames (attack, decay, release, low release)
+    float pk[4];                              // the part pitch EG's coefficients over n frames (attack, decay, release, low release)
     alignas(16) float bend[16];               // semitones per channel
 };
 
@@ -448,13 +449,10 @@ VC_INLINE void controlBody(const Lane& l, const Sound& s, const Ctl& c) {
             v = v * m;
             lp1 = v * splat(c.lfoPitch[0]); lp2 = v * splat(c.lfoPitch[1]); lp3 = v * splat(c.lfoPitch[2]);
         }
-        for (int o = 0; o < 2; ++o)  // the pulse width, moved by the oscillator's own LFO: raw + depth x value through the width law
+        for (int o = 0; o < 2; ++o)
             if (s.plan.oscLfo[o]) {
                 vf v = lfoStep(l, s.oscLfo[o], c.lfoRate[3 + o], c.n, LO1 + o, LOR1 + o, t, m);
-                v = v * m;
-                if constexpr (Sy) { olfo[o] = v; if (s.plan.osc[o] != Wave::Pulse) continue; }
-                const vf w = vmax(vmin(fma(fma(v, splat(s.pwDepth[o]), splat(c.pwRaw[o])), splat(0.98f / 256.f), splat(0.01f)), splat(0.99f)), splat(0.01f));
-                l.ramp(PW1 + 2 * o, DPW1 + 2 * o, w, fresh, rn);
+                olfo[o] = v * m;
             }
         if (s.plan.lfo[1]) { const vf v = lfoStep(l, s.lfo[1], c.lfoRate[1], c.n, LP1, LR1, t, m); lcut = v * m * splat(c.lfoCut); }
         // amplitude: dB = -depth (1 - value): the top is the level (measured); the delay and fade-in scale the depth (not measured)
@@ -471,11 +469,21 @@ VC_INLINE void controlBody(const Lane& l, const Sound& s, const Ctl& c) {
             if (*d[2] >= 1.f) { *d[2] -= 1.f; *d[0] = *d[1]; *d[1] = unitRand(l.p->rng[v]); }
         }
     }
-    // sync & wave shaper: step each oscillator's EG once, then compute sync pitch S (0-192) and sine wave shaper mix/drive (0-255)
-    vf sl[3] = {};
-    for (int o = 0; Sy && o < 3; ++o) {
+    // oscillator EGs (sync, pulse width, wave shaper) and dynamic pulse width (LFO + EG + box)
+    for (int o = 0; o < (Sy ? 3 : 2); ++o)
         if (s.plan.oscEg[o])
             envStep(l, OE1 + 4 * o, OS1 + 4 * o, OEND1 + 4 * o, OLOW1 + 4 * o, c.ok[o][0], c.ok[o][1], c.ok[o][2], c.ok[o][3], s.oscEg[o].sustain);
+    for (int o = 0; o < 2; ++o)
+        if (s.plan.osc[o] == Wave::Pulse && (s.plan.oscLfo[o] || s.plan.oscEg[o])) {
+            vf raw = splat(c.pwRaw[o]);
+            if (s.plan.oscLfo[o]) raw = fma(olfo[o], splat(s.pwDepth[o]), raw);
+            if (s.plan.oscEg[o]) raw = fma(l(OE1 + 4 * o), splat(s.pwEg[o]), raw);
+            const vf w = vmax(vmin(fma(raw, splat(0.98f / 256.f), splat(0.01f)), splat(0.99f)), splat(0.01f));
+            l.ramp(PW1 + 2 * o, DPW1 + 2 * o, w, fresh, rn);
+        }
+    // sync & wave shaper: compute sync pitch S (0-192) and sine wave shaper mix/drive (0-255)
+    vf sl[3] = {};
+    for (int o = 0; Sy && o < 3; ++o) {
         if (s.plan.sync[o]) {
             vf S = splat(c.sync[o]);
             if (s.plan.oscEg[o]) S = fma(l(OE1 + 4 * o), splat(c.syncEg[o]), S);
@@ -493,10 +501,17 @@ VC_INLINE void controlBody(const Lane& l, const Sound& s, const Ctl& c) {
             l.ramp(SHK1 + 2 * o, DSHK1 + 2 * o, k, fresh, rn);
         }
     }
+    vf pe = splat(0.f);
+    if (s.plan.pitchEg) {
+        envStep(l, PENV, PSTG, PEND, PLOW, c.pk[0], c.pk[1], c.pk[2], c.pk[3], s.peg.sustain);
+        pe = l(PENV);
+    }
     const vf amp = splat(s.driftAmp);
     const vf dt1 = fma(amp, fma(l(DB1) - l(DA1), l(DP1), l(DA1)), l(DS1)), dt2 = fma(amp, fma(l(DB2) - l(DA2), l(DP2), l(DA2)), l(DS2));
-    const vf lg1 = fma(semis + dt1 + lp1 + splat(c.freq[0]), splat(1.f / 12), splat(s.pitch[0]));
-    const vf lg2 = fma(semis + dt2 + lp2 + splat(c.freq[1]), splat(1.f / 12), splat(s.pitch[1]));
+    vf p1 = semis + dt1 + lp1 + splat(c.freq[0]), p2 = semis + dt2 + lp2 + splat(c.freq[1]);
+    if (s.plan.pitchEg) { p1 = fma(pe, splat(s.pitchEg[0]), p1); p2 = fma(pe, splat(s.pitchEg[1]), p2); }
+    const vf lg1 = fma(p1, splat(1.f / 12), splat(s.pitch[0]));
+    const vf lg2 = fma(p2, splat(1.f / 12), splat(s.pitch[1]));
     const vf inc1 = vmin(exp2v(lg1), splat(0.45f)), inc2 = vmin(exp2v(lg2), splat(0.45f));
     l.ramp(INC1, DINC1, inc1, fresh, rn);
     l.ramp(INC2, DINC2, inc2, fresh, rn);
@@ -513,7 +528,9 @@ VC_INLINE void controlBody(const Lane& l, const Sound& s, const Ctl& c) {
     level(l, TA2, TB2, TW2, DTW2, slave(1, inc2, lg2), s.tabU, c.stride[1], fresh, rn);
     if constexpr (O3) {
         const vf dt3 = fma(amp, fma(l(DB3) - l(DA3), l(DP3), l(DA3)), l(DS3));
-        const vf lg3 = fma(semis + dt3 + lp3 + splat(c.freq[2]), splat(1.f / 12), splat(s.pitch[2]));
+        vf p3 = semis + dt3 + lp3 + splat(c.freq[2]);
+        if (s.plan.pitchEg) p3 = fma(pe, splat(s.pitchEg[2]), p3);
+        const vf lg3 = fma(p3, splat(1.f / 12), splat(s.pitch[2]));
         const vf inc3 = vmin(exp2v(lg3), splat(0.45f));
         l.ramp(INC3, DINC3, inc3, fresh, rn);
         level(l, TA3, TB3, TW3, DTW3, slave(2, inc3, lg3), s.tabU, c.stride[2], fresh, rn);
@@ -716,7 +733,7 @@ void quietEnds(Pool& p, const Sound& s, const Ctl& c) {
 void clearPos(Pool& p, uint32_t i) {
     for (int k = 0; k < NFIELDS; ++k) p.f[k][i] = 0.f;
     p.f[INC1][i] = p.f[INC2][i] = p.f[INC3][i] = 0.01f;
-    p.f[ASTG][i] = p.f[FSTG][i] = 2.f; p.f[VOL][i] = p.f[VELG][i] = p.f[FADE][i] = 1.f; p.f[FRESH][i] = 1.f; p.f[VFEG][i] = p.f[VFEG2][i] = 1.f;
+    p.f[ASTG][i] = p.f[FSTG][i] = p.f[PSTG][i] = 2.f; p.f[VOL][i] = p.f[VELG][i] = p.f[FADE][i] = 1.f; p.f[FRESH][i] = 1.f; p.f[VFEG][i] = p.f[VFEG2][i] = 1.f;
     p.voice[i] = 0xff; p.channel[i] = 0; p.rng[i] = 1; p.nrng[i] = 1;
 }
 }  // namespace
@@ -823,6 +840,7 @@ void Core::glide_(uint32_t si, uint32_t i, float from) {
 void Core::retrigger_(uint32_t si, uint32_t i) {
     Pool& p = pool_[si]; const Sound& s = sound_[si];
     p.f[ASTG][i] = p.f[FSTG][i] = kStageAttack;  // from the level they are at
+    if (s.plan.pitchEg) p.f[PSTG][i] = kStageAttack;
     for (int o = 0; o < 3; ++o) if (s.plan.oscEg[o]) p.f[OS1 + 4 * o][i] = kStageAttack;
     for (int k = 0; k < 3; ++k) if (s.plan.lfo[k] && s.lfo[k].reset) p.f[LP0 + k][i] = s.lfo[k].phase0;
     for (int k = 0; k < 2; ++k) if (s.plan.oscLfo[k] && s.oscLfo[k].reset) p.f[LO1 + k][i] = s.oscLfo[k].phase0;
@@ -950,7 +968,7 @@ void Core::noteOn(uint32_t v, uint32_t si, int ch, int key, float vel) {
                 p.f[LO1 + n][i] = s.oscLfo[n].reset ? s.oscLfo[n].phase0 : rnd();
                 p.f[LOR1 + n][i] = rnd() * 2 - 1;
             }
-            p.f[ASTG][i] = p.f[FSTG][i] = kStageAttack;
+            p.f[ASTG][i] = p.f[FSTG][i] = p.f[PSTG][i] = kStageAttack;
             if (s.porta && (s.portaFull || keyHeld) && lastVoice_[si] >= 0) glide_(si, i, from);
             slot_[v] = {int8_t(si), uint8_t(i), false, 0, 0};
         }
@@ -1000,6 +1018,7 @@ void Core::noteOff(uint32_t v) {
         };
         rel(AENV, ASTG, AEND, ALOW, s.amp);
         rel(FENV, FSTG, FEND, FLOW, s.feg);
+        if (s.plan.pitchEg) rel(PENV, PSTG, PEND, PLOW, s.peg);
         for (int o = 0; o < 3; ++o) if (s.plan.oscEg[o]) rel(OE1 + 4 * o, OS1 + 4 * o, OEND1 + 4 * o, OLOW1 + 4 * o, s.oscEg[o]);
     }
     ending_[si] = requiet_[si] = true;
@@ -1212,6 +1231,10 @@ void Core::render(float* const* L, float* const* R, uint32_t frames, uint32_t on
                         const Env& e = s.oscEg[o];
                         c.ok[o][0] = stepCoef(e.la * fn); c.ok[o][1] = stepCoef(e.ld * fn); c.ok[o][2] = stepCoef(e.lr * fn); c.ok[o][3] = stepCoef(e.lrLow * fn);
                     }
+                if (s.plan.pitchEg) {
+                    const Env& e = s.peg;
+                    c.pk[0] = stepCoef(e.la * fn); c.pk[1] = stepCoef(e.ld * fn); c.pk[2] = stepCoef(e.lr * fn); c.pk[3] = stepCoef(e.lrLow * fn);
+                }
             }
             vf accL[kSub], accR[kSub];
             for (int k = 0; k < n; ++k) accL[k] = accR[k] = splat(0.f);

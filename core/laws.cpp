@@ -514,6 +514,9 @@ void applyLaws(Sound& s, const Patch& q, double sr) {
         if (n < 2) { s.stored[DFm1 + n] = int16_t(P(Osc1OscillatorFMLevel)); s.stored[DRing1 + n] = int16_t(P(Osc1OscillatorRingLevel)); }
         if (n < 2) {
             s.pwRaw[n] = float(P(Osc1OscillatorPulseWidth)); s.pwDepth[n] = float(P(Osc1OscillatorPulseWidthLFODepth) - 128);
+            // Pulse width EG depth (va-osc-eg-2026-12-16): driven by each oscillator's own EG; 2 * (depth - 128) raw PW steps at EG level 1,
+            // added before the [0.01, 0.99] clamp (verified across depths -127..+127, center & off-center PW, sustain 511/256/128, osc 1-2).
+            s.pwEg[n] = float(2 * (P(Osc1OscillatorPulseWidthEGDepth) - 128));
             lfoLaws(s.oscLfo[n], P(Osc1OscillatorLFOWave), P(Osc1OscillatorLFOSpeed), P(Osc1OscillatorLFOKeyOnReset), P(Osc1OscillatorLFOPhase),
                     P(Osc1OscillatorLFODelayTime), P(Osc1OscillatorLFOFadeInTime), sr);
         }
@@ -531,6 +534,10 @@ void applyLaws(Sound& s, const Patch& q, double sr) {
     for (int n = 0; n < 3; ++n) {
         const int d = q[Param(Osc1OscillatorPitchLFODepth + n * stride)] - 247;
         s.lfoPitch[n] = float(std::copysign(double(at(Law{kLfoDepthX, kLfoDepthY, kLfoDepthN, 0, 247}, float(std::abs(d)))), double(d)) / 100);
+        // Oscillator pitch EG depth (va-osc-eg-2026-12-16): driven by the shared part Pitch EG; 2 * pitchDepthSemi(depth - 247) semitones
+        // at EG level 1 (+-4800 cents at 0/494), identical on osc 1-3, symmetric to 0.01 cents across 17 depths and linear in sustain (511/256/128).
+        const int pd = q[Param(Osc1OscillatorPitchEGDepth + n * stride)] - 247;
+        s.pitchEg[n] = float(2.0 * pitchDepthSemi(pd));
     }
     s.lfoCut = float((q[Filter1FilterCutoffLFODepth] - 256) * kLfoCutCentsPerStep / 100);
     s.lfoCutPerStep = float(kLfoCutCentsPerStep / 100);
@@ -586,6 +593,9 @@ void applyLaws(Sound& s, const Patch& q, double sr) {
              ampReleaseTau(q[AmplitudeEGReleaseTime]), sr);
     envelope(s.feg, attackTau(q[FilterCutoffEGAttackTime]), fegDecayTau(q[FilterCutoffEGDecayTime]), q[FilterCutoffEGSustainLevel] / 511.0,
              fegReleaseTau(q[FilterCutoffEGReleaseTime]), sr);
+    // Part pitch EG (va-osc-eg-2026-12-16): shares the filter EG's attack, decay and release laws (attack 128/160, decay 144/176, release 144/176).
+    envelope(s.peg, attackTau(q[PitchEGAttackTime]), fegDecayTau(q[PitchEGDecayTime]), q[PitchEGSustainLevel] / 511.0,
+             fegReleaseTau(q[PitchEGReleaseTime]), sr);
     s.invSrLn2 = float(1 / (sr * std::log(2.0)));
 
     // Controller boxes (boxRaw): every box switched on whose source, curve and destination the core has; an oscillator's

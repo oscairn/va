@@ -58,7 +58,8 @@ struct PlanDesc {
     bool oscLfo[2];          // oscillators 1-2: their own LFO runs (it moves the pulse width, the sync pitch or the wave shaper)
     bool sync[3];            // the oscillator is synced (its sync pitch, EG or LFO depth, or a box on it): the sync kernels
     bool shaper[3];          // sine wave shaper runs (its value, EG or LFO depth, or box 131 on a sine oscillator): the sync kernels
-    bool oscEg[3];           // its own EG runs (it moves the sync pitch or the wave shaper)
+    bool oscEg[3];           // its own EG runs (it moves the sync pitch, the pulse width or the wave shaper)
+    bool pitchEg;            // the part's pitch EG runs (any sounding oscillator has a non-neutral pitch EG depth)
     bool fm[2];              // oscillators 1-2: phase modulated by oscillator 3 (its FM level, or a box on it)
     bool ring[2];            // oscillators 1-2: ring modulated by oscillator 3 (its ring level, or a box on it)
     bool mod3;               // oscillator 3 runs as a modulator (at any out level)
