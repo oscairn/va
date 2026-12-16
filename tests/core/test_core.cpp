@@ -1783,8 +1783,243 @@ static void testPanModulation() {
     }
 }
 
+static void testOscEg() {
+    std::printf("testOscEg\n");
+    static constexpr double sr = 44100.0, kPi = 3.14159265358979323846;
+    auto basePatch = [] {
+        Patch p;
+        p.set(VoltageDrift, 0);
+        p.set(Filter1FilterType, 0);
+        p.set(Filter2FilterType, 0);
+        p.set(AmplitudeEGAttackTime, 0);
+        p.set(AmplitudeEGDecayTime, 115);
+        p.set(AmplitudeEGSustainLevel, 511);
+        p.set(AmplitudeEGReleaseTime, 100);
+        p.set(Osc1OscillatorWave, 4);  // sine
+        p.set(Osc1OscillatorOutLevel, 511);
+        p.set(Osc2OscillatorOutLevel, 0);
+        p.set(Osc3OscillatorOutLevel, 0);
+        return p;
+    };
+    auto renderMono = [&](const Patch& p, int key, int frames, int offAt = -1) {
+        auto core = std::make_unique<Core>();
+        core->prepare(sr); core->seed(1);
+        core->load(0, p); core->setGain(0, 1, 0);
+        std::vector<float> L(frames, 0), R(frames, 0);
+        core->noteOn(0, 0, 0, key, 0.8f);
+        if (offAt > 0 && offAt < frames) {
+            core->render(L.data(), R.data(), uint32_t(offAt));
+            core->noteOff(0);
+            core->render(L.data() + offAt, R.data() + offAt, uint32_t(frames - offAt));
+        } else {
+            core->render(L.data(), R.data(), uint32_t(frames));
+        }
+        return L;
+    };
+    auto freqZC = [&](const std::vector<float>& x, int i0, int i1) {
+        double first = -1, last = -1; int cnt = 0;
+        for (int i = i0; i + 1 < i1; ++i) {
+            if (x[i] <= 0.f && x[i + 1] > 0.f) {
+                const double z = i + double(-x[i]) / double(x[i + 1] - x[i]);
+                if (first < 0) first = z;
+                last = z; ++cnt;
+            }
+        }
+        return cnt >= 2 ? (cnt - 1) * sr / (last - first) : 0.0;
+    };
+    auto harmRatio21 = [&](const std::vector<float>& x, int i0, int i1, double f0) {
+        auto mag = [&](int k) {
+            double c = 0, s = 0;
+            const int n = i1 - i0;
+            const double om = 2.0 * kPi * k * f0 / sr;
+            for (int i = 0; i < n; ++i) {
+                const double w = 0.5 * (1.0 - std::cos(2.0 * kPi * i / (n - 1)));
+                const double v = x[i0 + i] * w;
+                c += v * std::cos(om * i); s -= v * std::sin(om * i);
+            }
+            return std::hypot(c, s);
+        };
+        return mag(2) / (mag(1) + 1e-30);
+    };
+
+    // 1. Pitch EG: driven by shared part Pitch EG (not Osc EG), symmetric depths -247..+247, sustain linearity, osc 1-3, release
+    {
+        // Part Pitch EG drives pitch; Osc EG does not
+        Patch pPart = basePatch();
+        pPart.set(PitchEGAttackTime, 0); pPart.set(PitchEGDecayTime, 100); pPart.set(PitchEGSustainLevel, 511);
+        pPart.set(Osc1OscillatorEGDecayTime, 100); pPart.set(Osc1OscillatorEGSustainLevel, 0);
+        pPart.set(Osc1OscillatorPitchEGDepth, 247 + 128);
+        const double f60 = 440.0 * std::exp2(-9.0 / 12.0);
+        const auto xPart = renderMono(pPart, 60, 22050);
+        const double cPart = 1200.0 * std::log2(freqZC(xPart, 10000, 20000) / f60);
+        CHECK(std::fabs(cPart - 730.08) < 1.5);
+
+        Patch pOsc = basePatch();
+        pOsc.set(PitchEGAttackTime, 0); pOsc.set(PitchEGDecayTime, 0); pOsc.set(PitchEGSustainLevel, 0);
+        pOsc.set(Osc1OscillatorEGSustainLevel, 511);
+        pOsc.set(Osc1OscillatorPitchEGDepth, 247 + 128);
+        const auto xOsc = renderMono(pOsc, 60, 22050);
+        const double cOsc = 1200.0 * std::log2(freqZC(xOsc, 12000, 20000) / f60);
+        CHECK(std::fabs(cOsc) < 1.0);
+
+        // Depths (+32, +64, +128, +192, +247, -64, -128, -247)
+        const struct { int d; int key; double wantCents; } cases[] = {
+            {32, 60, 43.36}, {64, 60, 194.52}, {128, 60, 730.08}, {192, 60, 2049.60}, {247, 60, 4800.0},
+            {-64, 60, -194.52}, {-128, 60, -730.08}, {-247, 84, -4800.0},
+        };
+        for (const auto& tc : cases) {
+            Patch p = basePatch();
+            p.set(PitchEGAttackTime, 0); p.set(PitchEGDecayTime, 100); p.set(PitchEGSustainLevel, 511);
+            p.set(Osc1OscillatorPitchEGDepth, 247 + tc.d);
+            const auto x = renderMono(p, tc.key, 22050);
+            const double fk = 440.0 * std::exp2((tc.key - 69) / 12.0);
+            const double got = 1200.0 * std::log2(freqZC(x, 10000, 20000) / fk);
+            CHECK(std::fabs(got - tc.wantCents) < 1.5);
+        }
+
+        // Half sustain (256/511) gives half the shift
+        Patch pHalf = basePatch();
+        pHalf.set(PitchEGAttackTime, 0); pHalf.set(PitchEGDecayTime, 0); pHalf.set(PitchEGSustainLevel, 256);
+        pHalf.set(Osc1OscillatorPitchEGDepth, 247 + 192);
+        const auto xHalf = renderMono(pHalf, 60, 22050);
+        const double cHalf = 1200.0 * std::log2(freqZC(xHalf, 12000, 20000) / f60);
+        CHECK(std::fabs(cHalf - 2049.60 * 256.0 / 511.0) < 1.5);
+
+        // Osc 2 and Osc 3 share the same pitch EG law
+        for (int o = 1; o <= 2; ++o) {
+            Patch p = basePatch();
+            p.set(PitchEGAttackTime, 0); p.set(PitchEGDecayTime, 100); p.set(PitchEGSustainLevel, 511);
+            p.set(Osc1OscillatorOutLevel, 0);
+            const int stride = Osc2OscillatorWave - Osc1OscillatorWave;
+            p.set(Param(Osc1OscillatorWave + o * stride), 4);
+            p.set(Param(Osc1OscillatorOutLevel + o * stride), 511);
+            p.set(Param(Osc1OscillatorPitchEGDepth + o * stride), 247 + 128);
+            const auto x = renderMono(p, 60, 22050);
+            const double got = 1200.0 * std::log2(freqZC(x, 10000, 20000) / f60);
+            CHECK(std::fabs(got - 730.08) < 1.5);
+        }
+
+        // Release decays pitch back toward base note
+        Patch pRel = basePatch();
+        pRel.set(PitchEGAttackTime, 0); pRel.set(PitchEGDecayTime, 100); pRel.set(PitchEGSustainLevel, 511);
+        pRel.set(PitchEGReleaseTime, 144); pRel.set(AmplitudeEGReleaseTime, 220);
+        pRel.set(Osc1OscillatorPitchEGDepth, 247 + 192);
+        const auto xRel = renderMono(pRel, 60, 35000, 11025);
+        const double cBefore = 1200.0 * std::log2(freqZC(xRel, 6000, 10000) / f60);
+        const double cAfter = 1200.0 * std::log2(freqZC(xRel, 28000, 34000) / f60);
+        CHECK(cBefore > 2000.0 && cAfter < 100.0);
+    }
+
+    // 2. Pulse Width EG: driven by per-oscillator EG, 2*(depth-128) steps, clamping at [0.01, 0.99], sustain linearity, osc 2
+    {
+        const double f48 = 440.0 * std::exp2((48 - 69) / 12.0);
+        auto predH21 = [](double raw) {
+            const double w = std::max(0.01, std::min(0.99, 0.01 + 0.98 * raw / 256.0));
+            return std::fabs(std::sin(2.0 * kPi * w)) / (2.0 * std::sin(kPi * w));
+        };
+        auto pwPatch = [&](int pw, int depth, int oscSus, int pitchSus) {
+            Patch p = basePatch();
+            p.set(Osc1OscillatorWave, 2);  // square
+            p.set(Osc1OscillatorPulseWidth, pw);
+            p.set(Osc1OscillatorPulseWidthEGDepth, depth);
+            p.set(Osc1OscillatorEGAttackTime, 0);
+            p.set(Osc1OscillatorEGDecayTime, 0);
+            p.set(Osc1OscillatorEGSustainLevel, oscSus);
+            p.set(PitchEGAttackTime, 0);
+            p.set(PitchEGDecayTime, 0);
+            p.set(PitchEGSustainLevel, pitchSus);
+            return p;
+        };
+
+        // Driven by Osc EG, NOT Part Pitch EG
+        const auto xNoOsc = renderMono(pwPatch(128, 128 + 32, 0, 511), 48, 22050);
+        CHECK(harmRatio21(xNoOsc, 12000, 20000, f48) < 0.01);
+
+        // Positive, negative, off-center, clamping, and half sustain
+        const struct { int pw, d, sus; double wantRaw; } cases[] = {
+            {128, 16, 511, 160.0},
+            {128, 32, 511, 192.0},
+            {128, -32, 511, 64.0},
+            {128, 64, 511, 256.0},
+            {128, -64, 511, 0.0},
+            {200, 64, 511, 256.0},
+            {56, -64, 511, 0.0},
+            {0, 64, 511, 128.0},
+            {200, -32, 511, 136.0},
+            {128, 64, 256, 128.0 + 128.0 * 256.0 / 511.0},
+        };
+        for (const auto& tc : cases) {
+            const auto x = renderMono(pwPatch(tc.pw, 128 + tc.d, tc.sus, 0), 48, 22050);
+            const double got = harmRatio21(x, 12000, 20000, f48);
+            CHECK(std::fabs(got - predH21(tc.wantRaw)) < 0.02);
+        }
+
+        // Osc 2 shares the same PW EG law
+        Patch p2 = basePatch();
+        p2.set(Osc1OscillatorOutLevel, 0);
+        p2.set(Osc2OscillatorWave, 2); p2.set(Osc2OscillatorOutLevel, 511);
+        p2.set(Osc2OscillatorPulseWidth, 128); p2.set(Osc2OscillatorPulseWidthEGDepth, 128 + 32);
+        p2.set(Osc2OscillatorEGAttackTime, 0); p2.set(Osc2OscillatorEGDecayTime, 0); p2.set(Osc2OscillatorEGSustainLevel, 511);
+        const auto x2 = renderMono(p2, 48, 22050);
+        CHECK(std::fabs(harmRatio21(x2, 12000, 20000, f48) - predH21(192.0)) < 0.02);
+    }
+
+    // 3. Zero-depth fast path: neutral depths skip both EGs and render bit-for-bit identical
+    {
+        Patch a = basePatch();
+        Patch b = basePatch();
+        b.set(PitchEGAttackTime, 180); b.set(PitchEGDecayTime, 180); b.set(PitchEGSustainLevel, 511);
+        b.set(Osc1OscillatorEGAttackTime, 180); b.set(Osc1OscillatorEGSustainLevel, 511);
+        CHECK(!describe(a).pitchEg && !describe(b).pitchEg);
+        CHECK(!describe(a).oscEg[0] && !describe(b).oscEg[0]);
+        const auto xa = renderMono(a, 60, 4096);
+        const auto xb = renderMono(b, 60, 4096);
+        CHECK(xa == xb);
+    }
+
+    // 4. Coverage reporting
+    {
+        Gap g[64];
+        auto has = [&](const Patch& p, Param want) {
+            const uint32_t n = notCovered(p, g, 64);
+            for (uint32_t i = 0; i < n && i < 64; ++i) if (g[i].param == want) return true;
+            return false;
+        };
+        // Osc 1/2/3 pitch EG depth covered; Osc 1/2 PW EG depth covered on square
+        Patch p = basePatch();
+        p.set(Osc1OscillatorWave, 2); p.set(Osc1OscillatorPitchEGDepth, 350); p.set(Osc1OscillatorPulseWidthEGDepth, 192);
+        p.set(Osc2OscillatorWave, 2); p.set(Osc2OscillatorOutLevel, 511); p.set(Osc2OscillatorPitchEGDepth, 150); p.set(Osc2OscillatorPulseWidthEGDepth, 64);
+        p.set(Osc3OscillatorWave, 4); p.set(Osc3OscillatorOutLevel, 511); p.set(Osc3OscillatorPitchEGDepth, 400);
+        CHECK(notCovered(p, g, 64) == 0);
+
+        // Out-of-range pitch EG decay/release and time velocity sensitivity stay reported when pitch EG runs
+        Patch pBad = basePatch(); pBad.set(Osc1OscillatorPitchEGDepth, 350);
+        pBad.set(PitchEGDecayTime, 50); CHECK(has(pBad, PitchEGDecayTime));
+        pBad.set(PitchEGDecayTime, 160); pBad.set(PitchEGReleaseTime, 20); CHECK(has(pBad, PitchEGReleaseTime));
+        pBad.set(PitchEGReleaseTime, 115); pBad.set(PitchEGTimeVelocitySensitivity, 300); CHECK(has(pBad, PitchEGTimeVelocitySensitivity));
+        pBad.set(PitchEGTimeVelocitySensitivity, 256); pBad.set(Osc1OscillatorPitchEGDepthVelocitySensitivity, 300);
+        CHECK(has(pBad, Osc1OscillatorPitchEGDepthVelocitySensitivity));
+
+        // Out-of-range osc EG decay/release reported when PW EG runs
+        Patch pPw = basePatch(); pPw.set(Osc1OscillatorWave, 2); pPw.set(Osc1OscillatorPulseWidthEGDepth, 192);
+        pPw.set(Osc1OscillatorEGDecayTime, 50); CHECK(has(pPw, Osc1OscillatorEGDecayTime));
+        pPw.set(Osc1OscillatorEGDecayTime, 160); pPw.set(Osc1OscillatorEGReleaseTime, 20); CHECK(has(pPw, Osc1OscillatorEGReleaseTime));
+
+        // Osc 3 PW EG depth on square stays reported (osc 3 pulse width 128 only)
+        Patch p3 = basePatch(); p3.set(Osc3OscillatorWave, 2); p3.set(Osc3OscillatorOutLevel, 511);
+        p3.set(Osc3OscillatorPulseWidthEGDepth, 192);
+        CHECK(has(p3, Osc3OscillatorPulseWidthEGDepth));
+
+        // Wave shaper on square with moving PW EG stays reported
+        Patch pSh = basePatch(); pSh.set(Osc1OscillatorWave, 2); pSh.set(Osc1OscillatorWaveShaper, 64);
+        CHECK(notCovered(pSh, g, 64) == 0);
+        pSh.set(Osc1OscillatorPulseWidthEGDepth, 192);
+        CHECK(has(pSh, Osc1OscillatorWaveShaper));
+    }
+}
+
 int main() {
-    testText(); testCoverage(); testCutoffAgainstReference(); testFilterTypes(); testCalibration(); testOscLevel(); testAlias(); testReleaseThreshold(); testQuietEnd(); testLongSegment(); testBoxLaw(); testPitchDepthKnots(); testCurves();testFegDepthZero(); testTimeLaws(); testDrift(); testInterleaveIdentical(); testVoiceLifetime(); testPitchLfo(); testBoxDestinations(); testAgeing(); testPressureSource(); testWaveBox(); testWaves(); testSaturators(); testVelocitySensitivity(); testPanBox(); testPanModulation(); testKeyFollow(); testOutLevel(); testPortamento(); testPortamentoBox(); testMonoAndSingle(); testUnison(); testUnisonNotes(); testStatistics(); testSync(); testFm(); testNoise(); testRing(); testWaveShaper();
+    testText(); testCoverage(); testCutoffAgainstReference(); testFilterTypes(); testCalibration(); testOscLevel(); testAlias(); testReleaseThreshold(); testQuietEnd(); testLongSegment(); testBoxLaw(); testPitchDepthKnots(); testCurves();testFegDepthZero(); testTimeLaws(); testDrift(); testInterleaveIdentical(); testVoiceLifetime(); testPitchLfo(); testBoxDestinations(); testAgeing(); testPressureSource(); testWaveBox(); testWaves(); testSaturators(); testVelocitySensitivity(); testPanBox(); testPanModulation(); testKeyFollow(); testOutLevel(); testPortamento(); testPortamentoBox(); testMonoAndSingle(); testUnison(); testUnisonNotes(); testStatistics(); testSync(); testFm(); testNoise(); testRing(); testWaveShaper(); testOscEg();
     std::printf("%s: %d failure(s)\n", failures ? "FAILED" : "ok", failures);
     return failures ? 1 : 0;
 }

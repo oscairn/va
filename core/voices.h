@@ -80,8 +80,8 @@ struct Sound {
     const Kernel* kernel = nullptr;
     float osc[3] = {};      // linear output level of each oscillator (0 when off)
     float pw[3] = {};       // pulse width 0..1
-    float pwRaw[2] = {};    // the pulse width's raw value (0..255) and its LFO depth in raw steps at LFO value 1
-    float pwDepth[2] = {};
+    float pwRaw[2] = {};    // the pulse width's raw value (0..255), its LFO depth (raw steps at LFO 1) and EG depth (raw steps at EG 1)
+    float pwDepth[2] = {}, pwEg[2] = {};
     const float* tab[3] = {};  // each oscillator's band-limited table set
     float stride[3] = {};   // floats from one level to the next (0: a one-level set, the sine)
     float pitch[3] = {};    // log2 of the phase increment at key 0, at the prepared rate
@@ -121,7 +121,8 @@ struct Sound {
     int16_t stored[kDests] = {};  // each destination's raw value before the boxes
     float knob[8] = {};      // the patch's own knob values, 0..1
     float invSrLn2 = 0;      // 1 / (sample rate x ln 2): an envelope time's per-frame log2 coefficient is -invTau x this
-    Env amp{}, feg{};
+    Env amp{}, feg{}, peg{};
+    float pitchEg[3] = {};   // semitones at Pitch EG level 1, per oscillator
     Lfo lfo[3];              // pitch, filter cutoff, amplitude
     Lfo oscLfo[2];           // oscillators 1-2's own LFOs (the pulse width's)
     int16_t lfoSpeed[4] = {};  // the filter, amplitude and oscillators 1-2's LFO speeds (raw): a box on every LFO's speed adds to them
@@ -174,7 +175,7 @@ enum Field {
     L1, L2, L3, L4, LF, DLF, LQA, DLQA, LQB, DLQB, LFB, DLFB,
     H1, H2, H3, H4, HF, DHF, HQA, DHQA, HQB, DHQB, HFB, DHFB,
     GL, DGL, GR, DGR,
-    AENV, ASTG, AEND, ALOW, FENV, FSTG, FEND, FLOW,
+    AENV, ASTG, AEND, ALOW, FENV, FSTG, FEND, FLOW, PENV, PSTG, PEND, PLOW,
     LP0, LP1, LP2, LR0, LR1, LR2, LT,
     KEY, GOFF, GRATE, DS1, DS2, DS3, DA1, DB1, DP1, DA2, DB2, DP2, DA3, DB3, DP3, DCUT, DCUT2, VFEG, VFEG2, VRES, VRES2, VOL, VELG, FADE, DFADE, FRESH, SATC, SDC, UC,
     PS1, PS2, PS3, SR1, DSR1, SR2, DSR2, SR3, DSR3, SD1, SD2, SD3,  // sync: the slave's phase, its ratio (ramped) and the window's depth
