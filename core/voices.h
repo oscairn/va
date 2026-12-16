@@ -153,6 +153,7 @@ struct Sound {
     float syncOct = 0, syncKey = 0, syncEgStep = 0, syncLfoStep = 0;  // the laws' slopes (laws.inc kSyncOct, kSyncKey, kSyncEg, kSyncLfo)
     Env oscEg[3]{};
     float hpK = 0;
+    uint8_t model = 0;      // the model (docs/models.md): 0 Neutral, 1 Yamaha AN-X; a voice takes it at its note-on (field MDL)
 };
 // The destinations' raw values with the boxes at the given source values (src: 0..1023 per source; knob: 0..1).
 // stored: each destination's value before the boxes (null: the sound's own); mod: added to each destination's box sum before
@@ -172,6 +173,7 @@ enum Field {
     PS1, PS2, PS3, SR1, DSR1, SR2, DSR2, SR3, DSR3, SD1, SD2, SD3,  // sync: the slave's phase, its ratio (ramped) and the window's depth
     OE1, OS1, OEND1, OLOW1, OE2, OS2, OEND2, OLOW2, OE3, OS3, OEND3, OLOW3, HPL,  // the oscillators' EGs; the high-pass's low-pass state
     NLP,  // the noise shelf's low-pass state
+    MDL,   // the model its note began under (0 or 1)
     QEND,  // released: the amplitude envelope level at or under which the note's output gain is below -96 dBFS (0: none; the end test only)
     NFIELDS
 };

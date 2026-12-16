@@ -489,13 +489,15 @@ struct Plugin : oscairn::contexts::Engine<Plugin, Voice, Patch, kContexts, kVoic
     }
     // The destination parameters from the raw patch (they are its values).
     static void destsFromRaw(Patch& p) { for (int d = 0; d < vcore::kDests; ++d) p.p[paramOf(d)].set(hasRaw(d) ? float(p.raw[kDestRaw[d]]) : 0.f); }
-    // The shell's values, then the sound's raw parameters as one quoted vcore-patch text, then its output bus.
+    // The shell's values, then the sound's raw parameters as one quoted vcore-patch text, then its output bus and, if not Neutral, its model (no
+    // model token: Neutral, as every sound saved before models).
     bool writePatch(std::ostream& out, const Patch& p) {
         for (uint32_t i = 0; i < kStateCount; ++i) out << ' ' << p.p[i].get();
         Patch q = p; syncKnobs(q);  // the knobs as they are now (set live, the raw text still holds where they started)
         std::string text(vcore::writePatch(q.raw, nullptr, 0) + 1, '\0');
         text.resize(vcore::writePatch(q.raw, &text[0], text.size()));
         out << ' ' << std::quoted(text) << ' ' << p.p[kBus].get();
+        if (p.p[kModel].get() != 0) out << ' ' << p.p[kModel].get();
         return bool(out);
     }
     bool readPatch(std::istream& in, Patch& p, bool bus = true) {  // bus: a state 4 holds none
@@ -505,8 +507,14 @@ struct Plugin : oscairn::contexts::Engine<Plugin, Voice, Patch, kContexts, kVoic
         vcore::Patch raw;
         if (!(in >> std::quoted(text)) || !vcore::readPatch(text.c_str(), raw, nullptr, 0)) return false;
         if (bus && (!(in >> b) || !validValue(kBus, b))) return false;
+        double mdl = 0;
+        if (bus) {
+            while (in.peek() == ' ') in.get();
+            if (in.peek() != '\n' && in.peek() != std::char_traits<char>::eof() && (!(in >> mdl) || !validValue(kModel, mdl))) return false;
+        }
         for (uint32_t i = 0; i < kStateCount; ++i) p.p[i].set(clampParam(Param(i), x[i]));
         p.p[kBus].set(clampParam(kBus, b));
+        p.p[kModel].set(clampParam(kModel, mdl));
         p.raw = raw;
         destsFromRaw(p);
         syncKnobs(p);
@@ -575,7 +583,7 @@ struct Plugin : oscairn::contexts::Engine<Plugin, Voice, Patch, kContexts, kVoic
             const auto eq = tok.find('=');
             const auto key = tok.substr(0, eq);
             uint32_t id = kParamCount;
-            for (uint32_t i = 0; i < kParamCount; ++i) if ((i < kStateCount || i == kBus) && key == kParams[i].key) id = i;
+            for (uint32_t i = 0; i < kParamCount; ++i) if ((i < kStateCount || i == kBus || i == kModel) && key == kParams[i].key) id = i;
             if (tok == "vcore-patch/1") continue;
             if (id == kParamCount && eq != std::string::npos && vcore::findParam(key.c_str(), key.size()) >= 0) { raw += ' ' + tok; continue; }
             if (id == kParamCount || eq == std::string::npos) { error = "line 1: unknown or malformed '" + tok + "'"; return false; }
@@ -647,11 +655,12 @@ struct Plugin : oscairn::contexts::Engine<Plugin, Voice, Patch, kContexts, kVoic
     // The stepped parameters whose values are named choices: the text is the name (a host list shows names, not 0..4).
     static std::vector<const char*> choiceNames(clap_id id) {
         static const char* const waves[] = {"Saw", "Saw 2", "Square", "Triangle", "Sine"}, *const onOff[] = {"Off", "On"}, *const monoPoly[] = {"Mono", "Poly"},
-                                 *const buses[] = {"Main", "Bus 1", "Bus 2", "Bus 3", "Bus 4", "Bus 5", "Bus 6", "Bus 7", "Bus 8"};
+                                 *const models[] = {"Neutral", "Yamaha AN-X"}, *const buses[] = {"Main", "Bus 1", "Bus 2", "Bus 3", "Bus 4", "Bus 5", "Bus 6", "Bus 7", "Bus 8"};
         if (id >= kWave1 && id <= kWave3) return {std::begin(waves), std::end(waves)};
         if (id == kSwitch1 || id == kSwitch2 || id == kFootSwitch) return {std::begin(onOff), std::end(onOff)};
         if (id == kMono) return {std::begin(monoPoly), std::end(monoPoly)};
         if (id == kBus) return {std::begin(buses), std::end(buses)};
+        if (id == kModel) return {std::begin(models), std::end(models)};
         return {};
     }
     static bool paramText(const clap_plugin_t*, clap_id id, double v, char* out, uint32_t n) {
