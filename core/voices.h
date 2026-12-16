@@ -182,8 +182,8 @@ void boxRaw(const Sound& s, const float* src, const float* knob, int16_t* raw, c
 enum Field {
     PH1, PH2, PH3, INC1, DINC1, INC2, DINC2, INC3, DINC3, TA1, TB1, TW1, DTW1, TA2, TB2, TW2, DTW2, TA3, TB3, TW3, DTW3,
     PW1, DPW1, PW2, DPW2, LO1, LO2, LOR1, LOR2,
-    L1, L2, L3, L4, LF, DLF, LQA, DLQA, LQB, DLQB, LFB, DLFB,
-    H1, H2, H3, H4, HF, DHF, HQA, DHQA, HQB, DHQB, HFB, DHFB,
+    L1, L2, L3, L4, LF, DLF, LQA, DLQA, LQB, DLQB, LFB, DLFB, LK, DLK,
+    H1, H2, H3, H4, HF, DHF, HQA, DHQA, HQB, DHQB, HFB, DHFB, HK, DHK,
     GL, DGL, GR, DGR,
     AENV, ASTG, AEND, ALOW, FENV, FSTG, FEND, FLOW, PENV, PSTG, PEND, PLOW,
     LP0, LP1, LP2, LR0, LR1, LR2, LT,

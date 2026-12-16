@@ -250,20 +250,23 @@ constexpr FilterKind kKinds[kFilterTypes] = {{SNone, SNone}, {SLow, SLow}, {SLow
                                              {SHigh, SHigh}, {SHigh, OHigh}, {SHigh, SNone}, {OHigh, SNone}};
 template <int N, int A, int B>
 VC_INLINE void filterRun(const Lane* l, int S, int n, vf (*buf)[kSub]) {
-    vf s1[N], s2[N], s3[N], s4[N], F[N], dF[N], qa[N], dqa[N], qb[N], dqb[N], Fb[N], dFb[N];
+    vf s1[N], s2[N], s3[N], s4[N], F[N], dF[N], qa[N], dqa[N], qb[N], dqb[N], Fb[N], dFb[N], kz[N], dkz[N];
     VC_N({ s1[m] = l[m](S); s2[m] = l[m](S + 1); s3[m] = l[m](S + 2); s4[m] = l[m](S + 3);
            F[m] = l[m](S + 4); dF[m] = l[m](S + 5); qa[m] = l[m](S + 6); dqa[m] = l[m](S + 7); qb[m] = l[m](S + 8); dqb[m] = l[m](S + 9);
-           Fb[m] = l[m](S + 10); dFb[m] = l[m](S + 11); });
+           Fb[m] = l[m](S + 10); dFb[m] = l[m](S + 11);
+           if constexpr (A == SLow) { kz[m] = l[m](S + 12); dkz[m] = l[m](S + 13); } });
     for (int k = 0; k < n; ++k) {
         VC_N({
             F[m] = F[m] + dF[m]; qa[m] = qa[m] + dqa[m]; qb[m] = qb[m] + dqb[m];
             if constexpr (B == SLow || B == SHigh) Fb[m] = Fb[m] + dFb[m];
+            if constexpr (A == SLow) kz[m] = kz[m] + dkz[m];
             vf x = buf[m][k];
             if constexpr (A == SLow || A == SHigh) {
+                const vf prev = s1[m];
                 s1[m] = fma(F[m], s2[m], s1[m]);
                 const vf hp = x - s1[m] - qa[m] * s2[m];
                 s2[m] = fma(F[m], hp, s2[m]);
-                x = A == SLow ? s1[m] : hp;
+                x = A == SLow ? fma(kz[m], prev - s1[m], s1[m]) : hp;
             } else {  // a one-pole; its c rides in qa
                 s1[m] = fma(qa[m], x - s1[m], s1[m]);
                 x = A == OLow ? s1[m] : x - s1[m];
@@ -281,7 +284,8 @@ VC_INLINE void filterRun(const Lane* l, int S, int n, vf (*buf)[kSub]) {
         });
     }
     VC_N({ l[m].set(S, s1[m]); l[m].set(S + 1, s2[m]); l[m].set(S + 2, s3[m]); l[m].set(S + 3, s4[m]);
-           l[m].set(S + 4, F[m]); l[m].set(S + 6, qa[m]); l[m].set(S + 8, qb[m]); l[m].set(S + 10, Fb[m]); });
+           l[m].set(S + 4, F[m]); l[m].set(S + 6, qa[m]); l[m].set(S + 8, qb[m]); l[m].set(S + 10, Fb[m]);
+           if constexpr (A == SLow) l[m].set(S + 12, kz[m]); });
 }
 // Shared by every plan's kernel (not inlined into each: the code stays small; one call a control step); filterSwitch is its body,
 // inlined into the kernels the layout makes hot (VC_LAYOUT below).
@@ -405,15 +409,17 @@ VC_INLINE vf filterControlBody(const Lane& l, const Sound& s, const Ctl& c, int 
     const LawTables& t = lawTables();
     const vf one = splat(1.f);
     const vf semi = vmin(fma(eg, splat(c.feg[f]) * l(f ? VFEG2 : VFEG), splat(c.cut[f])) + l(f ? DCUT2 : DCUT) + lfo, splat(kTopSemi));
-    const vf x = exp2v(semi * splat(1.f / 12)) * splat(3.14159265f / 44100);  // pi fc / 44100, at most pi / 2
-    const vf Ft = splat(2.f) * cosv(splat(1.5707963f) - x);
+    const vf fcOverSr = exp2v(semi * splat(1.f / 12)) * splat(1.f / 44100);  // fc / 44100, at most 0.5
+    const vf x = fcOverSr * splat(3.14159265f);  // pi fc / 44100, at most pi / 2
+    const vf Ft = vmin(splat(2.f) * cosv(splat(1.5707963f) - x), splat(1.9999f));
     const vf r = vmax(vmin(splat(c.res[f]) + l(f ? VRES2 : VRES), splat(255.f)), splat(0.f));
     vf q = exp2v(one - r * splat(1.f / 32));
-    // F under 1.95 and q at least 0: the section stays stable (F^2 + 2qF < 4, qF < 2) at every cutoff and resonance
-    vf F = vmin(Ft * (one - vmin(q, one) * Ft * splat(0.25f)), splat(1.95f));
-    const vf qm = vmax(splat(3.f) - F - F, splat(0.f));  // the damping's ceiling at high cutoffs (F3: q = 3 - 2F from cutoff 864 up, within 0.01 %)
-    q = vmin(q, qm);
-    vf qb = vmin(one, qm), Fb = Ft * (one - Ft * splat(0.25f));  // the second section: its own F at its q of 1 (F1: LPF24 at 600-900)
+    // F = Ft (1 - min(q, 1) Ft / 4): stable (F^2 + 2qF <= 4 - q^2 < 4) for all q > 0 and Ft < 2.
+    // The damping ceiling 3 - 2F applies only where q > 1 (r < 32), where F <= 1 so 3 - 2F >= 1.
+    vf F = Ft * (one - vmin(q, one) * Ft * splat(0.25f));
+    q = vmin(q, vmax(one, splat(3.f) - F - F));
+    const vf kz = vmax(fcOverSr - splat(0.5f) * q * q, splat(0.f));  // resonant low-pass zero (1 - k) lp[n] + k lp[n - 1]
+    vf qb = one, Fb = Ft * (one - Ft * splat(0.25f));  // the second section: its own F at its q of 1 (F1: LPF24 at 600-1023)
     const float a = s.rateRatio;
     if (a != 1.f) {
         if (k.a == SLow || k.a == SHigh) matchPoles(F, q, a);
@@ -423,6 +429,7 @@ VC_INLINE vf filterControlBody(const Lane& l, const Sound& s, const Ctl& c, int 
     if (k.a == OLow || k.a == OHigh) q = omexp(w);
     if (k.b == OLow || k.b == OHigh) qb = omexp(w);
     l.ramp(S + 4, S + 5, F, fresh, rn); l.ramp(S + 6, S + 7, q, fresh, rn); l.ramp(S + 8, S + 9, qb, fresh, rn); l.ramp(S + 10, S + 11, Fb, fresh, rn);
+    if (k.a == SLow) l.ramp(S + 12, S + 13, kz, fresh, rn);
     vf g = one;
     if (k.a == SLow || k.a == SHigh) { const vf ri = vmin(vfloor(r), splat(254.f)); vf g0, g1; gather2(t.resGain, ri, g0, g1); g = fma(r - ri, g1 - g0, g0); }
     if (type >= 5) {  // the high-pass's gain by the log of fc (laws.cpp: a semitone apart from 1 Hz)
@@ -757,17 +764,17 @@ void quietEnds(Pool& p, const Sound& s, const Ctl& c) {
             const float eg = c.feg[f] * p.f[f ? VFEG2 : VFEG][i] * p.f[FENV][i];
             float semi = c.cut[f] + (eg > 0.f ? eg : 0.f) + p.f[f ? DCUT2 : DCUT][i] + (f ? 0.f : c.lfoCut < 0.f ? -c.lfoCut : c.lfoCut);
             semi = semi < kTopSemi ? semi : kTopSemi;
-            const float ft = 2.f * lane0(cosv(splat(1.5707963f - lane0(exp2v(splat(semi * (1.f / 12)))) * (3.14159265f / 44100))));
+            const float ft0 = 2.f * lane0(cosv(splat(1.5707963f - lane0(exp2v(splat(semi * (1.f / 12)))) * (3.14159265f / 44100))));
+            const float ft = ft0 < 1.9999f ? ft0 : 1.9999f;
             const float q = exp2s(1.f - r * (1.f / 32)), qa = q < 1.f ? q : 1.f;
-            float F = ft * (1.f - qa * ft * 0.25f);
-            F = F < 1.95f ? F : 1.95f;
-            const float qm = 3.f - F - F > 0.f ? 3.f - F - F : 0.f;  // the damping's ceiling at high cutoffs (filterControlBody)
+            const float F = ft * (1.f - qa * ft * 0.25f);
+            const float qm = 3.f - F - F > 1.f ? 3.f - F - F : 1.f;  // the damping's ceiling applies only where q > 1 (filterControlBody)
             if (kind.a == SLow || kind.a == SHigh) {
                 x *= peak(q < qm ? q : qm);
                 const float ri = float(int(r < 254.f ? r : 254.f));
                 fg *= t.resGain[int(ri)] + (r - ri) * (t.resGain[int(ri) + 1] - t.resGain[int(ri)]);
             }
-            if (kind.b == SLow || kind.b == SHigh) x *= peak(qm < 1.f ? qm : 1.f);
+            if (kind.b == SLow || kind.b == SHigh) x *= peak(1.f);
             fg *= hp[f];
         }
         if (c.sat) {  // filter saturator: |s + 0.25 s^2 - m| / |z| <= 1.25 for all z; amplitude saturator: at most x (1 + 2 |ca| e x)
