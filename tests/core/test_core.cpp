@@ -1189,19 +1189,167 @@ static void testBoxDestinations() {
     CHECK(e > 0 && d < 1e-10 * e);
 }
 
-// Ageing (va-round7 X1, G2): at drift 0 it moves nothing over 0.12 dB or 0.01 cent from 0 to 200; at drift 64 the drift's statistics at
-// 154 and 200 are those at 100 (12 voices each). Covered there; under 100 with drift, and with drift over 64, reported.
+// Ageing (va-round7 X1, G2; va-round8 D, R2; va-aging-2026-12-16): no effect on voltage drift (0-200 at drift 0 and 100,
+// 100-200 at drift 64); deterministic 16-voice release-time spread for amp and filter EGs (fastest voice at base tau0(raw),
+// slowest adds dtMax = 0.905 ms x (3 - ageing / 100), quantized to integer raw steps). Covered across 0-200.
 static void testAgeing() {
-    Gap g[64]; Patch q; q.set(Ageing, 154);
-    CHECK(notCovered(q, g, 64) == 0);  // drift 64, the model's default
-    q.set(Ageing, 30);
-    CHECK(notCovered(q, g, 64) == 1 && g[0].param == Ageing);
-    q.set(VoltageDrift, 0);
-    CHECK(notCovered(q, g, 64) == 0);
-    q.set(VoltageDrift, 100); q.set(Ageing, 200);  // va-round8 D: at drift 100, ageing 200 against 100 within 12 voices' scatter
-    CHECK(notCovered(q, g, 64) == 0);
-    q.set(AmplitudeEGReleaseTime, 81);  // va-round8 R2: ageing moves the voices' spread of short releases (0 / 100 / 200 at 55: sd 0.87 / 0.57 / 0.25 ms)
-    CHECK(notCovered(q, g, 64) == 1 && g[0].param == Ageing);
+    // 1. Coverage: Ageing 0-200 reports 0 gaps across drift values and short/long amp & filter releases.
+    {
+        Gap g[64]; Patch q;
+        for (int age : {0, 30, 50, 100, 154, 200}) {
+            q.set(Ageing, age);
+            q.set(VoltageDrift, 0); q.set(AmplitudeEGReleaseTime, 55); q.set(FilterCutoffEGReleaseTime, 55);
+            CHECK(notCovered(q, g, 64) == 0);
+            q.set(VoltageDrift, 64); q.set(AmplitudeEGReleaseTime, 81);
+            CHECK(notCovered(q, g, 64) == 0);
+            q.set(VoltageDrift, 100); q.set(AmplitudeEGReleaseTime, 0);
+            CHECK(notCovered(q, g, 64) == 0);
+        }
+    }
+
+    // Helper: render N sequential 2093 Hz sine notes (key 96) and fit each note's exponential release tau (ms) from -3 to -35 dB.
+    auto measureReleaseTaus = [](const Patch& p, int nNotes, double holdS, double gapS, float modWheel = 0.f) {
+        constexpr double sr = 44100.0, f0 = 2093.004522404789;
+        auto core = std::make_unique<Core>(); core->prepare(sr);
+        core->load(0, p);
+        if (modWheel > 0.f) core->setController(0, 1, modWheel);
+        const int holdF = int(holdS * sr), gapF = int(gapS * sr), stepF = holdF + gapF;
+        std::vector<double> taus;
+        std::vector<float> L(stepF), R(stepF);
+        const int win = std::max(4, int(std::round(sr / f0)));
+        const double w = 2.0 * 3.14159265358979323846 * f0 / sr;
+        for (int n = 0; n < nNotes; ++n) {
+            std::fill(L.begin(), L.end(), 0.f); std::fill(R.begin(), R.end(), 0.f);
+            core->noteOn(0, 0, 0, 96, 1.f);
+            for (int off = 0; off < holdF; off += 64) {
+                const uint32_t m = uint32_t(std::min(64, holdF - off));
+                core->render(L.data() + off, R.data() + off, m);
+            }
+            core->noteOff(0);
+            for (int off = holdF; off < stepF; off += 64) {
+                const uint32_t m = uint32_t(std::min(64, stepF - off));
+                core->render(L.data() + off, R.data() + off, m);
+            }
+            // 1-cycle quadrature envelope over the note buffer
+            std::vector<double> env(stepF, 0.0);
+            double sumC = 0, sumS = 0;
+            for (int i = 0; i < stepF; ++i) {
+                const double c = L[i] * std::cos(w * i), si = L[i] * std::sin(w * i);
+                sumC += c; sumS += si;
+                if (i >= win) { sumC -= L[i - win] * std::cos(w * (i - win)); sumS -= L[i - win] * std::sin(w * (i - win)); }
+                if (i >= win - 1) env[i - win / 2] = 2.0 * std::hypot(sumC / win, sumS / win);
+            }
+            const double hold = env[holdF / 2];
+            const double lo3 = hold * std::pow(10.0, -3.0 / 20.0);
+            const double lo35 = hold * std::pow(10.0, -35.0 / 20.0);
+            int i3 = holdF, i35 = stepF;
+            for (int i = holdF; i < stepF; ++i) if (env[i] < lo3) { i3 = i; break; }
+            for (int i = i3; i < stepF; ++i) if (env[i] < lo35) { i35 = i; break; }
+            if (i35 > i3 + 8) {
+                double npts = double(i35 - i3), st = 0, sy = 0, stt = 0, sty = 0;
+                for (int i = i3; i < i35; ++i) {
+                    const double t = double(i - i3) / sr, y = std::log(std::max(env[i], 1e-12));
+                    st += t; sy += y; stt += t * t; sty += t * y;
+                }
+                const double slope = (npts * sty - st * sy) / (npts * stt - st * st);
+                if (slope < -1e-6) taus.push_back(-1000.0 / slope);
+            }
+        }
+        return taus;
+    };
+
+    auto meanSdMinMax = [](const std::vector<double>& v, int count, double& mu, double& sd, double& mn, double& mx) {
+        mu = 0; mn = 1e9; mx = -1e9;
+        for (int i = 0; i < count; ++i) { mu += v[i]; mn = std::min(mn, v[i]); mx = std::max(mx, v[i]); }
+        mu /= count;
+        double sq = 0;
+        for (int i = 0; i < count; ++i) sq += (v[i] - mu) * (v[i] - mu);
+        sd = std::sqrt(sq / count);
+    };
+
+    // 2. Amp EG release spread at release 55 across Ageing 0 / 100 / 200 (24 notes -> verify 16-voice periodicity,
+    // invariant min, and 3:2:1 SD scaling matching reference 0.804 / 0.537 / 0.283 ms).
+    Patch base;
+    base.set(VoltageDrift, 0);
+    base.set(Osc1OscillatorWave, 4); base.set(Osc1OscillatorOutLevel, 511);
+    base.set(Osc2OscillatorOutLevel, 0); base.set(Osc3OscillatorOutLevel, 0);
+    base.set(Filter1FilterType, 0); base.set(Filter2FilterType, 0);
+    base.set(AmplitudeEGAttackTime, 0); base.set(AmplitudeEGDecayTime, 0);
+    base.set(AmplitudeEGSustainLevel, 511); base.set(AmplitudeEGReleaseTime, 55);
+
+    double mu[3], sd[3], mn[3], mx[3];
+    const int ages[3] = {0, 100, 200};
+    for (int k = 0; k < 3; ++k) {
+        Patch p = base; p.set(Ageing, ages[k]);
+        auto taus = measureReleaseTaus(p, 24, 0.03, 0.06);
+        CHECK(taus.size() == 24);
+        if (taus.size() < 24) { std::printf("age %d: taus.size()=%zu\n", ages[k], taus.size()); return; }
+        // Exact 16-voice periodicity
+        for (int i = 0; i < 8; ++i) CHECK(std::fabs(taus[i] - taus[i + 16]) < 0.05);
+        meanSdMinMax(taus, 16, mu[k], sd[k], mn[k], mx[k]);
+        std::printf("ageing %3d (amp rel 55): mean %.3f ms, sd %.3f ms, min %.3f ms, max %.3f ms\n", ages[k], mu[k], sd[k], mn[k], mx[k]);
+    }
+    // Fastest voice invariant across Ageing (~1.86 ms at rel 55)
+    CHECK(std::fabs(mn[0] - mn[1]) < 0.05 && std::fabs(mn[1] - mn[2]) < 0.05);
+    CHECK(mn[0] > 1.70 && mn[0] < 2.05);
+    // Reference 16-voice means (3.07 / 2.72 / 2.32 ms) and SDs (0.804 / 0.537 / 0.283 ms)
+    CHECK(std::fabs(mu[0] - 3.07) < 0.20 && std::fabs(mu[1] - 2.72) < 0.20 && std::fabs(mu[2] - 2.32) < 0.20);
+    CHECK(std::fabs(sd[0] - 0.80) < 0.12 && std::fabs(sd[1] - 0.54) < 0.10 && std::fabs(sd[2] - 0.28) < 0.08);
+    CHECK(sd[0] > sd[1] && sd[1] > sd[2] && sd[2] > 0.15);
+
+    // 3. Long release (144): Ageing 0 and 200 are bit-for-bit identical (spread vanishes once 1 raw step > dtMax).
+    {
+        auto renderOne = [](const Patch& p) {
+            auto core = std::make_unique<Core>(); core->prepare(44100.0);
+            core->load(0, p);
+            std::vector<float> L(8192), R(8192);
+            core->noteOn(0, 0, 0, 96, 1.f);
+            core->render(L.data(), R.data(), 1024);
+            core->noteOff(0);
+            core->render(L.data() + 1024, R.data() + 1024, 7168);
+            return L;
+        };
+        Patch p0 = base, p200 = base;
+        p0.set(AmplitudeEGReleaseTime, 144); p0.set(Ageing, 0);
+        p200.set(AmplitudeEGReleaseTime, 144); p200.set(Ageing, 200);
+        auto a = renderOne(p0), b = renderOne(p200);
+        CHECK(a == b);
+    }
+
+    // 4. Filter EG release spread at release 55 (LPF24 cutoff 500, FEG depth +96 steps, Amp rel 144):
+    // apparent decay SD scales monotonically across Ageing 0 > 100 > 200.
+    {
+        Patch fbase = base;
+        fbase.set(AmplitudeEGReleaseTime, 144);
+        fbase.set(Filter1FilterType, 1); fbase.set(Filter1FilterCutoff, 500);
+        fbase.set(Filter1FilterCutoffEGDepth, 352); fbase.set(Filter1FilterResonance, 0);
+        fbase.set(FilterCutoffEGAttackTime, 0); fbase.set(FilterCutoffEGDecayTime, 0);
+        fbase.set(FilterCutoffEGSustainLevel, 511); fbase.set(FilterCutoffEGReleaseTime, 55);
+        double fsd[3];
+        for (int k = 0; k < 3; ++k) {
+            Patch p = fbase; p.set(Ageing, ages[k]);
+            auto taus = measureReleaseTaus(p, 16, 0.03, 0.08);
+            CHECK(taus.size() == 16);
+            double fmu, fmn, fmx;
+            meanSdMinMax(taus, 16, fmu, fsd[k], fmn, fmx);
+        }
+        CHECK(fsd[0] > fsd[1] && fsd[1] > fsd[2] && fsd[2] > 0.02);
+    }
+
+    // 5. Controller box pulling Amp Release from 144 down to 55 dynamically activates Ageing spread.
+    {
+        Patch pb = base;
+        pb.set(AmplitudeEGReleaseTime, 144); pb.set(Ageing, 0);
+        pb.set(Box1ControllerSetSwitch, 1); pb.set(Box1ControllerSetSource, 1);  // mod wheel
+        pb.set(Box1ControllerSetDestination, 149);                              // Amp Release (span 255)
+        pb.set(Box1ControllerSetPolarity, 1);                                   // unipolar
+        pb.set(Box1ControllerSetRatio, 128 - 45);                               // pulls 144 -> ~55 at wheel=1
+        auto taus = measureReleaseTaus(pb, 16, 0.03, 0.06, 1.f);
+        CHECK(taus.size() == 16);
+        double bmu, bsd, bmn, bmx;
+        meanSdMinMax(taus, 16, bmu, bsd, bmn, bmx);
+        CHECK(bsd > 0.50);
+    }
 }
 
 // Aftertouch as a box source (va-round7 A3P: channel pressure through a +32 cutoff box sounds as the mod wheel at 0, 16, 32, 48, 64, 96

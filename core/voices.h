@@ -71,8 +71,9 @@ constexpr float kTopSemi = 173.2756f;
 constexpr int kFilterTypes = 9;  // thru, LPF24, LPF18, LPF12, LPF6, HPF24, HPF18, HPF12, HPF6 (the band-passes are not built)
 constexpr int kShaperN = 256;
 constexpr int kSatDrives = 33;  // 0-32
-struct LawTables { float cutSemi[1024], hpGain[4][kHpN], pitchSemi[495], oscLevel[512], resGain[256], invTau[kTaus][256], lfoHz[416], portaRate[128], lfoAmp[256], panFar[65], fmIdx[256], ringMix[256], noiseLevel[512], noiseLow[128], noiseHigh[128], noiseCorner[128], waveShaper[kShaperN + 1], satFiltGain[kSatDrives], satFiltA2[kSatDrives]; };
+struct LawTables { float cutSemi[1024], hpGain[4][kHpN], pitchSemi[495], oscLevel[512], resGain[256], invTau[kTaus][256], invTauRelBase[256], lfoHz[416], portaRate[128], lfoAmp[256], panFar[65], fmIdx[256], ringMix[256], noiseLevel[512], noiseLow[128], noiseHigh[128], noiseCorner[128], waveShaper[kShaperN + 1], satFiltGain[kSatDrives], satFiltA2[kSatDrives]; };
 const LawTables& lawTables();
+bool releaseAgeRates(int raw, int ageing, float invSrLn2, float outLr[16]);
 
 struct Kernel;  // core.cpp
 struct Sound {
@@ -123,6 +124,10 @@ struct Sound {
     float knob[8] = {};      // the patch's own knob values, 0..1
     float invSrLn2 = 0;      // 1 / (sample rate x ln 2): an envelope time's per-frame log2 coefficient is -invTau x this
     Env amp{}, feg{}, peg{};
+    // Ageing (0-200, default 100; laws.cpp releaseAgeRates): per-voice release-time spread across the 16 voice slots.
+    uint8_t ageing = 100;
+    bool ampAge = false, fegAge = false;
+    float ampRelAge[16] = {}, fegRelAge[16] = {};
     float pitchEg[3] = {};   // semitones at Pitch EG level 1, per oscillator
     Lfo lfo[3];              // pitch, filter cutoff, amplitude
     Lfo oscLfo[2];           // oscillators 1-2's own LFOs (the pulse width's)
@@ -196,6 +201,7 @@ struct Pool {
     alignas(64) float f[NFIELDS][kMaxVoices];
     uint8_t voice[kMaxVoices];   // the caller's voice slot of each position
     uint8_t channel[kMaxVoices];
+    uint8_t age[kMaxVoices] = {};     // each voice's ageing rank (0..15)
     uint32_t rng[kMaxVoices];    // each voice's random source (drift knots)
     alignas(16) uint32_t nrng[kMaxVoices];  // and its noise generator's (xorshift, never 0)
     uint32_t n = 0;              // voices 0..n-1 are live

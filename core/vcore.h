@@ -185,6 +185,7 @@ private:
     uint8_t nheld_[kMaxSounds] = {};
     bool mono_[kMaxSounds] = {};  // each sound's mono/poly now: its patch's, or its boxes' at the latest note-on (va-coverage F)
     int8_t altPan_[kMaxSounds] = {1, 1, 1, 1, 1, 1, 1, 1};  // alternate pan sign (+1 / -1), flips on every note-on
+    uint8_t ageIdx_[kMaxSounds] = {};                        // per-sound voice counter for the 16-voice ageing cycle
     void sources_(uint32_t sound, int channel, float* src) const;  // a sound's box sources now (the channel's controllers, its panel)
     Slot slot_[kMaxVoices];
     Sound sound_[kMaxSounds];
