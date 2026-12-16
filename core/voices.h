@@ -41,14 +41,14 @@ struct Lfo {
 // Controller box destinations the core moves (an oscillator's own destination is one entry per oscillator).
 enum Dest : uint8_t { DPitchDepth1, DPitchDepth2, DOscLevel1, DOscLevel2, DCutoff, DFegDepth, DReso, DFegAttack, DFegDecay,
                       DFegRelease, DAmpAttack, DAmpDecay, DAmpRelease, DPitchDepth3, DCutoff2, DFegDepth2, DReso2,
-                      DPw1, DPw2, DLfoCutDepth, DLfoSpeed, DFreq1, DFreq2, DFreq3, DPorta, DPitch, DLfoAll, DAmpLfo, DUniDet, DUniSpread, DPan, DWave1, DWave2, DWave3, DMono, DSync1, DSync2, DSync3, DSyncEg1, DSyncEg2, DSyncEg3, DSyncLfo1, DSyncLfo2, DSyncLfo3, DFm1, DFm2, DNoise, DNoiseTone, DRing1, DRing2, DShaper1, DShaper2, DShaper3, kDests };  // DFreq, DPitch: cents, no patch parameter
+                      DPw1, DPw2, DLfoCutDepth, DLfoSpeed, DFreq1, DFreq2, DFreq3, DPorta, DPitch, DLfoAll, DAmpLfo, DUniDet, DUniSpread, DPan, DWave1, DWave2, DWave3, DMono, DSync1, DSync2, DSync3, DSyncEg1, DSyncEg2, DSyncEg3, DSyncLfo1, DSyncLfo2, DSyncLfo3, DFm1, DFm2, DNoise, DNoiseTone, DRing1, DRing2, DShaper1, DShaper2, DShaper3, DSat1, DSat2, DPwLfo1, DPwLfo2, kDests };  // DFreq, DPitch: cents, no patch parameter
 // Box sources: the reference's numbers 0-17 (0 pitch bend, 1 mod wheel, 2 aftertouch, 3-4 foot controllers, 5 foot switch,
 // 6 ribbon, 7 breath, 8-15 knobs 1-8, 16-17 switches 1-2); a channel keeps kSources values.
 constexpr int kSources = 18;
 // The reference's destination numbers the core takes.
 constexpr int kDestPitchDepth = 124, kDestOscLevel = 136, kDestFegAttack = 139, kDestFegDecay = 140, kDestFegRelease = 141,
-              kDestCutoff = 142, kDestFegDepth = 143, kDestReso = 145, kDestAmpAttack = 147, kDestAmpDecay = 148, kDestAmpRelease = 149,
-              kDestFreq = 123, kDestPw = 125, kDestLfoCutDepth = 144, kDestPitchLfoSpeed = 401, kDestWave = 122, kDestPorta = 52, kDestPitch = 54, kDestLfoAll = 119, kDestAmpLfo = 150, kDestUniDet = 375, kDestUniSpread = 376, kDestMono = 53, kDestPan = 118, kDestSync = 128, kDestSyncEg = 129, kDestSyncLfo = 130, kDestShaper = 131, kDestFm = 134, kDestRing = 135, kDestNoiseTone = 137, kDestNoise = 138;
+              kDestCutoff = 142, kDestFegDepth = 143, kDestReso = 145, kDestSat = 146, kDestAmpAttack = 147, kDestAmpDecay = 148, kDestAmpRelease = 149,
+              kDestFreq = 123, kDestPw = 125, kDestPwLfo = 127, kDestLfoCutDepth = 144, kDestPitchLfoSpeed = 401, kDestWave = 122, kDestPorta = 52, kDestPitch = 54, kDestLfoAll = 119, kDestAmpLfo = 150, kDestUniDet = 375, kDestUniSpread = 376, kDestMono = 53, kDestPan = 118, kDestSync = 128, kDestSyncEg = 129, kDestSyncLfo = 130, kDestShaper = 131, kDestFm = 134, kDestRing = 135, kDestNoiseTone = 137, kDestNoise = 138;
 struct DestDef { int16_t span, lo, hi; };
 extern const DestDef kDestDefs[kDests];
 // An oscillator's table set for a wave (raw 0-4); the pulse reads the square's set (width 0.5) or, any other width, the saw's twice.
@@ -70,7 +70,8 @@ constexpr int kHpN = 182;
 constexpr float kTopSemi = 173.2756f;
 constexpr int kFilterTypes = 9;  // thru, LPF24, LPF18, LPF12, LPF6, HPF24, HPF18, HPF12, HPF6 (the band-passes are not built)
 constexpr int kShaperN = 256;
-struct LawTables { float cutSemi[1024], hpGain[4][kHpN], pitchSemi[495], oscLevel[512], resGain[256], invTau[kTaus][256], lfoHz[416], portaRate[128], lfoAmp[256], panFar[65], fmIdx[256], ringMix[256], noiseLevel[512], noiseLow[128], noiseHigh[128], noiseCorner[128], waveShaper[kShaperN + 1]; };
+constexpr int kSatDrives = 33;  // 0-32
+struct LawTables { float cutSemi[1024], hpGain[4][kHpN], pitchSemi[495], oscLevel[512], resGain[256], invTau[kTaus][256], lfoHz[416], portaRate[128], lfoAmp[256], panFar[65], fmIdx[256], ringMix[256], noiseLevel[512], noiseLow[128], noiseHigh[128], noiseCorner[128], waveShaper[kShaperN + 1], satFiltGain[kSatDrives], satFiltA2[kSatDrives]; };
 const LawTables& lawTables();
 
 struct Kernel;  // core.cpp
@@ -131,10 +132,12 @@ struct Sound {
     float lfoCutPerStep = 0; // the same a step of its depth (a box moves the depth)
     float lfoAmp = 0;        // amplitude LFO: log2 gain = lfoAmp x value - |lfoAmp| (the top is the level; the sign inverts)
     float level = 0;        // linear: amplitude level law, filter out level, calibration (and the saturators' gain)
+    float levelBase = 0;    // linear: level without saturator gains (for live filter saturator drive modulation)
     // The saturators (laws.cpp): after the filters, y = x + (satC + satCa e) x^2 per sample (x the filters' output in the engine's units,
     // e the amplitude EG: the amplitude saturator acts after it), their gain in `level`; sat: any saturator acts.
     bool sat = false;
     float satC = 0, satCa = 0;
+    float satAmpA2 = 0, satAmpGain = 1;  // the amplitude saturator's own a2/kSatUnit and linear gain (fixed)
     float satK = 0;  // the x^2 term's DC is taken out (the reference's output carries none): a one-pole mean of it at 5 Hz, this a frame
     float gain = 1, panL = 0.70710678f, panR = 0.70710678f;  // the caller's level and pan
     // Pan modulation (laws.cpp, core.cpp): per-note random, alternate and key-scaling steps added to box 118 before one +-64 clamp.

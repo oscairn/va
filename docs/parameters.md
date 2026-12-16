@@ -17,7 +17,7 @@ it. New parameters go at the end.
 - Every parameter is automatable (`CLAP_PARAM_IS_AUTOMATABLE`). A stepped parameter also carries
   `CLAP_PARAM_IS_STEPPED` and takes whole numbers (`paramInfo`, `src/plugin.cpp`).
 - A parameter whose `destOf` is not -1 also carries `CLAP_PARAM_IS_MODULATABLE` (ids 14-37, 40-43,
-  45-66, 68-70): a `CLAP_EVENT_PARAM_MOD` adds raw steps to the destination together with its boxes.
+  45-66, 68-74): a `CLAP_EVENT_PARAM_MOD` adds raw steps to the destination together with its boxes.
 - The CLAP `module` string of every parameter is empty (`paramInfo` leaves it zeroed). The grouping a
   user sees comes from the `oscairn.ui` hints (`paramHint`), not from the parameter list.
 - A value event is clamped to the range and rounded for a stepped parameter (`clampParam`); a value
@@ -110,6 +110,10 @@ model. See [models.md](models.md).
 | 68 | Osc 1 Wave Shaper | none | 0 | 255 | 0 | no | raw steps of `Osc1OscillatorWaveShaper` | none | No | Controller box destination: oscillator 1's wave shaper (measured on sine and square; acts before the out level). |
 | 69 | Osc 2 Wave Shaper | none | 0 | 255 | 0 | no | raw steps of `Osc2OscillatorWaveShaper` | none | No | Controller box destination: oscillator 2's wave shaper. |
 | 70 | Osc 3 Wave Shaper | none | 0 | 255 | 0 | no | raw steps of `Osc3OscillatorWaveShaper` | none | No | Controller box destination: oscillator 3's wave shaper. |
+| 71 | Filter 1 Saturator Drive | none | 0 | 80 | 0 | no | raw steps of `Filter1FilterSaturatorDrive` | none | No | Controller box destination: filter 1's saturator drive (modeled 0-32; values above 32 clamp to 32 at runtime and are reported by coverage). |
+| 72 | Filter 2 Saturator Drive | none | 0 | 80 | 0 | no | raw steps of `Filter2FilterSaturatorDrive` | none | No | Controller box destination: filter 2's saturator drive (modeled 0-32; acts where filter 2 is not thru). |
+| 73 | Osc 1 Pulse Width LFO Depth | none | 1 | 255 | 128 | no | raw steps of `Osc1OscillatorPulseWidthLFODepth` | none | No | Controller box destination: oscillator 1's pulse width LFO depth (depth - 128 raw width steps at the oscillator LFO's peak). |
+| 74 | Osc 2 Pulse Width LFO Depth | none | 1 | 255 | 128 | no | raw steps of `Osc2OscillatorPulseWidthLFODepth` | none | No | Controller box destination: oscillator 2's pulse width LFO depth. |
 
 The knobs, the ribbon and the switches are what the reference's controller boxes read (box sources 8-15 = knobs 1-8). A change takes
 effect at the next control step of the core (at most 16 frames). Whatever the boxes add, the cutoff stops at the
