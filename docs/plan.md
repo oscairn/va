@@ -21,7 +21,7 @@ comparison with the reference: [acceptance.md](acceptance.md); cost: [cost.md](c
 | LFOs | pitch LFO (speed 0-320); the filter LFO shares its block; amplitude LFO with the sine | audio-rate LFO speeds; the amplitude LFO's other waves, phase, delay and fade in; the part LFO with any depth |
 | Level | amplitude level 56-511; amplitude LFO depth; level velocity sensitivity to 128 steps either way and at 192; level key follow | level velocity sensitivity past 128 steps (but 192); the velocity curve's depth and offset; part detune |
 | Modulation | 16 controller boxes, sources 0-3 and 6-17 (foot controller 2 and the foot switch as plugin parameters), the box destinations as modulatable parameters ([parameters.md](parameters.md)), among them the part's pitch, every LFO's speed, the amplitude LFO's depth, the unison detune and spread, mono/poly, the pan (a balance) the sync pitch with its EG and LFO depths, the FM and ring levels, the noise level and tone; knobs 1-8, ribbon and switches 1-2 as parameters | other box destinations (the saturator drive, the pulse width LFO depth; effect, send and arpeggio destinations are the host's); sequenced and envelope-following sources; unmeasured curves; Key Controller Sets |
-| Voices | mono and poly, key assign, portamento (switch, time, mode, time mode), pitch bend range, note shift, zone limits and transposes, polyphony limit | legato slope other than 0; part envelope and resonance offsets; key-on delay; pan modulation (random, alternate, scaling); micro tuning |
+| Voices | mono and poly, key assign, portamento (switch, time, mode, time mode), pitch bend range, note shift, zone limits and transposes, polyphony limit, pan modulation (random, alternate, scaling) | legato slope other than 0; part envelope and resonance offsets; key-on delay; micro tuning |
 | Modifier | wave folder only at its neutral depth | the wave folder |
 | Outputs | an output bus per sound (main or sound bus 1-8) | - |
 
@@ -54,9 +54,9 @@ parameter id.
 | `Ageing`: aging: no effect on the drift (0-200 at drift 0, 100-200 at drift 64 and 100); with a release under 100 it moves the voices' spread of release times, not built | 105 | 157 | yes | open |
 | `AmplitudeLevelKeyFollow`: amplitude key follow: no measured law | 105 | 152 | yes | done (0.11.5): measured at eight values over keys 24-108; played |
 | `FilterCutoffLFOWave`: filter LFO wave: only the sine verified on the filter LFO | 101 | 127 | yes | open |
-| `RandomPanDepth`: pan modulation: not built | 94 | 119 | yes | open |
+| `RandomPanDepth`: pan modulation: not built | 94 | 119 | yes | done |
 | `NoiseGeneratorOutLevel`: noise: out of scope | 88 | 145 | yes | done (after 0.11.8): measured (va-units-2026-12-14) and played |
-| `AlternatePanDepth`: pan modulation: not built | 83 | 104 | yes | open |
+| `AlternatePanDepth`: pan modulation: not built | 83 | 104 | yes | done |
 | `Osc1OscillatorFMLevel`: FM: out of scope | 79 | 133 | yes | done (after 0.11.8): measured (va-units-2026-12-14) and played |
 | `Osc1OscillatorSelfSyncEGDepth`: sync: out of scope | 72 | 97 | yes | done (after 0.11.8): measured (va-units-2026-12-14) and played |
 | `Osc1OscillatorPitchEGDepth`: pitch EG: not built | 68 | 103 | yes | open |
@@ -90,7 +90,7 @@ parameter id.
 | `Osc2OscillatorRingLevel`: ring: out of scope | 27 | 40 | yes | done (after 0.11.8): measured (va-units-2026-12-14) and played |
 | `PartKeyControllerSet3Switch`: key controller boxes: not built | 27 | 40 | yes | open |
 | `BoxN ControllerSetDestination`: controller box on filter 2's cutoff LFO depth: not measured | 27 | 38 | yes | open |
-| `ScalingPanDepth`: pan modulation: not built | 27 | 30 | yes | open |
+| `ScalingPanDepth`: pan modulation: not built | 27 | 30 | yes | done |
 | `Osc1OscillatorPulseWidthEGDepth`: pulse width EG: not built | 26 | 39 | yes | open |
 | `Filter1FilterSaturatorDrive`: filter 1's saturator with filter 2 a filter: the saturators run after both filters, so not built | 26 | 37 | yes | open |
 | `FilterCutoffLFOFadeInTime`: filter LFO fade-in: not measured on the filter LFO | 26 | 32 | yes | open |

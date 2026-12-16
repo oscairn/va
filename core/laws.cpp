@@ -695,6 +695,13 @@ void applyLaws(Sound& s, const Patch& q, double sr) {
     s.noiseGain = kNoiseGain;
     s.satK = float(1 - std::exp(-2 * kPi * 5 / sr));  // shortcut: the 5 Hz corner of the DC removal is not measured (only that no DC remains)
     s.level = float(std::pow(10.0, db / 20) * g);
+    // Pan modulation (va-pan-mod-2026-12-16): random (0-127), alternate (-63..+63, -64 as -63), scaling (-64..+64, +63 as +64).
+    s.panRand = uint8_t(q[RandomPanDepth]);
+    const int alt = q[AlternatePanDepth] - 64;
+    s.panAlt = int8_t(alt < -63 ? -63 : alt);
+    const int sc = q[ScalingPanDepth] - 64;
+    s.panScale = int8_t(sc == 63 ? 64 : sc);
+    s.panMod = s.panRand != 0 || s.panAlt != 0 || s.panScale != 0;
 }
 
 }  // namespace vcore

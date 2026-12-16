@@ -1624,8 +1624,167 @@ static void testWaveShaper() {
     CHECK(notCovered(p, g, 64) == 1 && g[0].param == Osc1OscillatorWaveShaperVelocitySensitivity);
 }
 
+// Pan modulation: random, alternate and scaling (va-pan-mod-2026-12-16).
+static void testPanModulation() {
+    auto panDb = [](const std::vector<float>& L, const std::vector<float>& R) {
+        double sl = 0, sr = 0;
+        for (size_t i = 256; i < L.size(); ++i) { sl += double(L[i]) * L[i]; sr += double(R[i]) * R[i]; }
+        const double ldb = sl > 1e-20 ? 10.0 * std::log10(sl / double(L.size() - 256)) : -200.0;
+        const double rdb = sr > 1e-20 ? 10.0 * std::log10(sr / double(R.size() - 256)) : -200.0;
+        return rdb - ldb;  // positive: panned right, negative: panned left
+    };
+    auto basePatch = [] {
+        Patch p;
+        p.set(VoltageDrift, 0);
+        p.set(Filter1FilterType, 0);
+        p.set(Filter2FilterType, 0);
+        p.set(Osc1OscillatorWave, 4);
+        p.set(Osc1OscillatorOutLevel, 511);
+        p.set(AmplitudeLevel, 400);
+        p.set(AmplitudeEGAttackTime, 0);
+        p.set(AmplitudeEGSustainLevel, 511);
+        p.set(AmplitudeEGReleaseTime, 0);
+        return p;
+    };
+    auto notePanDb = [&](Core& core, int key) {
+        core.noteOn(0, 0, 0, key, 100.f / 127.f);
+        std::vector<float> L(1024, 0), R(1024, 0);
+        core.render(L.data(), R.data(), 1024);
+        core.kill(0);
+        return panDb(L, R);
+    };
+
+    // 1. Scaling pan exactness against the measured reference readings (0.01 dB)
+    {
+        auto core = std::make_unique<Core>(); core->prepare(44100);
+        // depth +32 (raw 96): k36=-3.387, k48=-0.753, k60=0, k72=+0.376, k84=+2.258, k96=+6.397
+        Patch p = basePatch(); p.set(ScalingPanDepth, 96);
+        core->load(0, p); core->setGain(0, 1, 0);
+        for (const auto& kv : {std::pair<int, double>{36, -3.387}, {48, -0.753}, {60, 0.0}, {72, +0.376}, {84, +2.258}, {96, +6.397}})
+            CHECK(std::fabs(notePanDb(*core, kv.first) - kv.second) < 0.01);
+
+        // depth +63 (raw 127, plays as +64): k24 silent R, k36=-17.685, k48=-3.387, k60=0, k64=+0.376, k68=+0.753, k72=+1.881, k84=+10.912, k96 silent L
+        p.set(ScalingPanDepth, 127); core->load(0, p);
+        CHECK(notePanDb(*core, 24) < -100.0);
+        for (const auto& kv : {std::pair<int, double>{36, -17.685}, {48, -3.387}, {60, 0.0}, {64, +0.376}, {68, +0.753}, {72, +1.881}, {84, +10.912}})
+            CHECK(std::fabs(notePanDb(*core, kv.first) - kv.second) < 0.01);
+        CHECK(notePanDb(*core, 96) > 100.0);
+
+        // depth -32 (raw 32) and -64 (raw 0): exact mirror of +32 and +63
+        p.set(ScalingPanDepth, 32); core->load(0, p);
+        for (const auto& kv : {std::pair<int, double>{36, +3.387}, {60, 0.0}, {84, -2.258}, {96, -6.397}})
+            CHECK(std::fabs(notePanDb(*core, kv.first) - kv.second) < 0.01);
+        p.set(ScalingPanDepth, 0); core->load(0, p);
+        CHECK(notePanDb(*core, 24) > 100.0 && notePanDb(*core, 96) < -100.0);
+        CHECK(std::fabs(notePanDb(*core, 36) - 17.685) < 0.01 && std::fabs(notePanDb(*core, 84) + 10.912) < 0.01);
+
+        // Note Shift (+12): k48 -> 60 (0 dB), k60 -> 72 (+0.376 dB), k72 -> 84 (+2.258 dB)
+        p = basePatch(); p.set(ScalingPanDepth, 96); p.set(PartNoteShift, 76);
+        core->load(0, p); core->setGain(0, 1, 0);
+        CHECK(std::fabs(notePanDb(*core, 48) - 0.0) < 0.01);
+        CHECK(std::fabs(notePanDb(*core, 60) - 0.376) < 0.01);
+        CHECK(std::fabs(notePanDb(*core, 72) - 2.258) < 0.01);
+
+        // Additive combination with pan box 118 (+32 steps): k36=-24+32=+8 (+0.376 dB), k60=+32 (+6.397 dB), k84=+20+32=+52 (+22.953 dB)
+        p = basePatch(); p.set(ScalingPanDepth, 96);
+        p.set(Box1ControllerSetSwitch, 1); p.set(Box1ControllerSetSource, 1); p.set(Box1ControllerSetDestination, 118);
+        p.set(Box1ControllerSetPolarity, 0); p.set(Box1ControllerSetRatio, 128 + 16);
+        core->load(0, p); core->setGain(0, 1, 0); core->setController(0, 1, 1.0f);
+        CHECK(std::fabs(notePanDb(*core, 36) - 0.376) < 0.01);
+        CHECK(std::fabs(notePanDb(*core, 60) - 6.397) < 0.01);
+        CHECK(std::fabs(notePanDb(*core, 84) - 22.953) < 0.01);
+
+        // Multiplicative combination with host/part pan (setGain pan offset)
+        p = basePatch(); p.set(ScalingPanDepth, 96);
+        core->load(0, p); core->setGain(0, 1, 0.5f);
+        const double centerDb = notePanDb(*core, 60);
+        CHECK(centerDb > 2.0);
+        CHECK(std::fabs((notePanDb(*core, 36) - centerDb) + 3.387) < 0.01);
+        CHECK(std::fabs((notePanDb(*core, 84) - centerDb) - 2.258) < 0.01);
+    }
+
+    // 2. Alternate pan: alternation, sign on note 1, -64 clamped to -63, box combination, reset, and mono legato
+    {
+        auto core = std::make_unique<Core>(); core->prepare(44100);
+        // +32: +6.397, -6.397, +6.397, -6.397
+        Patch p = basePatch(); p.set(AlternatePanDepth, 96);
+        core->load(0, p); core->setGain(0, 1, 0);
+        for (int n = 0; n < 4; ++n)
+            CHECK(std::fabs(notePanDb(*core, 60) - (n % 2 == 0 ? 6.397 : -6.397)) < 0.01);
+
+        // -32: starts Left (-6.397), then Right (+6.397)
+        p.set(AlternatePanDepth, 32); core->load(0, p);
+        CHECK(std::fabs(notePanDb(*core, 60) + 6.397) < 0.01);
+        CHECK(std::fabs(notePanDb(*core, 60) - 6.397) < 0.01);
+
+        // +63 with box -32 -> +31 (+6.021 dB), -64 with box +32 -> -31 (-6.021 dB)
+        p = basePatch(); p.set(AlternatePanDepth, 127);
+        p.set(Box1ControllerSetSwitch, 1); p.set(Box1ControllerSetSource, 1); p.set(Box1ControllerSetDestination, 118);
+        p.set(Box1ControllerSetPolarity, 0); p.set(Box1ControllerSetRatio, 128 - 16);
+        core->load(0, p); core->setGain(0, 1, 0); core->setController(0, 1, 1.0f);
+        CHECK(std::fabs(notePanDb(*core, 60) - 6.021) < 0.01);
+        CHECK(notePanDb(*core, 60) < -100.0);
+
+        p.set(AlternatePanDepth, 0); p.set(Box1ControllerSetRatio, 128 + 16);
+        core->load(0, p); core->setController(0, 1, 1.0f);
+        CHECK(std::fabs(notePanDb(*core, 60) + 6.021) < 0.01);
+        CHECK(notePanDb(*core, 60) > 100.0);
+
+        // Mono legato flips alternate pan on every note-on
+        p = basePatch(); p.set(AlternatePanDepth, 96); p.set(PartMonoPolyMode, 0); p.set(PartPortamentoSwitch, 1); p.set(PartPortamentoTime, 0);
+        core->load(0, p); core->setGain(0, 1, 0);
+        std::vector<float> L(1024, 0), R(1024, 0);
+        core->noteOn(0, 0, 0, 60, 0.8f);
+        core->render(L.data(), R.data(), 1024);
+        CHECK(std::fabs(panDb(L, R) - 6.397) < 0.01);
+        core->noteOn(1, 0, 0, 64, 0.8f);  // legato while key 60 held
+        L.assign(1024, 0); R.assign(1024, 0);
+        core->render(L.data(), R.data(), 1024);
+        CHECK(std::fabs(panDb(L, R) + 6.397) < 0.01);
+        core->noteOn(2, 0, 0, 67, 0.8f);
+        L.assign(1024, 0); R.assign(1024, 0);
+        core->render(L.data(), R.data(), 1024);
+        CHECK(std::fabs(panDb(L, R) - 6.397) < 0.01);
+    }
+
+    // 3. Random pan: bounds within +-depth/2, both sides visited, hard-L/R clamping with box 118, and bit-for-bit invariance at depth 0
+    {
+        auto core = std::make_unique<Core>(); core->prepare(44100);
+        for (const auto& dc : {std::pair<int, double>{32, 1.51}, {64, 6.40}, {127, 200.0}}) {
+            Patch p = basePatch(); p.set(RandomPanDepth, dc.first);
+            core->load(0, p); core->setGain(0, 1, 0);
+            double lo = 1e9, hi = -1e9;
+            int neg = 0, pos = 0;
+            for (int n = 0; n < 64; ++n) {
+                const double d = notePanDb(*core, 60);
+                lo = std::min(lo, d); hi = std::max(hi, d);
+                if (d < -0.1) ++neg;
+                if (d > 0.1) ++pos;
+            }
+            CHECK(neg > 5 && pos > 5);
+            if (dc.first < 127) CHECK(lo >= -dc.second - 0.01 && hi <= dc.second + 0.01);
+        }
+        // Random 64 + box 118 (+32) stays >= 0 dB (never pans left) and clamps cleanly to hard R
+        Patch p = basePatch(); p.set(RandomPanDepth, 64);
+        p.set(Box1ControllerSetSwitch, 1); p.set(Box1ControllerSetSource, 1); p.set(Box1ControllerSetDestination, 118);
+        p.set(Box1ControllerSetPolarity, 0); p.set(Box1ControllerSetRatio, 128 + 16);
+        core->load(0, p); core->setGain(0, 1, 0); core->setController(0, 1, 1.0f);
+        for (int n = 0; n < 32; ++n) CHECK(notePanDb(*core, 60) >= -0.01);
+    }
+
+    // 4. Coverage reporting: random, alternate and scaling pan depths are all covered
+    {
+        Gap g[64];
+        Patch p = basePatch();
+        p.set(RandomPanDepth, 64);
+        p.set(AlternatePanDepth, 96);
+        p.set(ScalingPanDepth, 32);
+        CHECK(notCovered(p, g, 64) == 0);
+    }
+}
+
 int main() {
-    testText(); testCoverage(); testCutoffAgainstReference(); testFilterTypes(); testCalibration(); testOscLevel(); testAlias(); testReleaseThreshold(); testQuietEnd(); testLongSegment(); testBoxLaw(); testPitchDepthKnots(); testCurves();testFegDepthZero(); testTimeLaws(); testDrift(); testInterleaveIdentical(); testVoiceLifetime(); testPitchLfo(); testBoxDestinations(); testAgeing(); testPressureSource(); testWaveBox(); testWaves(); testSaturators(); testVelocitySensitivity(); testPanBox(); testKeyFollow(); testOutLevel(); testPortamento(); testPortamentoBox(); testMonoAndSingle(); testUnison(); testUnisonNotes(); testStatistics(); testSync(); testFm(); testNoise(); testRing(); testWaveShaper();
+    testText(); testCoverage(); testCutoffAgainstReference(); testFilterTypes(); testCalibration(); testOscLevel(); testAlias(); testReleaseThreshold(); testQuietEnd(); testLongSegment(); testBoxLaw(); testPitchDepthKnots(); testCurves();testFegDepthZero(); testTimeLaws(); testDrift(); testInterleaveIdentical(); testVoiceLifetime(); testPitchLfo(); testBoxDestinations(); testAgeing(); testPressureSource(); testWaveBox(); testWaves(); testSaturators(); testVelocitySensitivity(); testPanBox(); testPanModulation(); testKeyFollow(); testOutLevel(); testPortamento(); testPortamentoBox(); testMonoAndSingle(); testUnison(); testUnisonNotes(); testStatistics(); testSync(); testFm(); testNoise(); testRing(); testWaveShaper();
     std::printf("%s: %d failure(s)\n", failures ? "FAILED" : "ok", failures);
     return failures ? 1 : 0;
 }

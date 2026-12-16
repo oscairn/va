@@ -9,9 +9,9 @@ fitted tables (`core/laws.inc`). Acceptance against the reference: `docs/accepta
 
 | parameter | raw range | implemented | law (where measured, fit) | verified |
 |---|---|---|---|---|
-| `RandomPanDepth` | 0-127 | no | - | - |
-| `AlternatePanDepth` | 0-127 | no | - | - |
-| `ScalingPanDepth` | 0-127 | no | - | - |
+| `RandomPanDepth` | 0-127 | yes | uniform integer pan steps within +-depth/2 per note-on from the sound's random source (drawn only when depth > 0); sums with alternate pan, scaling pan and controller box 118 within +-64 before the measured pan balance table (`panFar`, near side 1, far side silent from 63; host/part pan multiplies on top); measured 2026-12-16 (va-pan-mod-2026-12-16: depths 32 / 64 / 127 and depth 64 with box 118 +32; the reference's slight left lean and narrower spread at 127 are not modelled) | tests/core `testPanModulation`: bounds, spread and clamping with box 118 |
+| `AlternatePanDepth` | 0-127 | yes | raw - 64 steps (-64 clamped to -63, symmetric with +63); the first note after load or reset takes the parameter's sign (+ right, - left) and every note-on flips sign (including mono legato), shared across unison copies of a note; sums with scaling pan, random pan and box 118 within +-64 before `panFar`; measured 2026-12-16 (va-pan-mod-2026-12-16: depths +16 / +32 / +63 / -32 / -64, mono legato, and combinations with scaling pan and box 118, every reading within 0.001 dB) | tests/core `testPanModulation`: exact within 0.01 dB |
+| `ScalingPanDepth` | 0-127 | yes | `trunc(d * n(k) / 32)` pan steps where `d = raw - 64` (+63 as +64), `k` is the shifted key (note shift and zone offsets applied), and `n(k)` is `k - 60` for `k <= 60`, `0` at `60-61`, `((k - 60) * 3 + 1) / 4` for `62-75`, and `k - 64` for `k >= 76`; sums with alternate pan, random pan and box 118 within +-64 before `panFar`; measured 2026-12-16 (va-pan-mod-2026-12-16: depths +16 / +32 / +63 / -32 / -64 across keys 24-108, note shift +12, part pan, and box 118 +32; 100 of 102 readings within 0.001 dB, key 24 at +-32 1 step / 0.38 dB under the reference) | tests/core `testPanModulation`: exact within 0.01 dB |
 | `KeyOnDelayTimeLength` | 0-127 | no | - | - |
 | `KeyOnDelayTempoSyncSwitch` | 0-1 | no | - | - |
 | `KeyOnDelayNoteLength` | 5-21 | no | - | - |

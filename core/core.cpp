@@ -24,6 +24,8 @@ struct Ctl {  // one sound's constants for one control step of n frames
     float lfoRate[5];                         // the pitch, filter, amplitude and oscillators 1-2's LFO speeds (cycles a frame)
     float lfoAmp;                             // the amplitude LFO's depth (Sound::lfoAmp)
     float balL, balR;                         // the pan box's balance (1 at the center)
+    int panBox;                               // the pan box's raw steps (-64..64)
+    const float* panFar;                      // LawTables::panFar (65 entries)
     float uniDet[4], uniL[4], uniR[4];        // each unison copy's detune (semitones) and level left and right, at the detune and spread now
     const float* tab[3]; float stride[3];     // each oscillator's table set and level stride (a box may change its wave)
     float portaRate;                          // the glide's rate (semitones a frame; time modes 0 and 2)
@@ -524,8 +526,22 @@ VC_INLINE void controlBody(const Lane& l, const Sound& s, const Ctl& c) {
     l.set(FADE, fade);
     vf g = l(AENV) * l(VOL) * l(VELG) * fade * splat(s.level * s.gain) * fg;
     if (s.plan.lfo[2]) g = g * exp2v(lamp);
-    l.ramp(GL, DGL, g * splat(s.panL * c.balL) * load(ul), vm{}, rn);  // a unison copy's level and place in the spread (1: one voice)
-    l.ramp(GR, DGR, g * splat(s.panR * c.balR) * load(ur), vm{}, rn);
+    if (s.panMod) {
+        alignas(16) float bl[W], br[W];
+        const float* pf = c.panFar;
+        for (int i = 0; i < W; ++i) {
+            int st = int(l.p->f[PANM][l.o + i]) + c.panBox;
+            st = st < -64 ? -64 : st > 64 ? 64 : st;
+            const int a = st < 0 ? -st : st;
+            bl[i] = st > 0 ? pf[a] : 1.f;
+            br[i] = st < 0 ? pf[a] : 1.f;
+        }
+        l.ramp(GL, DGL, g * splat(s.panL) * load(bl) * load(ul), vm{}, rn);
+        l.ramp(GR, DGR, g * splat(s.panR) * load(br) * load(ur), vm{}, rn);
+    } else {
+        l.ramp(GL, DGL, g * splat(s.panL * c.balL) * load(ul), vm{}, rn);  // a unison copy's level and place in the spread (1: one voice)
+        l.ramp(GR, DGR, g * splat(s.panR * c.balR) * load(ur), vm{}, rn);
+    }
     if (s.sat) l.set(SATC, fma(splat(s.satCa), l(AENV), splat(s.satC)) * fg);  // the x^2 term on the buffer (the filters' gain and the EG come later)
     l.set(FRESH, splat(0.f));
 }
@@ -744,6 +760,7 @@ void Core::install(uint32_t i, const Sound& in) {
     live_[i] = m;
     requiet_[i] = true;
     rng_[i] = kSeed;  // a loaded sound draws as a fresh instance's does, whatever it played before
+    altPan_[i] = 1;
 }
 
 // A 7-bit controller value v (0..127) as a box source (va-round5 C1: the mod wheel through a cutoff box lands on the static cutoff of
@@ -848,6 +865,25 @@ void Core::noteOn(uint32_t v, uint32_t si, int ch, int key, float vel) {
     const float from = pitchNow_(si);
     const int vi = int(vel * 127.f + 0.5f) < 0 ? 0 : int(vel * 127.f + 0.5f) > 127 ? 127 : int(vel * 127.f + 0.5f);
     const int kc = key < 0 ? 0 : key > 127 ? 127 : key;
+    // Per-note pan modulation (va-pan-mod-2026-12-16): alternate (flips every note-on, mono legato included),
+    // key scaling (shifted key: k - 60 below 60, 0 at 60-61, ((k - 60) * 3 + 1) / 4 for 62-75, k - 64 from 76),
+    // and random (uniform within +-depth/2 steps, drawn only when depth > 0).
+    int panSteps = 0;
+    if (s.panMod) {
+        if (s.panAlt) { panSteps += altPan_[si] * s.panAlt; altPan_[si] = int8_t(-altPan_[si]); }
+        if (s.panScale) {
+            const int sk = int(k >= 0.f ? k + 0.5f : k - 0.5f);
+            const int n = sk <= 60 ? sk - 60 : sk >= 76 ? sk - 64 : sk == 61 ? 0 : ((sk - 60) * 3 + 1) / 4;
+            panSteps += (int(s.panScale) * n) / 32;
+        }
+        if (s.panRand) {
+            uint32_t& rng = rng_[si];
+            rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+            const float u = float(rng >> 8) * (2.f / 16777216.f) - 1.f;
+            const float r = u * float(s.panRand) * 0.5f;
+            panSteps += int(r >= 0.f ? r + 0.5f : r - 0.5f);
+        }
+    }
     if (take >= 0) {
         const uint32_t u = p.voice[take];
         const bool uHeld = monoNow ? nheld_[si] && held_[si][nheld_[si] - 1].voice == u : p.f[ASTG][take] < kStageRelease;
@@ -856,7 +892,7 @@ void Core::noteOn(uint32_t v, uint32_t si, int ch, int key, float vel) {
         for (uint32_t i = 0; i < p.n; ++i) {
             if (p.voice[i] != u) continue;
             p.voice[i] = uint8_t(v); p.channel[i] = uint8_t(ch & 15);
-            p.f[KEY][i] = k; p.f[GOFF][i] = 0;
+            p.f[KEY][i] = k; p.f[GOFF][i] = 0; p.f[PANM][i] = float(panSteps);
             if (!(monoNow && s.porta && keyHeld)) { retrigger_(si, i); p.f[VELG][i] = s.velAmp[vi] * s.keyAmp[kc]; p.f[MDL][i] = float(s.model); }  // legato only in mono with portamento, a key held (it keeps its level)
             if (s.porta && (s.portaFull || keyHeld)) glide_(si, i, from);
         }
@@ -875,6 +911,7 @@ void Core::noteOn(uint32_t v, uint32_t si, int ch, int key, float vel) {
             const uint32_t i = p.n++;
             clearPos(p, i);
             p.f[MDL][i] = float(s.model);
+            p.f[PANM][i] = float(panSteps);
             p.voice[i] = uint8_t(v); p.channel[i] = uint8_t(ch & 15);
             p.f[KEY][i] = float(key) + s.keyOffset;
             p.f[UC][i] = float(c);
@@ -1030,7 +1067,7 @@ void Core::reset() {
     for (uint32_t si = 0; si < kMaxSounds; ++si) { pool_[si].n = 0; for (uint32_t i = 0; i < kMaxVoices; ++i) clearPos(pool_[si], i); }
     for (auto& s : slot_) s = Slot{};
     for (auto& b : bend_) b = 0;
-    for (uint32_t si = 0; si < kMaxSounds; ++si) { nheld_[si] = 0; lastVoice_[si] = -1; lastKey_[si] = 0; }
+    for (uint32_t si = 0; si < kMaxSounds; ++si) { nheld_[si] = 0; lastVoice_[si] = -1; lastKey_[si] = 0; altPan_[si] = 1; }
     for (int ch = 0; ch < 16; ++ch) resetControllers(ch);
     seed(kSeed);  // as a fresh instance
 }
@@ -1092,6 +1129,9 @@ void Core::render(float* const* L, float* const* R, uint32_t frames, uint32_t on
         auto uni = [&](int det, int sp) { for (int k = 0; k < 4; ++k) { c.uniDet[k] = s.uniMul[k] * float(det); c.uniL[k] = s.uniGain[sp][0][k]; c.uniR[k] = s.uniGain[sp][1][k]; } };
         uni(s.stored[DUniDet], s.stored[DUniSpread]);
         c.balL = c.balR = 1;
+        c.panBox = 0;
+        const LawTables& lt = lawTables();
+        c.panFar = lt.panFar;
         auto syncAt = [&](const int16_t* v) {
             for (int o = 0; o < 3; ++o) { c.sync[o] = v[DSync1 + o]; c.syncEg[o] = float(v[DSyncEg1 + o] - 256) * s.syncEgStep; c.syncLfo[o] = float(v[DSyncLfo1 + o] - 256) * s.syncLfoStep; }
         };
@@ -1099,7 +1139,6 @@ void Core::render(float* const* L, float* const* R, uint32_t frames, uint32_t on
         if (sy) syncAt(s.stored);
         const bool sh = s.plan.shaper[0] || s.plan.shaper[1] || s.plan.shaper[2];
         if (sh) for (int o = 0; o < 3; ++o) c.shaper[o] = float(s.stored[DShaper1 + o]);
-        const LawTables& lt = lawTables();
         if (s.plan.mod3) for (int o = 0; o < 2; ++o) { c.fm[o] = lt.fmIdx[s.stored[DFm1 + o]]; c.ring[o] = lt.ringMix[s.stored[DRing1 + o]]; }
         auto noiseAt = [&](int level, int tone) {  // the tone's corner to a one-pole coefficient at this rate (control rate: no libm)
             c.noiseAmp = lt.noiseLevel[level] * s.noiseGain; c.noiseLow = lt.noiseLow[tone]; c.noiseHigh = lt.noiseHigh[tone];
@@ -1132,6 +1171,7 @@ void Core::render(float* const* L, float* const* R, uint32_t frames, uint32_t on
             if (sh) for (int o = 0; o < 3; ++o) c.shaper[o] = float(raw[DShaper1 + o]);
             if (s.plan.mod3) for (int o = 0; o < 2; ++o) { c.fm[o] = t.fmIdx[raw[DFm1 + o]]; c.ring[o] = t.ringMix[raw[DRing1 + o]]; }
             if (s.plan.noise && (raw[DNoise] != s.stored[DNoise] || raw[DNoiseTone] != s.stored[DNoiseTone])) noiseAt(raw[DNoise], raw[DNoiseTone]);
+            c.panBox = raw[DPan];
             if (raw[DPan]) { const int a = raw[DPan] < 0 ? -raw[DPan] : raw[DPan]; (raw[DPan] > 0 ? c.balL : c.balR) = t.panFar[a]; }
             if (raw[DUniDet] != s.stored[DUniDet] || raw[DUniSpread] != s.stored[DUniSpread]) uni(raw[DUniDet], raw[DUniSpread]);
             if (raw[DPorta] != s.stored[DPorta]) c.portaRate = t.portaRate[raw[DPorta]] * float(1 / sr_);
