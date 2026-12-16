@@ -336,8 +336,6 @@ uint32_t notCovered(const Patch& q, Gap* out, uint32_t cap) {
     if (t1 && r.lo[DFegRelease] < 55) g.add(FilterCutoffEGReleaseTime, "release (with its boxes): law measured 55-255");
     g.need(q, FilterCutoffEGTimeVelocitySensitivity, 256, 256, "EG time velocity sensitivity: no measured law");
     g.need(q, AmplitudeLevel, 56, 511, "amplitude level: law measured 56-511");
-    if (std::abs(q[AmplitudeLevelVelocitySensitivity] - 256) > 128 && std::abs(q[AmplitudeLevelVelocitySensitivity] - 256) != 192)
-        g.add(AmplitudeLevelVelocitySensitivity, "velocity sensitivity: law measured to 128 steps either way and at 192");
     // LFOs: speeds above 320 (108 Hz) are audio rate, which the control-rate LFO does not reproduce
     const PlanDesc d = describe(q);
     if (d.pitchEg) {
@@ -380,8 +378,6 @@ uint32_t notCovered(const Patch& q, Gap* out, uint32_t cap) {
         if (r.moved[DPorta] && (q[PartPortamentoTimeMode] & 1)) g.add(PartPortamentoTime, "controller box on the portamento time in time modes 1 and 3: not built");
         g.need(q, PartLegatoSlope, 0, 0, "legato slope: measured at 0 only");
     }
-    g.need(q, PartVelocitySensitivityDepth, 64, 64, "velocity curve: measured only at depth 64");
-    g.need(q, PartVelocitySensitivityOffset, 64, 64, "velocity curve: measured only at offset 64");
     g.need(q, PartVolume, 100, 100, "part volume: measured only at 100");
     g.need(q, PartPan, 64, 64, "part pan: measured only at centre");
     g.need(q, PartFEGDepth, 56, 80, "part FEG depth offset: law measured 56-80");

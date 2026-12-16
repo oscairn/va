@@ -232,50 +232,57 @@ double filterFc(int c) {  // log-frequency between the knots
 int satIndex(int drive) { return drive >= 0 && drive < kSatDrives ? drive : -1; }
 double cutoffHz(int raw) { return filterFc(std::max(0, std::min(1023, raw))); }
 namespace {
-// Amplitude level velocity sensitivity (va-coverage-2026-11-22 G: a sine at key 60, 12 velocities at each of 14 sensitivities; the same
-// dB at amplitude levels 200, 400 and 511): the gain is the amplitude level law's at x = 511 - c u against its value at 511, u = 127 -
-// velocity for a positive sensitivity s (raw - 256), the velocity for a negative one: velocity 127 (positive) or 0 (negative) is the
-// level. c by |s|, fitted per sensitivity (each within 0.10 dB of its readings down to 40 dB under the level; s / 32 to 128, 8 at 192).
-// Under the level law's 56 this group's own readings: x 35 / 31 -> -49.07 / -51.22 dB; at 3 and under silent; linear gain between 3 and 31
-// (not measured). Coverage: |s| to 128 and 192.
-constexpr float kVelSensX[] = {0, 8, 16, 32, 64, 96, 128, 192};
-constexpr float kVelSensPos[] = {0, 0.2505f, 0.5015f, 1.012f, 2.0135f, 3.02f, 4.0305f, 8.102f};
-constexpr float kVelSensNeg[] = {0, 0.25f, 0.5005f, 1.0f, 2.007f, 3.012f, 4.017f, 7.9885f};  // 8, 32, 96: between the measured 16, 64, 128
-constexpr float kVelLowX[] = {31, 35, 56}, kVelLowDb[] = {-51.22f, -49.07f, -39.3058f};  // 56: the level law's lowest knot
-void ampVelocityLaw(Sound& s, int sens) {
-    const Law c{kVelSensX, sens > 0 ? kVelSensPos : kVelSensNeg, 8, 0, 192};
-    const double top = at(kAmpLevel, 511), k = at(c, float(std::abs(sens)));
+// Part velocity curve (va-vkm-2026-12-16: 16 depth/offset combinations x 9 velocities, 0.026 dB RMS, max 0.092 dB;
+// verified on both amplitude and filter cutoff velocity sensitivities): transforms incoming MIDI velocity v (0..127)
+// before all velocity sensitivities: v' = clamp(v * depth / 64 + (offset - 64) * 2, 0, 127).
+double velCurve(int v, int depth, int offset) {
+    return std::max(0.0, std::min(127.0, v * (depth / 64.0) + (offset - 64) * 2.0));
+}
+
+// Amplitude level velocity sensitivity (va-coverage-2026-11-22 G; extended to 1..511 in va-vkm-2026-12-16): the gain
+// is the amplitude level law's at x = 511 - c u against its value at 511, where u = 127 - v' for a positive sensitivity
+// s (raw - 256), or v' for a negative one (v' after PartVelocitySensitivityDepth/Offset). Slope c by |s|: for |s| <= 128,
+// c = (|s| / 32) * scale; for |s| > 128, c = (512 / (256 - |s|)) * scale, with scale = 128/127 for s > 0 and 1 for s < 0
+// (288 readings across +128..+255 and -144..-255 down to -40 dB: 0.097 dB RMS; under the level law's 56, (x / 511)^2).
+void ampVelocityLaw(Sound& s, int sens, int depth, int offset) {
+    const double top = at(kAmpLevel, 511);
+    const int a = std::abs(sens);
+    const double scale = sens > 0 ? 128.0 / 127.0 : 1.0;
+    const double k = a == 0 ? 0.0 : (a <= 128 ? a / 32.0 : 512.0 / (256.0 - a)) * scale;
     for (int v = 0; v < 128; ++v) {
-        const double x = 511 - k * (sens > 0 ? 127 - v : sens < 0 ? v : 0);
+        const double ve = velCurve(v, depth, offset);
+        const double u = sens > 0 ? 127.0 - ve : sens < 0 ? ve : 0.0;
+        const double x = 511.0 - k * u;
         double g;
-        if (x >= 56) g = std::pow(10.0, (at(kAmpLevel, float(x)) - top) / 20);
-        else if (x >= 31) g = std::pow(10.0, (at(Law{kVelLowX, kVelLowDb, 3, 31, 56}, float(x)) - top) / 20);
-        else if (x > 3) g = std::pow(10.0, (kVelLowDb[0] - top) / 20) * (x - 3) / 28;
-        else g = 0;
+        if (x >= 56.0) g = std::pow(10.0, (at(kAmpLevel, float(x)) - top) / 20.0);
+        else if (x > 0.0) { const double r = x / 511.0; g = r * r; }
+        else g = 0.0;
         s.velAmp[v] = float(g);
     }
 }
 
-// Amplitude level key follow (va-coverage-2026-11-22 H: a sine at keys 24-108 at key follow 0, 8, 16, 32, 48, 64, 96, 127, amplitude level
-// 400, read against key follow 0 at each key): dB = -slope (key - 60), linear in the key (within 0.02 dB), the slope a knot table of the key
-// follow (dB a key); a raise stops at the amplitude level's top (511: +4.256 dB over 400 at every key follow that reaches it; measured at
-// level 400 only).
+// Amplitude level key follow (va-coverage-2026-11-22 H; ceiling verified across amplitude levels 128-511 and with
+// velocity sensitivity in va-vkm-2026-12-16): dB = -slope (key - 60), linear in the key (within 0.02 dB); the combined
+// velocity + key-follow gain stops at the amplitude level's top (511: ampHeadroom = level(511) / level(AmplitudeLevel)).
 constexpr float kKeyAmpX[] = {0, 8, 16, 32, 64, 96, 127}, kKeyAmpSlope[] = {0, 0.03129f, 0.06263f, 0.12538f, 0.2508f, 0.37617f, 0.5019f};
 void ampKeyLaw(Sound& s, int follow, int level) {
     const double slope = at(Law{kKeyAmpX, kKeyAmpSlope, 7, 0, 127}, float(follow)), top = at(kAmpLevel, 511) - at(kAmpLevel, float(level));
-    for (int k = 0; k < 128; ++k) s.keyAmp[k] = float(std::pow(10.0, std::min(top, -slope * (k - 60)) / 20));
+    s.ampHeadroom = float(std::pow(10.0, top / 20.0));
+    for (int k = 0; k < 128; ++k) s.keyAmp[k] = float(std::pow(10.0, (-slope * (k - 60)) / 20.0));
 }
 
-void velocityLaws(Sound& s, int f, int cut, int feg, int res) {
+void velocityLaws(Sound& s, int f, int cut, int feg, int res, int depth, int offset) {
     for (int v = 0; v < 128; ++v) {
-        const float vc = float(cut < 0 ? 128 - v : v), vf = float(feg < 0 ? 128 - v : v);
+        const double ve = velCurve(v, depth, offset);
+        const float vc = float(cut < 0 ? 128.0 - ve : ve), vf = float(feg < 0 ? 128.0 - ve : ve);
         const double c = std::abs(cut) * at(Law{kVelX, kVelCut, 5, 1, 127}, vc);
         s.velCut[f][v] = int16_t(std::max(-1000.0, std::min(1000.0, std::round(c * 8))));
         const double m = std::max(0.0, 1 + std::abs(feg) * double(at(Law{kVelFegX, kVelFeg, 3, 1, 127}, vf)));
         s.velFeg[f][v] = uint8_t(std::min(255.0, std::round(m * 128)));
         // resonance (F2: two velocities a sign): a positive sensitivity lowers it by up to half of it toward velocity 1, a negative one
         // toward velocity 127, linearly between (not measured between)
-        const double rr = res > 0 ? -res / 2.0 * (127 - v) / 126.0 : res < 0 ? res / 2.0 * (v - 1) / 126.0 : 0;
+        const double vr = std::max(1.0, std::min(127.0, ve));
+        const double rr = res > 0 ? -res / 2.0 * (127.0 - vr) / 126.0 : res < 0 ? res / 2.0 * (vr - 1.0) / 126.0 : 0;
         s.velRes[f][v] = int8_t(std::max(-127.0, std::min(0.0, std::round(rr))));
     }
 }
@@ -605,7 +612,7 @@ void applyLaws(Sound& s, const Patch& q, double sr) {
     s.lfoSpeed[0] = int16_t(q[FilterCutoffLFOSpeed]); s.lfoSpeed[1] = int16_t(q[AmplitudeLFOSpeed]);
     s.lfoSpeed[2] = int16_t(q[Osc1OscillatorLFOSpeed]); s.lfoSpeed[3] = int16_t(q[Osc2OscillatorLFOSpeed]);
     unisonLaws(s, q);
-    ampVelocityLaw(s, q[AmplitudeLevelVelocitySensitivity] - 256);
+    ampVelocityLaw(s, q[AmplitudeLevelVelocitySensitivity] - 256, q[PartVelocitySensitivityDepth], q[PartVelocitySensitivityOffset]);
     ampKeyLaw(s, q[AmplitudeLevelKeyFollow], q[AmplitudeLevel]);
     s.porta = q[PortamentoMaster] && q[PartPortamentoSwitch];
     s.portaFull = q[PartPortamentoMode] != 0;
@@ -641,7 +648,7 @@ void applyLaws(Sound& s, const Patch& q, double sr) {
         x.res = float(P(Filter1FilterResonance));
         x.keyFollow = kKeyFollowSemis[std::min(5, P(Filter1FilterCutoffKeyFollow))];
         velocityLaws(s, f, P(Filter1FilterCutoffVelocitySensitivity) - 256, P(Filter1FilterCutoffEGDepthVelocitySensitivity) - 256,
-                     P(Filter1FilterResonanceVelocitySensitivity) - 256);
+                     P(Filter1FilterResonanceVelocitySensitivity) - 256, q[PartVelocitySensitivityDepth], q[PartVelocitySensitivityOffset]);
     }
 
     // Envelopes: one-pole segments; sustain = level / 511, linear.
