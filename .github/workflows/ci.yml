@@ -67,6 +67,17 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure -C Release
 
+  # The instruction gate (docs/cost.md) on aarch64, as the device runs: callgrind on the core and the CLAP shell.
+  cost:
+    name: cost-gates
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends g++ valgrind
+      - name: Instruction gate
+        run: sh tools/cost/cg.sh "$PWD" "$RUNNER_TEMP/cost" check
+
   sanitizers:
     strategy:
       fail-fast: false
