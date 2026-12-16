@@ -1785,7 +1785,7 @@ static void testPanModulation() {
 
 static void testOscEg() {
     std::printf("testOscEg\n");
-    constexpr double sr = 44100.0, kPi = 3.14159265358979323846;
+    static constexpr double sr = 44100.0, kPi = 3.14159265358979323846;
     auto basePatch = [] {
         Patch p;
         p.set(VoltageDrift, 0);
