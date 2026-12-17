@@ -114,7 +114,7 @@ model. See [models.md](models.md).
 | 72 | Filter 2 Saturator Drive | none | 0 | 80 | 0 | no | raw steps of `Filter2FilterSaturatorDrive` | none | No | Controller box destination: filter 2's saturator drive (modeled 0-32; acts where filter 2 is not thru). |
 | 73 | Osc 1 Pulse Width LFO Depth | none | 1 | 255 | 128 | no | raw steps of `Osc1OscillatorPulseWidthLFODepth` | none | No | Controller box destination: oscillator 1's pulse width LFO depth (depth - 128 raw width steps at the oscillator LFO's peak). |
 | 74 | Osc 2 Pulse Width LFO Depth | none | 1 | 255 | 128 | no | raw steps of `Osc2OscillatorPulseWidthLFODepth` | none | No | Controller box destination: oscillator 2's pulse width LFO depth. |
-| 75 | Osc 3 Level | none | 0 | 511 | 0 | no | raw steps of `Osc3OscillatorOutLevel` | none | No | Controller box destination: oscillator 3's out level (the raw parameter's own default is 511, this parameter's is 0; an oscillator at level 0 with a box on its level enters the plan). |
+| 75 | Osc 3 Level | none | 0 | 511 | 511 | no | raw steps of `Osc3OscillatorOutLevel` | none | No | Controller box destination: oscillator 3's out level (matches the raw parameter's default of 511 so saved states from before 0.15.0 open with the new parameter at its default; an oscillator at level 0 with a box on its level enters the plan). |
 | 76 | Osc 3 Pulse Width | none | 0 | 255 | 128 | no | raw steps of `Osc3OscillatorPulseWidth` | none | No | Controller box destination: oscillator 3's pulse width (a moved width plays the pulse as two table reads). |
 | 77 | Filter 2 LFO Depth | none | 64 | 448 | 256 | no | raw steps of `Filter2FilterCutoffLFODepth` | none | No | Controller box destination: filter 2's cutoff LFO depth. |
 

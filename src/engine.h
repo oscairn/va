@@ -99,7 +99,7 @@ inline constexpr ParamInfo kParams[] = {
     {"Osc 1 Wave Shaper", "", 0, 255, 0, false}, {"Osc 2 Wave Shaper", "", 0, 255, 0, false}, {"Osc 3 Wave Shaper", "", 0, 255, 0, false},
     {"Filter 1 Saturator Drive", "", 0, 80, 0, false}, {"Filter 2 Saturator Drive", "", 0, 80, 0, false},
     {"Osc 1 Pulse Width LFO Depth", "", 1, 255, 128, false}, {"Osc 2 Pulse Width LFO Depth", "", 1, 255, 128, false},
-    {"Osc 3 Level", "", 0, 511, 0, false}, {"Osc 3 Pulse Width", "", 0, 255, 128, false}, {"Filter 2 LFO Depth", "", 64, 448, 256, false}};
+    {"Osc 3 Level", "", 0, 511, 511, false}, {"Osc 3 Pulse Width", "", 0, 255, 128, false}, {"Filter 2 LFO Depth", "", 64, 448, 256, false}};
 static_assert(sizeof kParams / sizeof kParams[0] == kParamCount, "one entry a parameter");
 
 // A float that can be copied (a Patch is copied) and read by one thread while another writes it.
