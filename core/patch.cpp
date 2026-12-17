@@ -349,16 +349,11 @@ uint32_t notCovered(const Patch& q, Gap* out, uint32_t cap) {
 
         // wave shaper (va-units-2026-12-14 U, W; all 5 waves built 2026-12-17):
         // saw, saw 2, triangle, sine use the 5th-order polynomial + quadratic soft-clipper; pulse (any width) is unaffected (0.0001 dB).
-        if (shActive) {
-            if (r.moved[DWave1 + n] || w != 2) {
-                if (n == 2 && shLfo != 128) g.add(Osc3OscillatorWaveShaperLFODepth, "oscillator 3's LFO: not built");
-                const PlanDesc pd = describe(q);
-                if (pd.sync[n] || (n < 2 && pd.fm[n])) g.add(osc(n, Osc1OscillatorWaveShaper), "wave shaper with sync or FM on the same oscillator: not modeled");
-            }
-        }
-        // FM (va-units-2026-12-14 V): built on oscillators 1-2; oscillator 3's FM level has no effect (measured at 128)
-        if (n < 2 && (q[osc(n, Osc1OscillatorFMLevel)] || r.moved[DFm1 + n]) && (q[osc(n, Osc1OscillatorSelfSyncPitch)] || describe(q).sync[n]))
-            g.add(osc(n, Osc1OscillatorFMLevel), "FM on a synced oscillator: measured, not modeled");
+        // Combined with sync (window applied before shaper) and FM/ring (verified 2026-12-17).
+        if (shActive && (r.moved[DWave1 + n] || w != 2) && n == 2 && shLfo != 128)
+            g.add(Osc3OscillatorWaveShaperLFODepth, "oscillator 3's LFO: not built");
+        // FM (va-units-2026-12-14 V, W): built on oscillators 1-2 including synced oscillators (PM on master phase before sync);
+        // oscillator 3's FM level has no effect (measured at 128).
         if (n == 2) g.need(q, Osc3OscillatorRingLevel, 0, 0, "oscillator 3's ring level: not measured");
         // oscillator pitch EG depth, self sync pitch, pulse width, wave shaper and ring level velocity sensitivities built (2026-12-17)
     }

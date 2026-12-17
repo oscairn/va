@@ -1803,7 +1803,7 @@ static void testStatistics() {
 
 // FM against the reference (va-units-2026-12-14 V: a sine carrier on oscillator 1 at key 60, oscillator 3 a sine at octave 4 and
 // +300 cents, 622.3 Hz, at out level 0): phase modulation by oscillator 3, the index from the first sidebands against the carrier (J1 /
-// J0); a saw modulator's sidebands 1-4 either side; a box (+16 from 64: 127). Coverage: FM is played; FM on a synced oscillator is not.
+// J0); a saw modulator's sidebands 1-4 either side; a box (+16 from 64: 127); FM combined with sync (PM on master phase before sync).
 static double besselJ(int n, double x) {
     double s = 0, t = std::pow(x / 2, n); for (int k = 1; k <= n; ++k) t /= k;
     for (int k = 0; k < 60; ++k) { s += t; t *= -(x / 2) * (x / 2) / ((k + 1) * (k + 1 + n)); }
@@ -1839,7 +1839,17 @@ static void testFm() {
     Patch p = plain(); p.set(Osc1OscillatorFMLevel, 100); p.set(Osc2OscillatorFMLevel, 200); p.set(Osc3OscillatorFMLevel, 50);
     CHECK(notCovered(p, g, 64) == 0 && describe(p).mod3 && describe(p).fm[0] && describe(p).fm[1]);
     p.set(Osc1OscillatorSelfSyncPitch, 40);
-    CHECK(notCovered(p, g, 64) == 1 && g[0].param == Osc1OscillatorFMLevel);
+    CHECK(notCovered(p, g, 64) == 0 && describe(p).sync[0] && describe(p).fm[0]);
+    // FM on a synced oscillator (key 48, Osc3 +1 oct +3 st = 311.13 Hz; PM on master phase before sync, va-units-2026-12-14 W X_s64_f128):
+    // sidebands around harmonics k = 1..4 scale as k * beta(128).
+    const double f0s = 440 * std::exp2((48 - 69) / 12.0) / 44100, fms = f0s * 2 * std::exp2(3 / 12.0);
+    renderSine((mod + "Osc1OscillatorSelfSyncPitch=64 Osc1OscillatorFMLevel=128").c_str(), 48, L, R, 44100);
+    static const double kSyncFmRef[4] = {-22.22, -16.28, -12.55, -9.82};  // (k*f0 +- fm) - k*f0, dB
+    for (int k = 1; k <= 4; ++k) {
+        const double c = dftDb(L, 22050, 22050, k * f0s);
+        const double sb = 0.5 * (dftDb(L, 22050, 22050, std::fabs(k * f0s - fms)) + dftDb(L, 22050, 22050, k * f0s + fms));
+        CHECK(std::fabs((sb - c) - kSyncFmRef[k - 1]) < 0.35);
+    }
 }
 
 // Noise against the reference (va-units-2026-12-14 U, V: oscillators off, filters thru, the reference's RMS over 0.8-2.2 s, the engine's over 3 s): the level law (256: -12.04 dB re
@@ -2000,11 +2010,16 @@ static void testWaveShaper() {
     CHECK(notCovered(p, g, 64) == 0 && describe(p).shaper[2]);
     p.set(Osc3OscillatorWaveShaperLFODepth, 160);
     CHECK(notCovered(p, g, 64) == 1 && g[0].param == Osc3OscillatorWaveShaperLFODepth);
-    // Sine shaper combined with sync or FM reported
+    // Shaper combined with sync or FM covered (va-units-2026-12-14 W X_s64_sh128, X_f128_sh128)
     p = plain(); p.set(Osc1OscillatorWave, 4); p.set(Osc1OscillatorWaveShaper, 128); p.set(Osc1OscillatorSelfSyncPitch, 64);
-    CHECK(notCovered(p, g, 64) == 1 && g[0].param == Osc1OscillatorWaveShaper);
+    CHECK(notCovered(p, g, 64) == 0 && describe(p).shaper[0] && describe(p).sync[0]);
+    const double f0w = 440 * std::exp2((48 - 69) / 12.0) / 44100;
+    renderSine("Osc1OscillatorSelfSyncPitch=64 Osc1OscillatorWaveShaper=128", 48, L, R, 44100);
+    const double h3w = dftDb(L, 22050, 22050, 3 * f0w);
+    static const double kSyncShRef[4] = {-13.83, -0.84, 0.00, -13.64};  // h1..h4 re h3 (X_s64_sh128)
+    for (int k = 1; k <= 4; ++k) CHECK(std::fabs((dftDb(L, 22050, 22050, k * f0w) - h3w) - kSyncShRef[k - 1]) < 0.35);
     p = plain(); p.set(Osc1OscillatorWave, 4); p.set(Osc1OscillatorWaveShaper, 128); p.set(Osc1OscillatorFMLevel, 64);
-    CHECK(notCovered(p, g, 64) == 1 && g[0].param == Osc1OscillatorWaveShaper);
+    CHECK(notCovered(p, g, 64) == 0 && describe(p).shaper[0] && describe(p).fm[0]);
     // Velocity sensitivity covered
     p = plain(); p.set(Osc1OscillatorWave, 4); p.set(Osc1OscillatorWaveShaperVelocitySensitivity, 300);
     CHECK(notCovered(p, g, 64) == 0 && describe(p).shaper[0]);
