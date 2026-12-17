@@ -391,14 +391,13 @@ uint32_t notCovered(const Patch& q, Gap* out, uint32_t cap) {
         if (f == 1) g.need(q, Filter2FilterCutoffLFODepth, 256, 256, "filter 2 LFO depth: not measured");
         if (!f && r.hi[DSat1] > 0 && q[Filter2FilterType] && !highPassAsGain(q))
             g.add(Filter1FilterSaturatorDrive, "filter 1's saturator with filter 2 a filter: the saturators run after both filters, so not built");
-        if (f) g.need(q, Filter2FilterOutLevel, 64, 64, "filter out level: no measured law");  // filter 1's: measured (laws.cpp)
         g.need(q, flt(f, Filter1FilterSaturatorDriveVelocitySensitivity), 256, 256, "saturator velocity sensitivity: not built");
         g.need(q, flt(f, Filter1FilterResonanceVelocitySensitivity), 256, 256, "resonance velocity sensitivity: measured at velocities 1 and 127 only");
     }
     g.need(q, ModifierWaveFolder, 0, 0, "wave folder: out of scope");
     // envelopes
     const int t1 = q[Filter1FilterType] || q[Filter2FilterType];
-    if (t1 && (r.lo[DFegDecay] < 100 || r.hi[DFegDecay] > 255)) g.add(FilterCutoffEGDecayTime, "decay (with its boxes): law measured 100-255");
+    if (t1 && (r.lo[DFegDecay] < 48 || r.hi[DFegDecay] > 255)) g.add(FilterCutoffEGDecayTime, "decay (with its boxes): law measured 48-255");
     if (t1 && r.lo[DFegRelease] < 55) g.add(FilterCutoffEGReleaseTime, "release (with its boxes): law measured 55-255");
     g.need(q, FilterCutoffEGTimeVelocitySensitivity, 256, 256, "EG time velocity sensitivity: no measured law");
     g.need(q, AmplitudeLevel, 56, 511, "amplitude level: law measured 56-511");
@@ -414,11 +413,9 @@ uint32_t notCovered(const Patch& q, Gap* out, uint32_t cap) {
         g.need(q, PitchLFODelayTime, 0, 96, "pitch LFO delay over 96: not measured (law extrapolated past 5.3 s)");
         if (q[PitchLFOFadeInTime] && q[PitchLFOFadeInTime] < 96) g.add(PitchLFOFadeInTime, "pitch LFO fade-in under 96: shorter than 76 ms, not resolved");
     }
-    if (d.lfo[1]) {  // depth verified 8-128 steps either way (va-round8 F, round 7 A3: within 0.83 % of the law); all 5 waves verified (va-flfo-waves-2026-12-16)
+    if (d.lfo[1]) {  // depth verified 8-128 steps either way (va-round8 F, round 7 A3); all 5 waves (va-flfo-waves-2026-12-16); delay 0-127 and fade-in 0-214 verified 2026-12-17
         g.need(q, Filter1FilterCutoffLFODepth, 256 - 128, 256 + 128, "filter LFO depth: verified up to 128 steps from 256");
         g.need(q, FilterCutoffLFOSpeed, 0, 320, "filter LFO speed over 320: audio rate, not built");
-        g.need(q, FilterCutoffLFODelayTime, 0, 0, "filter LFO delay: not measured on the filter LFO");
-        g.need(q, FilterCutoffLFOFadeInTime, 0, 0, "filter LFO fade-in: not measured on the filter LFO");
         if (r.moved[DLfoCutDepth] && (r.lo[DLfoCutDepth] < 128 || r.hi[DLfoCutDepth] > 384))
             g.add(Filter1FilterCutoffLFODepth, "filter LFO depth (with its boxes): verified up to 128 steps from 256");
     }
@@ -431,13 +428,10 @@ uint32_t notCovered(const Patch& q, Gap* out, uint32_t cap) {
     }
     if (d.lfo[2]) {
         g.need(q, AmplitudeLFOSpeed, 0, 320, "amplitude LFO speed over 320: audio rate, not built");
-        g.need(q, AmplitudeLFOWave, 3, 3, "amplitude LFO wave: only the sine's phase is measured");
         g.need(q, AmplitudeLFOPhase, 0, 0, "amplitude LFO phase: measured at 0 only");
         g.need(q, AmplitudeLFODelayTime, 0, 0, "amplitude LFO delay: not measured");
         g.need(q, AmplitudeLFOFadeInTime, 0, 0, "amplitude LFO fade-in: not measured");
     }
-    if (satIndex(q[AmplitudeSaturatorDrive]) < 0) g.add(AmplitudeSaturatorDrive, "saturator drive: built 0-32 (past it the gain moves with the level, not modeled)");
-    if (r.lo[DAmpDecay] < 100) g.add(AmplitudeEGDecayTime, "decay (with its boxes): law measured 100-255");
     g.need(q, AmplitudeEGTimeVelocitySensitivity, 256, 256, "EG time velocity sensitivity: no measured law");
     // part
     if (q[PortamentoMaster] && q[PartPortamentoSwitch]) {

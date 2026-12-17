@@ -624,9 +624,22 @@ static void testTimeLaws() {
         p.set(FilterCutoffEGReleaseTime, c.first); core->compile(s, p);
         CHECK(std::fabs(tau(s.feg.lr) / c.second - 1) < 0.1);
     }
-    Gap g[64]; Patch q = plain(); q.set(FilterCutoffEGDecayTime, 117);
+    // short amplitude EG decays (< 100, measured 2026-12-17): shares kAmpRelLow spliced to kAmpDecay at 100
+    for (const auto& c : {std::pair<int, double>{0, 0.000652}, {16, 0.000992}, {32, 0.001509}, {48, 0.002294},
+                          {64, 0.00377}, {80, 0.00629}, {96, 0.01212}, {100, 0.01405376}}) {
+        p.set(AmplitudeEGDecayTime, c.first); core->compile(s, p);
+        CHECK(std::fabs(tau(s.amp.ld) / c.second - 1) < 0.002);
+    }
+    // short filter EG decays (< 100, verified 48-96 against reference 2026-12-17): shares ampReleaseTau
+    for (const auto& c : {std::pair<int, double>{48, 0.002294}, {64, 0.00377}, {80, 0.00629}, {96, 0.01212}}) {
+        p.set(FilterCutoffEGDecayTime, c.first); core->compile(s, p);
+        CHECK(std::fabs(tau(s.feg.ld) / c.second - 1) < 0.002);
+    }
+    Gap g[64]; Patch q = plain(); q.set(FilterCutoffEGDecayTime, 117); q.set(AmplitudeEGDecayTime, 0);
     CHECK(notCovered(q, g, 64) == 0);
-    q.set(FilterCutoffEGDecayTime, 99);
+    q.set(FilterCutoffEGDecayTime, 48);
+    CHECK(notCovered(q, g, 64) == 0);
+    q.set(FilterCutoffEGDecayTime, 47);
     CHECK(notCovered(q, g, 64) == 1 && g[0].param == FilterCutoffEGDecayTime);
     q = plain(); q.set(AmplitudeEGReleaseTime, 0); q.set(FilterCutoffEGReleaseTime, 55);
     CHECK(notCovered(q, g, 64) == 0);
@@ -1593,7 +1606,28 @@ static void testOutLevel() {
         std::printf("filter 1 type %d out level %d: %+.3f dB (reference %+.3f)\n", t.type, t.out, d, t.db);
         CHECK(std::fabs(d - t.db) < 0.01);
     }
-    Gap g[64]; Patch q; q.set(Filter1FilterOutLevel, 80);
+    // Filter 2 out level (measured 2026-12-17: same 6.0206 / 16 dB/step law across 32-96, including thru and HPF24)
+    auto level2 = [](int f1Type, int f1Out, int f2Type, int f2Out, int f2Cut = 1023) {
+        Patch p; char e[300];
+        readPatch(("vcore-patch/1 VoltageDrift=0 AmplitudeEGSustainLevel=511 AmplitudeEGDecayTime=255 Osc1OscillatorWave=4 Osc1OscillatorOutLevel=511 "
+                   "Osc2OscillatorOutLevel=0 Osc3OscillatorOutLevel=0 AmplitudeLevel=200 Filter1FilterCutoff=1023 Filter1FilterResonance=0 "
+                   "Filter2FilterResonance=0 Filter1FilterType=" + std::to_string(f1Type) + " Filter1FilterOutLevel=" + std::to_string(f1Out) +
+                   " Filter2FilterType=" + std::to_string(f2Type) + " Filter2FilterCutoff=" + std::to_string(f2Cut) +
+                   " Filter2FilterOutLevel=" + std::to_string(f2Out)).c_str(), p, e, sizeof e);
+        auto c = std::make_unique<Core>(); c->prepare(48000); c->load(0, p); c->setGain(0, 1, 0); c->noteOn(0, 0, 0, 60, 0.8f);
+        std::vector<float> l(24000), r(24000); c->render(l.data(), r.data(), 24000);
+        double e2 = 0; for (size_t i = 12000; i < l.size(); ++i) e2 += double(l[i]) * l[i];
+        return 10 * std::log10(e2 + 1e-30);
+    };
+    for (const auto& t : {std::pair<int, double>{32, -12.041}, {48, -6.021}, {80, 6.021}, {96, 12.041}}) {
+        CHECK(std::fabs((level2(0, 64, 1, t.first) - level2(0, 64, 1, 64)) - t.second) < 0.01);
+        CHECK(std::fabs((level2(0, 64, 0, t.first) - level2(0, 64, 0, 64)) - t.second) < 0.01);
+        CHECK(std::fabs((level2(0, 64, 5, t.first, 0) - level2(0, 64, 5, 64, 0)) - t.second) < 0.01);
+    }
+    CHECK(std::fabs((level2(1, 80, 5, 80, 0) - level2(0, 64, 5, 64, 0)) - 12.041) < 0.05);
+    Gap g[64]; Patch q; q.set(Filter1FilterOutLevel, 80); q.set(Filter2FilterOutLevel, 32);
+    CHECK(notCovered(q, g, 64) == 0);
+    q.set(Filter2FilterOutLevel, 96);
     CHECK(notCovered(q, g, 64) == 0);
 }
 
@@ -1669,8 +1703,66 @@ static void testSaturators() {
         harmonics((sine + "Filter2FilterType=5 Filter2FilterCutoff=0 Filter1FilterSaturatorDrive=64 Filter2FilterSaturatorDrive=32").c_str(), 36, hser, 3);
         CHECK(std::fabs(hser[0] - hf2_0[0] - 3.276) < 0.25 && std::fabs(hser[2] - hser[0] - (-16.8)) < 0.8);
     }
+    // Amplitude saturator drive above 32 (measured 2026-12-17: 0.0139 dB RMS across 191 harmonic points on h2-h6)
+    {
+        const struct { int drive; double gain, h2, h3, h4, h5; } ahi[] = {
+            {40, +2.474, -35.92, -39.95, -69.8, -76.6},
+            {48, +3.566, -31.06, -28.97, -53.9, -54.3},
+            {56, +3.537, -28.31, -20.04, -41.9, -36.2},
+            {64, +3.024, -28.65, -14.32, -35.9, -24.5},
+            {72, +2.311, -31.52, -11.44, -35.2, -18.4},
+            {80, +1.756, -36.50, -10.08, -37.6, -15.5}};
+        double hh[5];
+        for (const auto& c : ahi) {
+            harmonics((sine + "AmplitudeSaturatorDrive=" + std::to_string(c.drive)).c_str(), 36, hh, 5);
+            CHECK(std::fabs(hh[0] - h0[0] - c.gain) < 0.15);
+            CHECK(std::fabs(hh[1] - hh[0] - c.h2) < 0.25);
+            CHECK(std::fabs(hh[2] - hh[0] - c.h3) < 0.25);
+            if (c.h4 > -50.0) CHECK(std::fabs(hh[3] - hh[0] - c.h4) < 0.4);
+            if (c.h5 > -50.0) CHECK(std::fabs(hh[4] - hh[0] - c.h5) < 0.4);
+        }
+        // Level-dependent compression at osc level 300 and 160
+        double r300[1], h300[3], r160[1], h160[3];
+        const std::string s300 = "Osc1OscillatorWave=4 Osc1OscillatorOutLevel=300 Filter1FilterType=1 Filter1FilterCutoff=1023 ";
+        const std::string s160 = "Osc1OscillatorWave=4 Osc1OscillatorOutLevel=160 Filter1FilterType=1 Filter1FilterCutoff=1023 ";
+        harmonics(s300.c_str(), 36, r300, 1); harmonics((s300 + "AmplitudeSaturatorDrive=80").c_str(), 36, h300, 3);
+        harmonics(s160.c_str(), 36, r160, 1); harmonics((s160 + "AmplitudeSaturatorDrive=80").c_str(), 36, h160, 3);
+        CHECK(std::fabs((h300[0] - r300[0]) - 10.338) < 0.15 && std::fabs((h300[2] - h300[0]) - (-12.7)) < 0.3);
+        CHECK(std::fabs((h160[0] - r160[0]) - 17.191) < 0.15 && std::fabs((h160[2] - h160[0]) - (-22.8)) < 0.3);
+        // AmplitudeLevel sits strictly after the amplitude saturator (invariant at level 300)
+        double ra300[1], ha300[3];
+        harmonics((sine + "AmplitudeLevel=300").c_str(), 36, ra300, 1);
+        harmonics((sine + "AmplitudeLevel=300 AmplitudeSaturatorDrive=80").c_str(), 36, ha300, 3);
+        CHECK(std::fabs((ha300[0] - ra300[0]) - 1.756) < 0.1 && std::fabs((ha300[1] - ha300[0]) - (-36.50)) < 0.25);
+        // Amplitude EG sustain sits before the amplitude saturator (sustain 256 shifts drive 64 -> 56 harmonics)
+        double rs256[1], hs256[3];
+        harmonics((sine + "AmplitudeEGDecayTime=0 AmplitudeEGSustainLevel=256").c_str(), 36, rs256, 1, 22050);
+        harmonics((sine + "AmplitudeEGDecayTime=0 AmplitudeEGSustainLevel=256 AmplitudeSaturatorDrive=64").c_str(), 36, hs256, 3, 22050);
+        CHECK(std::fabs((hs256[0] - rs256[0]) - 6.766) < 0.15 && std::fabs((hs256[2] - hs256[0]) - (-20.04)) < 0.25);
+        // Filter 1 out level sits before the amplitude saturator (F1 out 80 shifts drive 64 -> 72 harmonics)
+        double rf80[1], hf80[3];
+        harmonics((sine + "AmplitudeLevel=300 Filter1FilterOutLevel=80").c_str(), 36, rf80, 1);
+        harmonics((sine + "AmplitudeLevel=300 Filter1FilterOutLevel=80 AmplitudeSaturatorDrive=64").c_str(), 36, hf80, 3);
+        CHECK(std::fabs((hf80[0] - rf80[0]) - (-2.041)) < 0.15 && std::fabs((hf80[2] - hf80[0]) - (-11.44)) < 0.25);
+        // Series Filter 1 drive 48 + Amplitude drive 64
+        double hser[5];
+        harmonics((sine + "Filter1FilterSaturatorDrive=48 AmplitudeSaturatorDrive=64").c_str(), 36, hser, 5);
+        CHECK(std::fabs((hser[0] - h0[0]) - 3.561) < 0.15 && std::fabs((hser[1] - hser[0]) - (-23.01)) < 0.35 &&
+              std::fabs((hser[2] - hser[0]) - (-12.70)) < 0.3);
+        // Fast EG decay to 0 at max drive stays finite and bounded (no DC division blow-up)
+        Patch pf; char e[300];
+        readPatch(("vcore-patch/1 VoltageDrift=0 AmplitudeEGAttackTime=0 AmplitudeEGDecayTime=0 AmplitudeEGSustainLevel=0 "
+                   "AmplitudeSaturatorDrive=80 Filter1FilterType=0 Filter2FilterType=0 Osc1OscillatorWave=4 Osc1OscillatorOutLevel=511"), pf, e, sizeof e);
+        auto c = std::make_unique<Core>(); c->prepare(44100); c->load(0, pf); c->setGain(0, 1, 0);
+        c->noteOn(0, 0, 0, 36, 1.f);
+        std::vector<float> L(44100, 0.f), R(44100, 0.f);
+        c->render(L.data(), R.data(), 44100);
+        float mx = 0.f;
+        for (float v : L) { CHECK(std::isfinite(v)); mx = std::max(mx, std::fabs(v)); }
+        CHECK(mx < 1.f);
+    }
     // no DC (va-round7 X1: the reference's mean over whole periods under 1e-5 of the fundamental at every drive; c x^2 alone gives 6e-3 at 23)
-    for (const char* extra : {"Filter1FilterSaturatorDrive=23", "Filter1FilterSaturatorDrive=80", "AmplitudeSaturatorDrive=23"}) {
+    for (const char* extra : {"Filter1FilterSaturatorDrive=23", "Filter1FilterSaturatorDrive=80", "AmplitudeSaturatorDrive=23", "AmplitudeSaturatorDrive=80"}) {
         std::vector<float> L; double h[1];
         harmonics((sine + extra).c_str(), 36, h, 1, 0, 2 * 44100, &L);
         const size_t from = 22050, n = size_t(44100 / 65.406 * 40);  // 40 whole periods
@@ -1686,10 +1778,8 @@ static void testSaturators() {
     q = Patch();  // the model's default: filter 2 a high-pass at 0 (under 5.2 Hz, its gain only)
     q.set(Filter1FilterSaturatorDrive, 23); q.set(Filter2FilterSaturatorDrive, 15); q.set(AmplitudeSaturatorDrive, 8);
     CHECK(notCovered(q, g, 64) == 0);
-    q.set(Filter1FilterSaturatorDrive, 80); q.set(Filter2FilterSaturatorDrive, 80); q.set(AmplitudeSaturatorDrive, 32);
-    CHECK(notCovered(q, g, 64) == 0);  // filter saturators built 0-80, amplitude saturator 0-32
-    q.set(AmplitudeSaturatorDrive, 33);
-    CHECK(notCovered(q, g, 64) == 1 && g[0].param == AmplitudeSaturatorDrive);
+    q.set(Filter1FilterSaturatorDrive, 80); q.set(Filter2FilterSaturatorDrive, 80); q.set(AmplitudeSaturatorDrive, 80);
+    CHECK(notCovered(q, g, 64) == 0);  // filter and amplitude saturators built 0-80
 }
 
 static void testStatistics() {
@@ -2604,9 +2694,13 @@ static void testFilterLfoWaves() {
         Patch bad = flfoPatch(0, 330, 304);
         CHECK(notCovered(bad, g, 64) == 1 && g[0].param == FilterCutoffLFOSpeed);
         bad = flfoPatch(0, 150, 304); bad.set(FilterCutoffLFODelayTime, 16);
-        CHECK(notCovered(bad, g, 64) == 1 && g[0].param == FilterCutoffLFODelayTime);
+        CHECK(notCovered(bad, g, 64) == 0);
+        bad.set(FilterCutoffLFODelayTime, 127);
+        CHECK(notCovered(bad, g, 64) == 0);
         bad = flfoPatch(0, 150, 304); bad.set(FilterCutoffLFOFadeInTime, 128);
-        CHECK(notCovered(bad, g, 64) == 1 && g[0].param == FilterCutoffLFOFadeInTime);
+        CHECK(notCovered(bad, g, 64) == 0);
+        bad.set(FilterCutoffLFOFadeInTime, 214);
+        CHECK(notCovered(bad, g, 64) == 0);
         bad = flfoPatch(0, 150, 400);
         CHECK(notCovered(bad, g, 64) == 1 && g[0].param == Filter1FilterCutoffLFODepth);
     }
@@ -3102,8 +3196,98 @@ static void testHpfResonance() {
     }
 }
 
+static void testAmpLfoWavesAndFilterLfoEnv() {
+    const double sr = 44100.0;
+    auto makeAmp = [&](int wave, int depth, int phase = 0, int speed = 208) {
+        Patch p;
+        p.set(VoltageDrift, 0); p.set(OSCReset, 1);
+        p.set(Osc1OscillatorWave, 4); p.set(Osc1OscillatorOutLevel, 511);
+        p.set(Osc2OscillatorOutLevel, 0); p.set(Osc3OscillatorOutLevel, 0);
+        p.set(Filter1FilterType, 0); p.set(Filter2FilterType, 0);
+        p.set(AmplitudeEGAttackTime, 0); p.set(AmplitudeEGDecayTime, 255);
+        p.set(AmplitudeEGSustainLevel, 511); p.set(AmplitudeEGReleaseTime, 0);
+        p.set(AmplitudeLFOWave, wave); p.set(AmplitudeLFOSpeed, speed);
+        p.set(AmplitudeLFOKeyOnReset, 1); p.set(AmplitudeLFOPhase, phase);
+        p.set(AmplitudeLFODelayTime, 0); p.set(AmplitudeLFOFadeInTime, 0);
+        p.set(AmplitudeLevelLFODepth, depth);
+        return p;
+    };
+    auto render = [&](const Patch& p, int key, int frames) {
+        auto c = std::make_unique<Core>(); c->prepare(sr); c->load(0, p); c->setGain(0, 1, 0);
+        c->noteOn(0, 0, 0, key, 1.f);
+        std::vector<float> L(frames, 0.f), R(frames, 0.f);
+        c->render(L.data(), R.data(), frames);
+        return L;
+    };
+    auto envDb = [&](const std::vector<float>& x, double t) {
+        const int i0 = int(t * sr), win = 169;  // ~2 cycles of 523.25 Hz
+        double e = 0; for (int i = i0; i < i0 + win && i < int(x.size()); ++i) e += double(x[i]) * x[i];
+        return 10.0 * std::log10(e / win + 1e-24);
+    };
+    const auto rL = render(makeAmp(3, 128), 72, int(0.8 * sr));
+    const double ref = envDb(rL, 0.3);
+    const double T = 1.0 / 5.0048;  // speed 208
+    // All 5 waves covered
+    Gap g[64];
+    for (int w = 0; w <= 4; ++w) CHECK(notCovered(makeAmp(w, 192), g, 64) == 0);
+    // Wave 0: falling sawtooth (1 - 2 ph), depth +64 -> 0 to -12.04 dB
+    {
+        const auto x = render(makeAmp(0, 192), 72, int(0.6 * sr));
+        CHECK(std::fabs((envDb(x, 1.05 * T) - ref) - (-0.6)) < 0.3);
+        CHECK(std::fabs((envDb(x, 1.50 * T) - ref) - (-6.02)) < 0.3);
+        CHECK(std::fabs((envDb(x, 1.90 * T) - ref) - (-10.84)) < 0.3);
+        const auto xn = render(makeAmp(0, 64), 72, int(0.6 * sr));
+        CHECK(std::fabs((envDb(xn, 1.05 * T) - ref) - (-11.44)) < 0.3);
+        CHECK(std::fabs((envDb(xn, 1.90 * T) - ref) - (-1.20)) < 0.3);
+        const auto xp = render(makeAmp(0, 192, 4), 72, int(0.6 * sr));  // 90 deg -> starts at -3 dB
+        CHECK(std::fabs((envDb(xp, 1.05 * T) - ref) - (-3.6)) < 0.3);
+    }
+    // Wave 1: square (+1 first half, -1 second half, no +0.25 phase shift)
+    {
+        const auto x = render(makeAmp(1, 192), 72, int(0.6 * sr));
+        CHECK(std::fabs((envDb(x, 1.25 * T) - ref) - 0.0) < 0.15);
+        CHECK(std::fabs((envDb(x, 1.75 * T) - ref) - (-12.04)) < 0.15);
+        const auto xn = render(makeAmp(1, 64), 72, int(0.6 * sr));
+        CHECK(std::fabs((envDb(xn, 1.25 * T) - ref) - (-12.04)) < 0.15);
+        const auto xp = render(makeAmp(1, 192, 4), 72, int(0.6 * sr));  // 90 deg -> drops at 0.25 T
+        CHECK(std::fabs((envDb(xp, 1.12 * T) - ref) - 0.0) < 0.15);
+        CHECK(std::fabs((envDb(xp, 1.35 * T) - ref) - (-12.04)) < 0.15);
+    }
+    // Wave 2: triangle (+0.25 shifted: +1 at 0, -1 at 0.5)
+    {
+        const auto x = render(makeAmp(2, 192), 72, int(0.6 * sr));
+        CHECK(std::fabs((envDb(x, 1.02 * T) - ref) - (-0.48)) < 0.3);
+        CHECK(std::fabs((envDb(x, 1.25 * T) - ref) - (-6.02)) < 0.3);
+        CHECK(std::fabs((envDb(x, 1.50 * T) - ref) - (-12.04)) < 0.3);
+    }
+    // Wave 3: sine (cosine, +0.25 shifted)
+    {
+        const auto x = render(makeAmp(3, 192), 72, int(0.6 * sr));
+        CHECK(std::fabs((envDb(x, 1.02 * T) - ref) - 0.0) < 0.2);
+        CHECK(std::fabs((envDb(x, 1.50 * T) - ref) - (-12.04)) < 0.2);
+    }
+    // Wave 4: random S&H (flat within a cycle, varies across cycles within [-12.04, 0])
+    {
+        const auto x = render(makeAmp(4, 192), 72, int(2.2 * sr));
+        double mn = 1e9, mx = -1e9;
+        for (int c = 1; c < 10; ++c) {
+            const double a = envDb(x, (c + 0.3) * T) - ref, b = envDb(x, (c + 0.7) * T) - ref;
+            CHECK(std::fabs(a - b) < 0.05);
+            mn = std::min(mn, a); mx = std::max(mx, a);
+        }
+        CHECK(mx <= 0.1 && mn >= -12.1 && (mx - mn) > 3.0);
+    }
+    // Filter LFO delay and fade-in compiled laws match 0.00563 * d^1.5 and 2^((x - 154.5) / 15.7)
+    auto core = std::make_unique<Core>(); core->prepare(sr);
+    Sound s; Patch pf;
+    pf.set(FilterCutoffLFODelayTime, 127); pf.set(FilterCutoffLFOFadeInTime, 160);
+    core->compile(s, pf);
+    CHECK(std::fabs(s.lfo[1].delay / sr - 0.00563 * std::pow(127.0, 1.5)) < 0.001);
+    CHECK(std::fabs(1.0 / (s.lfo[1].fadeRate * sr) - std::exp2((160.0 - 154.5) / 15.7)) < 0.001);
+}
+
 int main() {
-    testText(); testCoverage(); testCutoffAgainstReference(); testFilterTypes(); testCalibration(); testOscLevel(); testAlias(); testReleaseThreshold(); testQuietEnd(); testLongSegment(); testBoxLaw(); testPitchDepthKnots(); testCurves();testFegDepthZero(); testTimeLaws(); testDrift(); testInterleaveIdentical(); testVoiceLifetime(); testPitchLfo(); testBoxDestinations(); testAgeing(); testPressureSource(); testWaveBox(); testWaves(); testSaturators(); testVelocitySensitivity(); testPanBox(); testPanModulation(); testKeyFollow(); testOutLevel(); testPortamento(); testPortamentoBox(); testMonoAndSingle(); testUnison(); testUnisonNotes(); testStatistics(); testSync(); testFm(); testNoise(); testRing(); testWaveShaper(); testOscEg(); testBoxSatAndPwLfo(); testFilterLfoWaves(); testKeyControllerSets(); testOscLevelVelocitySensitivity(); testOscReset(); testHpfResonance();
+    testText(); testCoverage(); testCutoffAgainstReference(); testFilterTypes(); testCalibration(); testOscLevel(); testAlias(); testReleaseThreshold(); testQuietEnd(); testLongSegment(); testBoxLaw(); testPitchDepthKnots(); testCurves();testFegDepthZero(); testTimeLaws(); testDrift(); testInterleaveIdentical(); testVoiceLifetime(); testPitchLfo(); testBoxDestinations(); testAgeing(); testPressureSource(); testWaveBox(); testWaves(); testSaturators(); testVelocitySensitivity(); testPanBox(); testPanModulation(); testKeyFollow(); testOutLevel(); testPortamento(); testPortamentoBox(); testMonoAndSingle(); testUnison(); testUnisonNotes(); testStatistics(); testSync(); testFm(); testNoise(); testRing(); testWaveShaper(); testOscEg(); testBoxSatAndPwLfo(); testFilterLfoWaves(); testKeyControllerSets(); testOscLevelVelocitySensitivity(); testOscReset(); testHpfResonance(); testAmpLfoWavesAndFilterLfoEnv();
     std::printf("%s: %d failure(s)\n", failures ? "FAILED" : "ok", failures);
     return failures ? 1 : 0;
 }

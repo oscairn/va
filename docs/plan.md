@@ -49,7 +49,7 @@ parameter id.
 | `PartKeyControllerSet1Switch`: key controller boxes: not built | 164 | 220 | yes | done: per-key polyphonic aftertouch (`0xAn` / targeted CLAP pressure), sets 1-4 played (measured 2026-12-17) |
 | `Filter1FilterResonance`: resonance at high cutoffs: the fit misses by over 1 dB there (any value to 2.1 kHz, LPF24 0.7 kHz; to 64 up to 5.9 / 2.1 kHz; 32 anywhere) | 162 | 208 | yes | done: damping ceiling restricted to q > 1 (r < 32) and resonant low-pass output zero (1 - k) lp[n] + k lp[n - 1] with k = max(0, fc / 44100 - 0.5 q^2); fits LPF12/18/24 within 0.1 dB RMS up to cutoff 1023 and the 22.05 kHz ceiling |
 | `BoxN ControllerSetCurveType`: controller box curve: not measured | 135 | 184 | yes | partly done (0.11.4): 35 preset curves measured at the mod wheel's 128 values; counted again with the engine's report on the stock set read through the converter, 60 parts (49 Performances) on curves still not measured (fully covered parts 3 to 4); 0.11.6: 46 more measured, not counted again |
-| `AmplitudeSaturatorDrive`: saturator drive: measured at 0, 2, 4, 7, 8, 12, 15, 16 and 23 | 115 | 194 | yes | partly done (0.11.5): every drive measured; built 0-32 |
+| `AmplitudeSaturatorDrive`: saturator drive: measured at 0, 2, 4, 7, 8, 12, 15, 16 and 23 | 115 | 194 | yes | done: `z = clamp(g_in(d) x, +-16/3)`, `s = z / sqrt(1 + z^2)`, `y = (g_small / g_in) (s + 0.116133 s^2 - dc)` across 0-80 with per-drive small-signal gain table (0.0139 dB RMS across 191 harmonic points, measured 2026-12-17); sits after amp EG and filter out levels, before amp level |
 | `Filter1FilterOutLevel`: filter out level: no measured law | 106 | 134 | yes | done (0.11.5): 6.0206 / 16 dB a step, every type alike (filter 2's still reported) |
 | `Ageing`: aging: no effect on the drift (0-200 at drift 0, 100-200 at drift 64 and 100); with a release under 100 it moves the voices' spread of release times, not built | 105 | 157 | yes | done |
 | `AmplitudeLevelKeyFollow`: amplitude key follow: no measured law | 105 | 152 | yes | done (0.11.5): measured at eight values over keys 24-108; played |
@@ -71,18 +71,18 @@ parameter id.
 | `Osc1OscillatorRingLevel`: ring: out of scope | 49 | 71 | yes | done (after 0.11.8): measured (va-units-2026-12-14) and played |
 | `Filter2FilterSaturatorDrive`: saturator drive: measured at 0, 2, 4, 7, 8, 12, 15, 16 and 23 | 46 | 58 | yes | done: built 0-80, filter 1's law in series |
 | `Filter2FilterResonance`: high-pass resonance: its pass-band gain not measured | 45 | 56 | yes | done: HPF24/18/12 section A cutoff-gain fade `w(r)` (r 16->112) + output one-zero FIR (0.054 dB RMS across 56 combos, measured 2026-12-17); HPF6 invariant |
-| `AmplitudeEGDecayTime`: decay (with its boxes): law measured 100-255 | 42 | 70 | yes | open |
+| `AmplitudeEGDecayTime`: decay (with its boxes): law measured 100-255 | 42 | 70 | yes | done: shares `kAmpRelLow` under 100 spliced to `kAmpDecay` at 100 (measured 2026-12-17; `FilterCutoffEGDecayTime` also verified 48-96) |
 | `Osc1OscillatorWaveShaper`: wave shaper: out of scope | 42 | 49 | yes | open |
 | `Osc3OscillatorOutLevelVelocitySensitivity`: velocity sensitivity: no measured law | 38 | 59 | yes | done: same law as oscillator 1 (measured 2026-12-17) |
 | `Osc2OscillatorOutLevel`: a box raising a silent oscillator: not built | 38 | 44 | yes | open |
 | `Filter1FilterSaturatorDriveVelocitySensitivity`: saturator velocity sensitivity: not built | 38 | 43 | yes | open |
 | `Osc2OscillatorFMLevel`: FM: out of scope | 36 | 48 | yes | done (after 0.11.8): measured (va-units-2026-12-14) and played |
-| `AmplitudeLFOWave`: amplitude LFO wave: only the sine's phase is measured | 35 | 46 | yes | open |
+| `AmplitudeLFOWave`: amplitude LFO wave: only the sine's phase is measured | 35 | 46 | yes | done: all 5 waves measured and implemented (falling saw `1 - 2 ph`, square unshifted, triangle/sine `+0.25` shifted, random/S&H; measured 2026-12-17) |
 | `Osc3OscillatorPulseWidth`: oscillator 3's pulse: only width 128 is built | 33 | 45 | yes | open |
 | `BoxN ControllerSetCurveType`: controller box curve: measured at 17 points, a live source moves between them | 32 | 36 | yes | done (0.11.4): the 7-bit sources land on the curves' 128 measured values; the bend, which moves between them, is reported (counted again: 0 parts) |
 | `Osc1OscillatorSelfSyncLFODepth`: sync: out of scope | 31 | 46 | yes | done (after 0.11.8): measured (va-units-2026-12-14) and played |
 | `BoxN ControllerSetDestination`: controller box on oscillator 3's level: not built | 31 | 40 | yes | open |
-| `Filter2FilterOutLevel`: filter out level: no measured law | 30 | 37 | yes | open |
+| `Filter2FilterOutLevel`: filter out level: no measured law | 30 | 37 | yes | done: same `6.0206 / 16` dB/step law as filter 1 across 32-96, including thru (measured 2026-12-17) |
 | `PitchLFOFadeInTime`: pitch LFO fade-in under 96: shorter than 76 ms, not resolved | 29 | 40 | yes | open |
 | `Filter1FilterResonanceVelocitySensitivity`: resonance velocity sensitivity: measured at velocities 1 and 127 only | 29 | 38 | yes | open |
 | `BoxN ControllerSetDestination`: controller box on oscillator 3's pulse width: not built | 28 | 30 | yes | open |
@@ -93,10 +93,10 @@ parameter id.
 | `ScalingPanDepth`: pan modulation: not built | 27 | 30 | yes | done |
 | `Osc1OscillatorPulseWidthEGDepth`: pulse width EG: not built | 26 | 39 | yes | done |
 | `Filter1FilterSaturatorDrive`: filter 1's saturator with filter 2 a filter: the saturators run after both filters, so not built | 26 | 37 | yes | open |
-| `FilterCutoffLFOFadeInTime`: filter LFO fade-in: not measured on the filter LFO | 26 | 32 | yes | open |
+| `FilterCutoffLFOFadeInTime`: filter LFO fade-in: not measured on the filter LFO | 26 | 32 | yes | done: verified `1 - (1 - u)^2` over `2^((x - 154.5) / 15.7)` s across 0-214 (measured 2026-12-17) |
 | `Osc2OscillatorSelfSyncEGDepth`: sync: out of scope | 25 | 37 | yes | done (after 0.11.8): measured (va-units-2026-12-14) and played |
 | `Osc2OscillatorWaveShaper`: wave shaper: out of scope | 25 | 36 | yes | open |
-| `FilterCutoffLFODelayTime`: filter LFO delay: not measured on the filter LFO | 25 | 31 | yes | open |
+| `FilterCutoffLFODelayTime`: filter LFO delay: not measured on the filter LFO | 25 | 31 | yes | done: verified `0.00563 d^1.5` s across 0-127 gating a running LFO (measured 2026-12-17) |
 | `Osc1OscillatorPulseWidthLFODepth`: pulse width LFO depth: measured 128-192 | 23 | 31 | yes | done: measured across 1-255 (negative depths invert phase) and with box 127 |
 | `Osc3OscillatorSelfSyncPitch`: sync: out of scope | 23 | 31 | yes | done (after 0.11.8): measured (va-units-2026-12-14) and played |
 | `Filter2FilterResonance`: resonance at high cutoffs: the fit misses by over 1 dB there (any value to 2.1 kHz, LPF24 0.7 kHz; to 64 up to 5.9 / 2.1 kHz; 32 anywhere) | 23 | 26 | yes | done (same law as filter 1) |

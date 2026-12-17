@@ -506,7 +506,11 @@ VC_INLINE void controlBody(const Lane& l, const Sound& s, const Ctl& c) {
             }
         if (s.plan.lfo[1]) { const vf v = lfoStep(l, s.lfo[1], c.lfoRate[1], c.n, LP1, LR1, t, m); lcut = v * m * splat(c.lfoCut); }
         // amplitude: dB = -depth (1 - value): the top is the level (measured); the delay and fade-in scale the depth (not measured)
-        if (s.plan.lfo[2]) { const vf v = lfoStep(l, s.lfo[2], c.lfoRate[2], c.n, LP2, LR2, t, m); lamp = (v * splat(c.lfoAmp) - splat(c.lfoAmp < 0 ? -c.lfoAmp : c.lfoAmp)) * m; }
+        if (s.plan.lfo[2]) {
+            vf v = lfoStep(l, s.lfo[2], c.lfoRate[2], c.n, LP2, LR2, t, m);
+            if (s.lfo[2].wave == 0) v = splat(0.f) - v;  // falling sawtooth (1 - 2 ph)
+            lamp = (v * splat(c.lfoAmp) - splat(c.lfoAmp < 0 ? -c.lfoAmp : c.lfoAmp)) * m;
+        }
     }
     // drift: advance each oscillator's knot phase; a new uniform knot when it wraps (per lane, control rate)
     for (int i = 0; i < W; ++i) {
@@ -639,9 +643,20 @@ VC_NOINLINE void saturate(const Lane& l, const Ctl& c, float kk, int n, vf* buf)
     if (c.satF1 != 0.f) filtStage(SAT1, SDC);
     if (c.satF2 != 0.f) filtStage(SAT2, SDC2);
     if (c.satCa != 0.f) {
-        const vf ca = l(SATC);
+        // Track DC in buffer units (sg = s / gi, q = alpha * s * sg) so fast AENV decay to 0 never divides m by a tiny gi.
+        const vf gi = l(SATC), inv = one / vmax(gi, splat(1e-30f));
+        const vf al = splat(0.116133f), lim = splat(5.333333f), nlim = splat(-5.333333f);
         vf m = l(SDCA);
-        for (int i = 0; i < n; ++i) { const vf q = ca * buf[i] * buf[i]; m = fma(k, q - m, m); buf[i] = buf[i] + (q - m); }
+        for (int i = 0; i < n; ++i) {
+            const vf x = buf[i], z0 = gi * x;
+            const vf z = vmin(vmax(z0, nlim), lim);
+            const vf rs = vrsqrt(fma(z, z, one));
+            const vf s = z * rs;
+            const vf sg = sel(vabs(z0) < lim, x * rs, s * inv);
+            const vf q = al * s * sg;
+            m = fma(k, q - m, m);
+            buf[i] = sg + (q - m);
+        }
         l.set(SDCA, m);
     }
 }
@@ -798,7 +813,7 @@ void quietEnds(Pool& p, const Sound& s, const Ctl& c) {
         if (c.sat) {  // filter saturator: |s + 0.25 s^2 - m| / |z| <= 1.25 for all z; amplitude saturator: at most x (1 + 2 |ca| e x)
             if (c.satF1 != 0.f) x *= 1.25f;
             if (c.satF2 != 0.f) x *= 1.25f;
-            if (c.satCa != 0.f) x *= 1.f + 2.f * (c.satCa < 0 ? -c.satCa : c.satCa) * p.f[AENV][i] * fg * x;
+            if (c.satCa != 0.f) x *= 1.12f;
         }
         const float pan = s.panL > s.panR ? s.panL : s.panR, uni = s.uniGain[0][0][int(p.f[UC][i]) & 3];  // the near side's level (spread 0: both)
         k[i] = p.f[VOL][i] * p.f[VELG][i] * c.level * s.gain * fg * pan * uni * x;
@@ -1316,7 +1331,7 @@ void Core::render(float* const* L, float* const* R, uint32_t frames, uint32_t on
                     if (d > kSatFiltDrives - 1) d = kSatFiltDrives - 1;
                     if (d > 0) { (f ? f2 : f1) = t.satFiltIn[d] * g; g *= t.satFiltGain[d]; }
                 }
-                dst.satF1 = f1; dst.satF2 = f2; dst.satCa = s.satAmpA2 * g;
+                dst.satF1 = f1; dst.satF2 = f2; dst.satCa = s.satAmpIn * g;
                 dst.sat = dst.satF1 != 0.f || dst.satF2 != 0.f || dst.satCa != 0.f;
                 dst.level = s.levelBase * g * s.satAmpGain;
             }
@@ -1460,7 +1475,7 @@ void Core::render(float* const* L, float* const* R, uint32_t frames, uint32_t on
                             int d = raw[DSat1 + f]; if (d > kSatFiltDrives - 1) d = kSatFiltDrives - 1;
                             if (d > 0) { (f ? f2 : f1) = t.satFiltIn[d] * g; g *= t.satFiltGain[d]; }
                         }
-                        vc.satF1 = f1; vc.satF2 = f2; vc.satCa = s.satAmpA2 * g;
+                        vc.satF1 = f1; vc.satF2 = f2; vc.satCa = s.satAmpIn * g;
                         vc.sat = vc.satF1 != 0.f || vc.satF2 != 0.f || vc.satCa != 0.f;
                         vc.level = s.levelBase * g * s.satAmpGain;
                     }
