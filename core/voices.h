@@ -41,7 +41,7 @@ struct Lfo {
 // Controller box destinations the core moves (an oscillator's own destination is one entry per oscillator).
 enum Dest : uint8_t { DPitchDepth1, DPitchDepth2, DOscLevel1, DOscLevel2, DCutoff, DFegDepth, DReso, DFegAttack, DFegDecay,
                       DFegRelease, DAmpAttack, DAmpDecay, DAmpRelease, DPitchDepth3, DCutoff2, DFegDepth2, DReso2,
-                      DPw1, DPw2, DLfoCutDepth, DLfoSpeed, DFreq1, DFreq2, DFreq3, DPorta, DPitch, DLfoAll, DAmpLfo, DUniDet, DUniSpread, DPan, DWave1, DWave2, DWave3, DMono, DSync1, DSync2, DSync3, DSyncEg1, DSyncEg2, DSyncEg3, DSyncLfo1, DSyncLfo2, DSyncLfo3, DFm1, DFm2, DNoise, DNoiseTone, DRing1, DRing2, DShaper1, DShaper2, DShaper3, DSat1, DSat2, DPwLfo1, DPwLfo2, kDests };  // DFreq, DPitch: cents, no patch parameter
+                      DPw1, DPw2, DLfoCutDepth, DLfoSpeed, DFreq1, DFreq2, DFreq3, DPorta, DPitch, DLfoAll, DAmpLfo, DUniDet, DUniSpread, DPan, DWave1, DWave2, DWave3, DMono, DSync1, DSync2, DSync3, DSyncEg1, DSyncEg2, DSyncEg3, DSyncLfo1, DSyncLfo2, DSyncLfo3, DFm1, DFm2, DNoise, DNoiseTone, DRing1, DRing2, DShaper1, DShaper2, DShaper3, DSat1, DSat2, DPwLfo1, DPwLfo2, DOscLevel3, DPw3, DLfoCutDepth2, kDests };  // DFreq, DPitch: cents, no patch parameter
 // Box sources: the reference's numbers 0-17 (0 pitch bend, 1 mod wheel, 2 aftertouch, 3-4 foot controllers, 5 foot switch,
 // 6 ribbon, 7 breath, 8-15 knobs 1-8, 16-17 switches 1-2); a channel keeps kSources values.
 constexpr int kSources = 18;
@@ -107,8 +107,8 @@ struct Sound {
     const Kernel* kernel = nullptr;
     float osc[3] = {};      // linear output level of each oscillator (0 when off)
     float pw[3] = {};       // pulse width 0..1
-    float pwRaw[2] = {};    // the pulse width's raw value (0..255), its LFO depth (raw steps at LFO 1) and EG depth (raw steps at EG 1)
-    float pwDepth[2] = {}, pwEg[2] = {};
+    float pwRaw[3] = {};    // the pulse width's raw value (0..255), its LFO depth (raw steps at LFO 1) and EG depth (raw steps at EG 1)
+    float pwDepth[2] = {}, pwEg[3] = {};
     const float* tab[3] = {};  // each oscillator's band-limited table set
     float stride[3] = {};   // floats from one level to the next (0: a one-level set, the sine)
     float pitch[3] = {};    // log2 of the phase increment at key 0, at the prepared rate
@@ -138,6 +138,8 @@ struct Sound {
     float keyAmp[128] = {};  // and at each key, uncapped (ampKeyLaw; velAmp * keyAmp capped at ampHeadroom)
     float ampHeadroom = 1;   // headroom from AmplitudeLevel to 511 (linear gain ceiling for velocity + key follow)
     int8_t velRes[2][128] = {};
+    int8_t velSat[2][128] = {};  // saturator drive delta (raw steps, trunc(sens * 80 * ve / 32768))
+    bool hasSatVel = false;      // true if either active filter has non-neutral saturator drive velocity sensitivity
     uint8_t velFeg[2][128] = {};  // the EG depth factor x 128
     float rateRatio = 1;    // 44100 / the prepared rate: the filters' poles are the reference's at 44.1 kHz (1: no mapping)
     int16_t cutOffset = 0;  // the part's cutoff offset in raw steps (a destination value set from outside gets it too)
@@ -167,7 +169,7 @@ struct Sound {
     Lfo oscLfo[2];           // oscillators 1-2's own LFOs (the pulse width's)
     int16_t lfoSpeed[4] = {};  // the filter, amplitude and oscillators 1-2's LFO speeds (raw): a box on every LFO's speed adds to them
     float lfoPitch[3] = {};  // semitones at LFO value 1, per oscillator
-    float lfoCut = 0;        // filter LFO: semitones of cutoff at LFO value 1
+    float lfoCut[2] = {};    // filter LFO: semitones of cutoff at LFO value 1 (filters 1 and 2)
     float lfoCutPerStep = 0; // the same a step of its depth (a box moves the depth)
     float lfoAmp = 0;        // amplitude LFO: log2 gain = lfoAmp x value - |lfoAmp| (the top is the level; the sign inverts)
     float level = 0;        // linear: amplitude level law, filter out level, calibration (and the saturators' gain)
@@ -218,13 +220,13 @@ void boxRaw(const Sound& s, const float* src, const float* knob, int16_t* raw, c
 // Per-voice fields. Oscillators, filters, amplitude ramps, envelopes, voice data.
 enum Field {
     PH1, PH2, PH3, INC1, DINC1, INC2, DINC2, INC3, DINC3, TA1, TB1, TW1, DTW1, TA2, TB2, TW2, DTW2, TA3, TB3, TW3, DTW3,
-    PW1, DPW1, PW2, DPW2, LO1, LO2, LOR1, LOR2,
+    PW1, DPW1, PW2, DPW2, PW3, DPW3, LO1, LO2, LOR1, LOR2,
     L1, L2, L3, L4, LF, DLF, LQA, DLQA, LQB, DLQB, LFB, DLFB, LK, DLK, LPZ,
     H1, H2, H3, H4, HF, DHF, HQA, DHQA, HQB, DHQB, HFB, DHFB, HK, DHK, HPZ,
     GL, DGL, GR, DGR,
     AENV, ASTG, AEND, ALOW, FENV, FSTG, FEND, FLOW, PENV, PSTG, PEND, PLOW,
     LP0, LP1, LP2, LR0, LR1, LR2, LT,
-    KEY, GOFF, GRATE, DS1, DS2, DS3, DA1, DB1, DP1, DA2, DB2, DP2, DA3, DB3, DP3, DCUT, DCUT2, VFEG, VFEG2, VRES, VRES2, VOL, VELG, VO1, VO2, VO3, FADE, DFADE, FRESH, SAT1, SAT2, SATC, SDC, SDC2, SDCA, UC,
+    KEY, GOFF, GRATE, DS1, DS2, DS3, DA1, DB1, DP1, DA2, DB2, DP2, DA3, DB3, DP3, DCUT, DCUT2, VFEG, VFEG2, VRES, VRES2, VSAT1, VSAT2, VOL, VELG, VO1, VO2, VO3, FADE, DFADE, FRESH, SAT1, SAT2, SATC, SDC, SDC2, SDCA, UC,
     PS1, PS2, PS3, SR1, DSR1, SR2, DSR2, SR3, DSR3, SD1, SD2, SD3,  // sync: the slave's phase, its ratio (ramped) and the window's depth
     SHM1, DSHM1, SHM2, DSHM2, SHM3, DSHM3, SHK1, DSHK1, SHK2, DSHK2, SHK3, DSHK3,  // wave shaper: mix m and drive k (ramped)
     OE1, OS1, OEND1, OLOW1, OE2, OS2, OEND2, OLOW2, OE3, OS3, OEND3, OLOW3, HPL,  // the oscillators' EGs; the high-pass's low-pass state

@@ -78,12 +78,18 @@ double rolloffDb(double f) {
 // va-round4 W1 (a sine on oscillators 1 and 3 alike, every wave alike): 300 / 164 / 90 -> -9.25 / -19.75 / -30.17 dB. Under 90
 // (not covered) the converter's table cubed, joined at 90; under 80 linear to 0.
 constexpr float kOscLevelDbX[] = {90, 160, 164, 250, 300, 330, 420, 511}, kOscLevelDbY[] = {-30.17f, -20.15f, -19.75f, -12.42f, -9.25f, -7.59f, -3.39f, 0};
+constexpr float kOscLevelLowX[] = {8, 16, 32, 48, 64, 80, 90}, kOscLevelLowY[] = {-72.22f, -61.41f, -49.17f, -41.79f, -36.26f, -32.23f, -30.17f};
 float oscLevel(int level) {
-    const Law db{kOscLevelDbX, kOscLevelDbY, 8, 90, 511};
-    if (level >= 90) return float(std::pow(10.0, at(db, float(level)) / 20));
-    const double join = std::pow(10.0, kOscLevelDbY[0] / 20) / std::pow(double(at(kOscLevel, 90)), 3);
-    const int l = std::max(level, 80);
-    return float(join * std::pow(double(at(kOscLevel, float(l))), 3) * (level < 80 ? level / 80.0 : 1));
+    if (level <= 1) return 0.f;
+    if (level >= 90) {
+        const Law db{kOscLevelDbX, kOscLevelDbY, 8, 90, 511};
+        return float(std::pow(10.0, at(db, float(level)) / 20));
+    }
+    if (level >= 8) {
+        const Law lo{kOscLevelLowX, kOscLevelLowY, 7, 8, 90};
+        return float(std::pow(10.0, at(lo, float(level)) / 20));
+    }
+    return float(std::pow(10.0, kOscLevelLowY[0] / 20) * (level - 1) / 7.0);
 }
 // Pulse width (W1 PW_*: harmonic n of a square at width w is |sin(pi n w)| / n, fitted within 0.03 dB): w = 0.01 + 0.98 raw / 256
 // (0-240 within 0.0005; 255 reads 0.99, here 0.986), 1 % to 99 %; the oscillator's LFO moves it by its depth - 128 raw steps at
@@ -278,7 +284,7 @@ void ampKeyLaw(Sound& s, int follow, int level) {
     for (int k = 0; k < 128; ++k) s.keyAmp[k] = float(std::pow(10.0, (-slope * (k - 60)) / 20.0));
 }
 
-void velocityLaws(Sound& s, int f, int cut, int feg, int res, int depth, int offset) {
+void velocityLaws(Sound& s, int f, int cut, int feg, int res, int sat, int depth, int offset) {
     for (int v = 0; v < 128; ++v) {
         const double ve = velCurve(v, depth, offset);
         const float vc = float(cut < 0 ? 128.0 - ve : ve), vf = float(feg < 0 ? 128.0 - ve : ve);
@@ -286,11 +292,14 @@ void velocityLaws(Sound& s, int f, int cut, int feg, int res, int depth, int off
         s.velCut[f][v] = int16_t(std::max(-1000.0, std::min(1000.0, std::round(c * 8))));
         const double m = std::max(0.0, 1 + std::abs(feg) * double(at(Law{kVelFegX, kVelFeg, 3, 1, 127}, vf)));
         s.velFeg[f][v] = uint8_t(std::min(255.0, std::round(m * 128)));
-        // resonance (F2: two velocities a sign): a positive sensitivity lowers it by up to half of it toward velocity 1, a negative one
-        // toward velocity 127, linearly between (not measured between)
-        const double vr = std::max(1.0, std::min(127.0, ve));
-        const double rr = res > 0 ? -res / 2.0 * (127.0 - vr) / 126.0 : res < 0 ? res / 2.0 * (vr - 1.0) / 126.0 : 0;
-        s.velRes[f][v] = int8_t(std::max(-127.0, std::min(0.0, std::round(rr))));
+        // resonance velocity sensitivity (verified 2026-12-17 across v=1,16,32,64,96,112,127, sens +-64/+-128/+-255, F1 & F2):
+        // trunc(-res * (127 - ve) / 256) for res > 0; trunc(res * ve / 256) for res < 0.
+        const int rr = res > 0 ? int(-res * (127.0 - ve) / 256.0) : res < 0 ? int(res * ve / 256.0) : 0;
+        s.velRes[f][v] = int8_t(std::max(-127, std::min(0, rr)));
+        // saturator drive velocity sensitivity (verified 2026-12-17 across v=1..127, sens +-32/+-64/+-128/+-255, F1 & F2, and velCurve):
+        // trunc(sat * 80 * ve / 32768) added to the filter's saturator drive before clamping to [0, 80] (raises from 0 too).
+        const int ds = sat ? int(sat * 80.0 * ve / 32768.0) : 0;
+        s.velSat[f][v] = int8_t(std::max(-80, std::min(80, ds)));
     }
 }
 
@@ -527,7 +536,8 @@ const DestDef kDestDefs[kDests] = {
     {255, 0, 255}, {255, 0, 255},  // V: oscillators 1-2's ring level (135), 255 at a full box (+16 / +32 from 64 -> 127 / 191)
     {255, 0, 255}, {255, 0, 255}, {255, 0, 255},  // W: each oscillator's wave shaper (131), 255 at a full box (+16 / +32 / -16 -> 127 / 191 / 65)
     {80, 0, 80}, {80, 0, 80},  // filter 1-2 saturator drive (146), 80 at a full box within 0-80 (+8 / +12 / -8 / -16 from 16 -> 26 / 31 / 6 / 0, +8 / +16 from 0 -> 10 / 20)
-    {127, 1, 255}, {127, 1, 255}};  // oscillators 1-2 pulse width LFO depth (127), 127 at a full box within 1-255 (+16 / +32 / +64 / -32 from 128, -16 from 160)
+    {127, 1, 255}, {127, 1, 255},  // oscillators 1-2 pulse width LFO depth (127), 127 at a full box within 1-255 (+16 / +32 / +64 / -32 from 128, -16 from 160)
+    {511, 0, 511}, {255, 0, 255}, {192, 64, 448}};  // oscillator 3 level (136) and pulse width (125), filter 2 cutoff LFO depth (144)
 
 int keyDestToBoxDest(int kd) {
     switch (kd) {
@@ -613,7 +623,7 @@ void applyLaws(Sound& s, const Patch& q, double sr, const ModelParams& m) {
         const int level = P(Osc1OscillatorOutLevel), wave = P(Osc1OscillatorWave);
         s.osc[n] = oscLevel(level);
         s.pw[n] = pulseWidth(float(P(Osc1OscillatorPulseWidth)));
-        s.tab[n] = waveTable(wave, n == 2 || s.plan.osc[n] == Wave::Saw);  // oscillator 3: one read always (also as a modulator at level 0)
+        s.tab[n] = waveTable(wave, s.plan.osc[n] != Wave::Pulse);
         s.stride[n] = wave == 4 ? 0.f : float(kTabN + 1);
         // Self sync (va-units-2026-12-14 S, V: a sine and a saw at keys 24-108, sync 0-192): the slave's ratio 2^(S / 48); the EG depth adds
         // depth - 256 steps of S at EG level 1, the LFO depth (depth - 256) / 2 at LFO value 1; above the frequency of key 72 at octave 3
@@ -627,17 +637,20 @@ void applyLaws(Sound& s, const Patch& q, double sr, const ModelParams& m) {
         s.shaperEg[n] = at(kShaperEg, float(P(Osc1OscillatorWaveShaperEGDepth)));
         if (n < 2) s.shaperLfo[n] = at(kShaperLfo, float(P(Osc1OscillatorWaveShaperLFODepth)));
         if (n < 2) { s.stored[DFm1 + n] = int16_t(P(Osc1OscillatorFMLevel)); s.stored[DRing1 + n] = int16_t(P(Osc1OscillatorRingLevel)); }
+        s.pwRaw[n] = float(P(Osc1OscillatorPulseWidth));
+        // Pulse width EG depth (va-osc-eg-2026-12-16; osc 3 verified 2026-12-17): 2 * (depth - 128) raw PW steps at EG level 1.
+        s.pwEg[n] = float(2 * (P(Osc1OscillatorPulseWidthEGDepth) - 128));
         if (n < 2) {
-            s.pwRaw[n] = float(P(Osc1OscillatorPulseWidth)); s.pwDepth[n] = float(P(Osc1OscillatorPulseWidthLFODepth) - 128);
-            // Pulse width EG depth (va-osc-eg-2026-12-16): driven by each oscillator's own EG; 2 * (depth - 128) raw PW steps at EG level 1,
-            // added before the [0.01, 0.99] clamp (verified across depths -127..+127, center & off-center PW, sustain 511/256/128, osc 1-2).
-            s.pwEg[n] = float(2 * (P(Osc1OscillatorPulseWidthEGDepth) - 128));
+            s.pwDepth[n] = float(P(Osc1OscillatorPulseWidthLFODepth) - 128);
             lfoLaws(s.oscLfo[n], P(Osc1OscillatorLFOWave), P(Osc1OscillatorLFOSpeed), P(Osc1OscillatorLFOKeyOnReset), P(Osc1OscillatorLFOPhase),
                     P(Osc1OscillatorLFODelayTime), P(Osc1OscillatorLFOFadeInTime), sr);
         }
         const double d = P(Osc1OscillatorPitch) - 504;
         const double cents = std::copysign(double(at(kPitchCents, float(std::fabs(d)))), d);
-        s.pitch[n] = float(std::log2(440.0 / sr) - 69.0 / 12 + (P(Osc1OscillatorOctave) - 3) + cents / 1200);
+        // PartDetune (0-255, neutral 128; verified 2026-12-17): integer cents trunc((raw - 128) * 50 / 127) clamped to [-50, +50].
+        const int partDt = q[PartDetune] - 128;
+        const int partDtCents = std::max(-50, std::min(50, (partDt * 50) / 127));
+        s.pitch[n] = float(std::log2(440.0 / sr) - 69.0 / 12 + (P(Osc1OscillatorOctave) - 3) + (cents + partDtCents) / 1200);
     }
     s.tabU = float(4 * std::log2(kTabF / sr));
     s.syncLg0 = float(std::log2(440.0 * std::exp2(3.0 / 12) / sr));  // key 72: 523.25 Hz
@@ -654,7 +667,8 @@ void applyLaws(Sound& s, const Patch& q, double sr, const ModelParams& m) {
         const int pd = q[Param(Osc1OscillatorPitchEGDepth + n * stride)] - 247;
         s.pitchEg[n] = float(2.0 * pitchDepthSemi(pd));
     }
-    s.lfoCut = float((q[Filter1FilterCutoffLFODepth] - 256) * kLfoCutCentsPerStep / 100);
+    s.lfoCut[0] = float((q[Filter1FilterCutoffLFODepth] - 256) * kLfoCutCentsPerStep / 100);
+    s.lfoCut[1] = float((q[Filter2FilterCutoffLFODepth] - 256) * kLfoCutCentsPerStep / 100);
     s.lfoCutPerStep = float(kLfoCutCentsPerStep / 100);
     {
         const int a = q[AmplitudeLevelLFODepth] - 128;
@@ -712,7 +726,8 @@ void applyLaws(Sound& s, const Patch& q, double sr, const ModelParams& m) {
         x.res = float(P(Filter1FilterResonance));
         x.keyFollow = m.keyFollowSemis[std::min(5, P(Filter1FilterCutoffKeyFollow))];
         velocityLaws(s, f, P(Filter1FilterCutoffVelocitySensitivity) - 256, P(Filter1FilterCutoffEGDepthVelocitySensitivity) - 256,
-                     P(Filter1FilterResonanceVelocitySensitivity) - 256, q[PartVelocitySensitivityDepth], q[PartVelocitySensitivityOffset]);
+                     P(Filter1FilterResonanceVelocitySensitivity) - 256, P(Filter1FilterSaturatorDriveVelocitySensitivity) - 256,
+                     q[PartVelocitySensitivityDepth], q[PartVelocitySensitivityOffset]);
     }
 
     // Envelopes: one-pole segments; sustain = level / 511, linear.
@@ -735,7 +750,7 @@ void applyLaws(Sound& s, const Patch& q, double sr, const ModelParams& m) {
     {
         const int o[2] = {Osc1OscillatorPitchLFODepth, Osc2OscillatorPitchLFODepth}, l[2] = {Osc1OscillatorOutLevel, Osc2OscillatorOutLevel};
         s.stored[DPitchDepth1] = int16_t(q[Param(o[0])]); s.stored[DPitchDepth2] = int16_t(q[Param(o[1])]);
-        s.stored[DOscLevel1] = int16_t(q[Param(l[0])]); s.stored[DOscLevel2] = int16_t(q[Param(l[1])]);
+        s.stored[DOscLevel1] = int16_t(q[Param(l[0])]); s.stored[DOscLevel2] = int16_t(q[Param(l[1])]); s.stored[DOscLevel3] = int16_t(q[Osc3OscillatorOutLevel]);
         s.stored[DCutoff] = int16_t(cutoff); s.stored[DFegDepth] = int16_t(q[Filter1FilterCutoffEGDepth] - 256);
         s.stored[DReso] = int16_t(q[Filter1FilterResonance]);
         s.stored[DCutoff2] = int16_t(q[Filter2FilterCutoff]); s.stored[DFegDepth2] = int16_t(q[Filter2FilterCutoffEGDepth] - 256);
@@ -744,10 +759,10 @@ void applyLaws(Sound& s, const Patch& q, double sr, const ModelParams& m) {
         s.stored[DFegRelease] = int16_t(q[FilterCutoffEGReleaseTime]); s.stored[DAmpAttack] = int16_t(q[AmplitudeEGAttackTime]);
         s.stored[DAmpDecay] = int16_t(q[AmplitudeEGDecayTime]); s.stored[DAmpRelease] = int16_t(q[AmplitudeEGReleaseTime]);
         s.stored[DPitchDepth3] = int16_t(q[Osc3OscillatorPitchLFODepth]);
-        s.stored[DPw1] = int16_t(q[Osc1OscillatorPulseWidth]); s.stored[DPw2] = int16_t(q[Osc2OscillatorPulseWidth]);
+        s.stored[DPw1] = int16_t(q[Osc1OscillatorPulseWidth]); s.stored[DPw2] = int16_t(q[Osc2OscillatorPulseWidth]); s.stored[DPw3] = int16_t(q[Osc3OscillatorPulseWidth]);
         s.stored[DPwLfo1] = int16_t(q[Osc1OscillatorPulseWidthLFODepth]); s.stored[DPwLfo2] = int16_t(q[Osc2OscillatorPulseWidthLFODepth]);
         s.stored[DSat1] = int16_t(q[Filter1FilterSaturatorDrive]); s.stored[DSat2] = int16_t(q[Filter2FilterSaturatorDrive]);
-        s.stored[DLfoCutDepth] = int16_t(q[Filter1FilterCutoffLFODepth]); s.stored[DLfoSpeed] = int16_t(q[PitchLFOSpeed]);
+        s.stored[DLfoCutDepth] = int16_t(q[Filter1FilterCutoffLFODepth]); s.stored[DLfoCutDepth2] = int16_t(q[Filter2FilterCutoffLFODepth]); s.stored[DLfoSpeed] = int16_t(q[PitchLFOSpeed]);
         for (int n = 0; n < 3; ++n) s.stored[DWave1 + n] = int16_t(q[Param(Osc1OscillatorWave + n * stride)]);
         s.stored[DPorta] = int16_t(q[PartPortamentoTime]);
         s.stored[DAmpLfo] = int16_t(q[AmplitudeLevelLFODepth]);
@@ -758,7 +773,7 @@ void applyLaws(Sound& s, const Patch& q, double sr, const ModelParams& m) {
     auto addDestTargets = [&](int dest, auto oscOn, bool f1, bool f2, auto aim) {
         switch (dest) {
         case kDestPitchDepth: for (int n = 0; n < 2; ++n) if (oscOn(n)) aim(Dest(DPitchDepth1 + n)); if (oscOn(2)) aim(DPitchDepth3); break;
-        case kDestOscLevel: for (int n = 0; n < 2; ++n) if (oscOn(n)) aim(Dest(DOscLevel1 + n)); break;
+        case kDestOscLevel: for (int n = 0; n < 2; ++n) if (oscOn(n)) aim(Dest(DOscLevel1 + n)); if (oscOn(2)) aim(DOscLevel3); break;
         case kDestCutoff: if (f1) aim(DCutoff); if (f2) aim(DCutoff2); break;
         case kDestFegDepth: if (f1) aim(DFegDepth); if (f2) aim(DFegDepth2); break;
         case kDestReso: if (f1) aim(DReso); if (f2) aim(DReso2); break;
@@ -769,10 +784,10 @@ void applyLaws(Sound& s, const Patch& q, double sr, const ModelParams& m) {
         case kDestAmpAttack: aim(DAmpAttack); break;
         case kDestAmpDecay: aim(DAmpDecay); break;
         case kDestAmpRelease: aim(DAmpRelease); break;
-        case kDestPw: for (int n = 0; n < 2; ++n) if (oscOn(n)) aim(Dest(DPw1 + n)); break;
+        case kDestPw: for (int n = 0; n < 2; ++n) if (oscOn(n)) aim(Dest(DPw1 + n)); if (oscOn(2)) aim(DPw3); break;
         case kDestPwLfo: for (int n = 0; n < 2; ++n) if (oscOn(n)) aim(Dest(DPwLfo1 + n)); break;
         case kDestFreq: for (int n = 0; n < 3; ++n) if (oscOn(n)) aim(Dest(DFreq1 + n)); break;
-        case kDestLfoCutDepth: if (f1) aim(DLfoCutDepth); break;  // filter 2 has no cutoff LFO here
+        case kDestLfoCutDepth: if (f1) aim(DLfoCutDepth); if (f2) aim(DLfoCutDepth2); break;
         case kDestPitchLfoSpeed: aim(DLfoSpeed); break;
         case kDestWave: for (int n = 0; n < 3; ++n) if (oscOn(n)) aim(Dest(DWave1 + n)); break;
         case kDestPorta: if (s.porta) aim(DPorta); break;
@@ -853,8 +868,10 @@ void applyLaws(Sound& s, const Patch& q, double sr, const ModelParams& m) {
     const double fOutGain = std::pow(10.0, (f1OutDb + f2OutDb) / 20.0);
     const double satAmpIn = da > 0 ? giAmp * fOutGain / kSatUnit : 0.0;
     const double ga = da > 0 ? std::pow(10.0, kSatAmpDb[da] / 20) : 1.0;
+    s.hasSatVel = (q[Filter1FilterType] && q[Filter1FilterSaturatorDriveVelocitySensitivity] != 256) ||
+                  (q[Filter2FilterType] && q[Filter2FilterSaturatorDriveVelocitySensitivity] != 256);
     s.satF1 = f1; s.satF2 = f2; s.satCa = float(satAmpIn * g);
-    s.sat = s.satF1 != 0.f || s.satF2 != 0.f || s.satCa != 0.f;
+    s.sat = s.satF1 != 0.f || s.satF2 != 0.f || s.satCa != 0.f || s.hasSatVel;
     s.satAmpIn = float(satAmpIn); s.satAmpGain = float(ga);
     if (da > 0) g *= ga;
     // the synced sound's high-pass (va-units-2026-12-14 S: the windowed slave's waveform at sync 4-64 fits within 1e-5 of its energy only

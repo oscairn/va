@@ -31,8 +31,8 @@ things act over time (its behavior, code). The parameters are in [parameters.md]
 - **No model sets a parameter default.** Every parameter default is the `def` of `kParams`
   (`src/engine.h`), which `Patch` copies (`src/engine.h`); see `docs/parameters.md`.
 - The model's **hidden settings** are the raw patch parameters: 671 values in `core/params.inc`. CLAP
-  parameters show 59 of them (51 controller box destinations, `docs/parameters.md`, and the 8 knobs'
-  values); the other 612 are hidden. A sound's raw values are saved with the patch text and the CLAP
+  parameters show 62 of them (54 controller box destinations, `docs/parameters.md`, and the 8 knobs'
+  values); the other 609 are hidden. A sound's raw values are saved with the patch text and the CLAP
   state.
 
 ## The model file format
@@ -117,7 +117,7 @@ document them), reproduced so that a patch carries the reference's raw values.
 |---|---|---|---|---|---|
 | `core/params.inc` | 671 | `int16_t` | one `lo..hi` and one `def` a line, in the file | the reference's published parameter interface (the file's comment) | the sound the engine plays: the core applies its measured laws to these values, and `vcore::notCovered` reports every value the engine does not reproduce by a measured law |
 
-The shell exposes 51 of them as controller box destinations (57 destinations, ids 14-37, 40-43, 45-66, 68-74 of
+The shell exposes 54 of them as controller box destinations (60 destinations, ids 14-37, 40-43, 45-66, 68-77 of
 `docs/parameters.md`; ids 35-37, 45, 46 and 51 have no raw parameter) and saves the rest with the patch text (`vcore-patch/1`) and the CLAP state
 (`oscairn-va-state 5`); the knobs (ids 3-10) are the raw `PartAssignableKnobNValue` over 1023.
 
