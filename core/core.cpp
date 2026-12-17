@@ -152,10 +152,12 @@ VC_INLINE void oscillators(const Lane& l, const Ctl& c, int n, vf* buf) {
 // restarts at each master period at the master's fraction past it (x R); the slave's output is windowed by the master's phase p:
 // 1 - d + d W, W 0 at the restart, rising as 2 x^2 then 1 - 2 (1 - x)^2 over the period's first and last quarter (x = 4 min(p, 1 - p)),
 // 1 between; d the same curve of S / 4 (sync 1 and 2 fit at depths 0.108 and 0.462: 0.125 and 0.5; full from 4).
-// Mod: the phase read is moved by fmK x the modulator's table value m (oscillator 3, phase modulation), and the output crossfaded with
-// its product with m over the sine table's peak by ringR (ring: 1 - r + r m, va-units-2026-12-14 V).
-// Shaper (va-units-2026-12-14 U, W; all 5 waves 2026-12-17): 5th-order polynomial + quadratic soft-clipper per wave.
-// Pulse (wave 2) is unaffected (0.0001 dB across widths). Input is scaled by -0.5 / kSinePeak to match internal shaper scale.
+// Mod: the master phase p is moved by fmK x the modulator's table value m (oscillator 3, phase modulation) before sync (so when combined
+// with sync, both the slave phase pm x R and window W(pm) read the modulated master phase pm), and the output is crossfaded with
+// its product with m over the sine table's peak by ringR (ring: 1 - r + r m, va-units-2026-12-14 V, W).
+// Shaper (va-units-2026-12-14 U, W; all 5 waves 2026-12-17): 5th-order polynomial + quadratic soft-clipper per wave, applied after
+// the sync window (when Sync is on) and before ring modulation. Pulse (wave 2) is unaffected (0.0001 dB across widths). Input is scaled
+// by -0.5 / kSinePeak to match internal shaper scale.
 constexpr float kShpCoef[5][7] = {
     {1.814941f,  0.048065f, 0.000589f, -0.060181f, 97.125000f, 0.036316f, 0.001068f},  // saw
     {2.027344f, -0.255280f, 0.000555f,  0.018433f, 68.921875f, 0.034851f, 0.006561f},  // saw 2
@@ -176,17 +178,24 @@ VC_INLINE void oscRun(const Lane& l, int o, const float* t, vf a, int n, vf* buf
         i = i + di; w = w + dw; p = p + i;
         const vm m = p >= one;
         p = p - and0(m, one);
-        vf q = p, g = a;
+        vf pm = p;
+        if constexpr (Mod) { pm = fma(fmK, mod[k], pm); pm = pm - vfloor(pm); }
+        vf q = pm, g = a, sw = one;
         if constexpr (Sync) {
             R = R + dR;
-            ps = sel(m, p * R, fma(i, R, ps));
-            ps = ps - vfloor(ps);
+            if constexpr (Mod) {
+                ps = pm * R;
+                ps = ps - vfloor(ps);
+            } else {
+                ps = sel(m, p * R, fma(i, R, ps));
+                ps = ps - vfloor(ps);
+            }
             q = ps;
-            const vf x = vmin(splat(4.f) * vmin(p, one - p), one), y = one - x;
+            const vf x = vmin(splat(4.f) * vmin(pm, one - pm), one), y = one - x;
             const vf W = sel(x < splat(0.5f), splat(2.f) * x * x, fma(splat(-2.f) * y, y, one));
-            g = a * fma(d, W - one, one);
+            sw = fma(d, W - one, one);
+            if constexpr (!Shaper) g = a * sw;
         }
-        if constexpr (Mod) { q = fma(fmK, mod[k], q); q = q - vfloor(q); }
         vf v = tabRead(t, q * N, oa, ob, w);
         if constexpr (Pulse) {
             pw = pw + dpw;
@@ -194,6 +203,7 @@ VC_INLINE void oscRun(const Lane& l, int o, const float* t, vf a, int n, vf* buf
             v = v - tabRead(t, q2 * N, oa, ob, w);
         }
         if constexpr (Shaper) {
+            if constexpr (Sync) v = v * sw;
             shm = shm + dshm; shk = shk + dshk;
             const vf x = v * splat(-0.5f / kSinePeak);
             const vf tx = shk * x;
