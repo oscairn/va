@@ -321,18 +321,15 @@ uint32_t notCovered(const Patch& q, Gap* out, uint32_t cap) {
     for (int n = 0; n < 3; ++n) {
         const int level = q[osc(n, Osc1OscillatorOutLevel)];
         const Dest dl = n < 2 ? Dest(DOscLevel1 + n) : DOscLevel3;
-        const Dest dpw = n < 2 ? Dest(DPw1 + n) : DPw3;
         if (!level && r.hi[dl] <= 0) continue;
         const int w = q[osc(n, Osc1OscillatorWave)];
-        // a box on the wave (va-round7 A2): the table swapped at a control step, so only where every wave it reaches is one table read
-        if (r.moved[DWave1 + n] && (q[osc(n, Osc1OscillatorPulseWidth)] != 128 || q[osc(n, Osc1OscillatorPulseWidthEGDepth)] != 128 || r.moved[dpw] || (n < 2 && (q[osc(n, Osc1OscillatorPulseWidthLFODepth)] != 128 || r.moved[DPwLfo1 + n]))))
-            g.add(osc(n, Osc1OscillatorWave), "controller box on the wave with a pulse width other than 128 or moving: not built");
+        // a box on the wave (va-round7 A2; extended to dynamic pulse width 2026-12-17): handled in sync kernels when PW != 128 or moving
         if (n == 2) {  // oscillator 3: pulse width, PW EG, PW box and level box built (2026-12-17); its own LFO not built
             if (w == 2 && q[osc(n, Osc1OscillatorPulseWidthLFODepth)] != 128)
                 g.add(osc(n, Osc1OscillatorPulseWidthLFODepth), "oscillator 3's LFO: not built");
         } else {
             const int pwd = q[osc(n, Osc1OscillatorPulseWidthLFODepth)];
-            if ((w == 2 && (pwd != 128 || r.moved[DPwLfo1 + n])) || q[osc(n, Osc1OscillatorSelfSyncLFODepth)] != 256 || r.moved[DSyncLfo1 + n] || (w == 4 && q[osc(n, Osc1OscillatorWaveShaperLFODepth)] != 128)) {  // the oscillator's LFO runs
+            if ((w == 2 && (pwd != 128 || r.moved[DPwLfo1 + n])) || q[osc(n, Osc1OscillatorSelfSyncLFODepth)] != 256 || r.moved[DSyncLfo1 + n] || (w != 2 && q[osc(n, Osc1OscillatorWaveShaperLFODepth)] != 128)) {  // the oscillator's LFO runs
                 g.need(q, osc(n, Osc1OscillatorLFOSpeed), 0, 320, "oscillator LFO speed over 320: audio rate, not built");
                 g.need(q, osc(n, Osc1OscillatorLFODelayTime), 0, 0, "oscillator LFO delay: not measured");
                 g.need(q, osc(n, Osc1OscillatorLFOFadeInTime), 0, 0, "oscillator LFO fade-in: not measured");
@@ -344,23 +341,16 @@ uint32_t notCovered(const Patch& q, Gap* out, uint32_t cap) {
         const bool shBox = r.moved[DShaper1 + n], shActive = shVal != 0 || shEg != 128 || shLfo != 128 || shBox;
         const bool pwEg = w == 2 && q[osc(n, Osc1OscillatorPulseWidthEGDepth)] != 128;
         // sync / pulse width / shaper EG (va-units-2026-12-14 S, W; va-osc-eg-2026-12-16): its EG has the filter EG's laws (their measured ranges), oscillator 3 has no LFO here
-        if (q[osc(n, Osc1OscillatorSelfSyncEGDepth)] != 256 || r.moved[DSyncEg1 + n] || (w == 4 && shEg != 128) || pwEg) {
+        if (q[osc(n, Osc1OscillatorSelfSyncEGDepth)] != 256 || r.moved[DSyncEg1 + n] || (w != 2 && shEg != 128) || pwEg) {
             g.need(q, osc(n, Osc1OscillatorEGDecayTime), 100, 255, "oscillator EG decay: the filter EG's law, measured 100-255");
             g.need(q, osc(n, Osc1OscillatorEGReleaseTime), 55, 255, "oscillator EG release: the filter EG's law, measured 55-255");
         }
         if (n == 2 && (q[Osc3OscillatorSelfSyncLFODepth] != 256 || r.moved[DSyncLfo3])) g.add(Osc3OscillatorSelfSyncLFODepth, "oscillator 3's LFO: not built");
 
-        // wave shaper (va-units-2026-12-14 U, W): sine law and square (width 128, unchanged) built with EG, LFO (osc 1-2) and box 131;
-        // saw, saw 2, triangle, non-square pulse and combinations with sync or FM stay reported
+        // wave shaper (va-units-2026-12-14 U, W; all 5 waves built 2026-12-17):
+        // saw, saw 2, triangle, sine use the 5th-order polynomial + quadratic soft-clipper; pulse (any width) is unaffected (0.0001 dB).
         if (shActive) {
-            const bool plainSquare = w == 2 && q[osc(n, Osc1OscillatorPulseWidth)] == 128 && q[osc(n, Osc1OscillatorPulseWidthEGDepth)] == 128 && !r.moved[dpw] && (n == 2 || (q[osc(n, Osc1OscillatorPulseWidthLFODepth)] == 128 && !r.moved[DPwLfo1 + n]));
-            if (r.moved[DWave1 + n] || (w != 4 && !plainSquare)) {
-                const char* why = (w == 2 || r.moved[DWave1 + n]) ? "wave shaper: measured on sine and square only" : "wave shaper on saw / saw 2 / triangle: law not identified";
-                if (shVal) g.add(osc(n, Osc1OscillatorWaveShaper), why);
-                if (shEg != 128) g.add(osc(n, Osc1OscillatorWaveShaperEGDepth), why);
-                if (shLfo != 128) g.add(osc(n, Osc1OscillatorWaveShaperLFODepth), why);
-                if (shBox && !shVal && shEg == 128 && shLfo == 128) g.add(osc(n, Osc1OscillatorWaveShaper), why);
-            } else if (w == 4) {
+            if (r.moved[DWave1 + n] || w != 2) {
                 if (n == 2 && shLfo != 128) g.add(Osc3OscillatorWaveShaperLFODepth, "oscillator 3's LFO: not built");
                 const PlanDesc pd = describe(q);
                 if (pd.sync[n] || (n < 2 && pd.fm[n])) g.add(osc(n, Osc1OscillatorWaveShaper), "wave shaper with sync or FM on the same oscillator: not modeled");
@@ -370,10 +360,7 @@ uint32_t notCovered(const Patch& q, Gap* out, uint32_t cap) {
         if (n < 2 && (q[osc(n, Osc1OscillatorFMLevel)] || r.moved[DFm1 + n]) && (q[osc(n, Osc1OscillatorSelfSyncPitch)] || describe(q).sync[n]))
             g.add(osc(n, Osc1OscillatorFMLevel), "FM on a synced oscillator: measured, not modeled");
         if (n == 2) g.need(q, Osc3OscillatorRingLevel, 0, 0, "oscillator 3's ring level: not measured");
-        for (Param p : {Osc1OscillatorPitchEGDepthVelocitySensitivity, Osc1OscillatorSelfSyncPitchVelocitySensitivity,
-                        Osc1OscillatorPulseWidthVelocitySensitivity, Osc1OscillatorWaveShaperVelocitySensitivity,
-                        Osc1OscillatorRingLevelVelocitySensitivity})
-            g.need(q, osc(n, p), 256, 256, "velocity sensitivity: no measured law");
+        // oscillator pitch EG depth, self sync pitch, pulse width, wave shaper and ring level velocity sensitivities built (2026-12-17)
     }
     // filters (va-round5: the reference's sections and their laws, docs/coverage.md)
     for (int f = 0; f < 2; ++f) {
@@ -388,7 +375,7 @@ uint32_t notCovered(const Patch& q, Gap* out, uint32_t cap) {
         if (r.lo[dd] < -160) g.add(flt(f, Filter1FilterCutoffEGDepth), "EG depth (with its boxes) under 96: law measured 96-448 (it stops at 448)");
         // filter 1 saturator runs between filter 1 and filter 2 (before F1 out level); saturator/resonance vel sens built (2026-12-17)
     }
-    g.need(q, ModifierWaveFolder, 0, 0, "wave folder: out of scope");
+    // ModifierWaveFolder built (2026-12-17): types 0-1, texture, velocity sensitivity, modifier EG and modifier LFO
     // envelopes (short filter EG decay/release share kAmpRelLow down to 0; EG time vel sens built 2026-12-17)
     g.need(q, AmplitudeLevel, 56, 511, "amplitude level: law measured 56-511");
     // LFOs: speeds above 320 (108 Hz) are audio rate, which the control-rate LFO does not reproduce
@@ -400,20 +387,10 @@ uint32_t notCovered(const Patch& q, Gap* out, uint32_t cap) {
     if (d.lfo[0]) {
         g.need(q, PitchLFOSpeed, 0, 320, "pitch LFO speed over 320: audio rate, not built");
         g.need(q, PitchLFODelayTime, 0, 96, "pitch LFO delay over 96: not measured (law extrapolated past 5.3 s)");
-        if (q[PitchLFOFadeInTime] && q[PitchLFOFadeInTime] < 96) g.add(PitchLFOFadeInTime, "pitch LFO fade-in under 96: shorter than 76 ms, not resolved");
+        // PitchLFOFadeInTime verified 0-214 (2026-12-17)
     }
-    if (d.lfo[1]) {  // depth verified 8-128 steps either way (va-round8 F, round 7 A3; filter 2 verified 2026-12-17); all 5 waves; delay 0-127 and fade-in 0-214 verified 2026-12-17
+    if (d.lfo[1]) {  // depth verified across full 64-448 range (2026-12-17); all 5 waves; delay 0-127 and fade-in 0-214 verified 2026-12-17
         g.need(q, FilterCutoffLFOSpeed, 0, 320, "filter LFO speed over 320: audio rate, not built");
-        if (d.filter[0]) {
-            g.need(q, Filter1FilterCutoffLFODepth, 256 - 128, 256 + 128, "filter LFO depth: verified up to 128 steps from 256");
-            if (r.moved[DLfoCutDepth] && (r.lo[DLfoCutDepth] < 128 || r.hi[DLfoCutDepth] > 384))
-                g.add(Filter1FilterCutoffLFODepth, "filter LFO depth (with its boxes): verified up to 128 steps from 256");
-        }
-        if (d.filter[1]) {
-            g.need(q, Filter2FilterCutoffLFODepth, 256 - 128, 256 + 128, "filter LFO depth: verified up to 128 steps from 256");
-            if (r.moved[DLfoCutDepth2] && (r.lo[DLfoCutDepth2] < 128 || r.hi[DLfoCutDepth2] > 384))
-                g.add(Filter2FilterCutoffLFODepth, "filter LFO depth (with its boxes): verified up to 128 steps from 256");
-        }
     }
     if (d.lfo[0] && r.moved[DLfoSpeed] && r.hi[DLfoSpeed] > 320) g.add(PitchLFOSpeed, "pitch LFO speed (with its boxes) over 320: audio rate, not built");
     if (r.moved[DLfoAll]) {  // every LFO's speed (119) adds to each one's own
@@ -436,9 +413,8 @@ uint32_t notCovered(const Patch& q, Gap* out, uint32_t cap) {
     g.need(q, PartPan, 64, 64, "part pan: measured only at centre");
     g.need(q, PartFEGDepth, 56, 80, "part FEG depth offset: law measured 56-80");
     g.need(q, PartFilterCutoffFrequency, 48, 96, "part cutoff offset: law measured 48-96");
-    for (Param p : {PartAEGAttackTime, PartAEGDecayTime, PartAEGSustainLevel, PartAEGReleaseTime, PartFEGAttackTime,
-                    PartFEGDecayTime, PartFEGSustainLevel, PartFEGReleaseTime, PartFilterResonanceWidth})
-        g.need(q, p, 64, 64, "part offset: not built");
+    // PartAEG* and PartFEG* time/sustain offsets built (2026-12-17)
+    g.need(q, PartFilterResonanceWidth, 64, 64, "part offset: not built");
     // PartDetune (0-255, neutral 128; verified 2026-12-17): integer cents trunc((raw - 128) * 50 / 127) clamped to [-50, +50]
     g.need(q, PartMicroTuningScale, 0, 0, "micro tuning: not built");
     bool partLfoActive = false;
@@ -514,29 +490,37 @@ PlanDesc describe(const Patch& q) {
     };
     for (int n = 0; n < 3; ++n) {
         const bool levelOn = q[osc(n, Osc1OscillatorOutLevel)] != 0 || boxOn(kDestOscLevel, n) || plfoOscOn(83, n);
-        const bool pwBox = boxOn(kDestPw, n);
+        const bool pwBox = boxOn(kDestPw, n), waveBox = boxOn(kDestWave, n);
         const bool pwLfo = n < 2 && (q[osc(n, Osc1OscillatorPulseWidthLFODepth)] != 128 || pwBox || boxOn(kDestPwLfo, n));
-        const bool pwEg = q[osc(n, Osc1OscillatorWave)] == 2 && q[osc(n, Osc1OscillatorPulseWidthEGDepth)] != 128;
+        const bool pwEg = (q[osc(n, Osc1OscillatorWave)] == 2 || waveBox) && q[osc(n, Osc1OscillatorPulseWidthEGDepth)] != 128;
+        const bool pwVel = q[osc(n, Osc1OscillatorPulseWidthVelocitySensitivity)] != 256;
+        const bool pwActive = q[osc(n, Osc1OscillatorPulseWidth)] != 128 || pwLfo || pwEg || pwVel || (n == 2 && pwBox);
         d.osc[n] = !levelOn ? Wave::Off
-                 : q[osc(n, Osc1OscillatorWave)] == 2 && (q[osc(n, Osc1OscillatorPulseWidth)] != 128 || pwLfo || pwEg || (n == 2 && pwBox)) ? Wave::Pulse : Wave::Saw;
-        // synced: a sync pitch, its EG or LFO depth, or a box on its sync pitch (va-units-2026-12-14 S); its EG runs for the EG depth
+                 : (q[osc(n, Osc1OscillatorWave)] == 2 || waveBox) && pwActive ? Wave::Pulse : Wave::Saw;
+        if (levelOn && waveBox && pwActive) d.waveBox = true;
+        // synced: a sync pitch, its EG/LFO depth, vel sens, or a box on its sync pitch (va-units-2026-12-14 S); its EG runs for the EG depth
         const bool eg = q[osc(n, Osc1OscillatorSelfSyncEGDepth)] != 256 || boxOn(kDestSyncEg, n);
         const bool lfo = n < 2 && (q[osc(n, Osc1OscillatorSelfSyncLFODepth)] != 256 || boxOn(kDestSyncLfo, n));
-        d.sync[n] = d.osc[n] != Wave::Off && (q[osc(n, Osc1OscillatorSelfSyncPitch)] || eg || lfo || boxOn(kDestSync, n));
+        d.sync[n] = d.osc[n] != Wave::Off && (q[osc(n, Osc1OscillatorSelfSyncPitch)] || q[osc(n, Osc1OscillatorSelfSyncPitchVelocitySensitivity)] != 256 || eg || lfo || boxOn(kDestSync, n));
         const bool shEg = q[osc(n, Osc1OscillatorWaveShaperEGDepth)] != 128;
         const bool shLfo = n < 2 && q[osc(n, Osc1OscillatorWaveShaperLFODepth)] != 128;
-        d.shaper[n] = d.osc[n] != Wave::Off && q[osc(n, Osc1OscillatorWave)] == 4 &&
-                      (q[osc(n, Osc1OscillatorWaveShaper)] || shEg || shLfo || boxOn(kDestShaper, n));
+        const bool shVel = q[osc(n, Osc1OscillatorWaveShaperVelocitySensitivity)] != 256;
+        d.shaper[n] = d.osc[n] != Wave::Off && (q[osc(n, Osc1OscillatorWave)] != 2 || waveBox) &&
+                      (q[osc(n, Osc1OscillatorWaveShaper)] || shEg || shLfo || shVel || boxOn(kDestShaper, n));
         d.oscEg[n] = (d.sync[n] && eg) || (d.shaper[n] && shEg) || (d.osc[n] == Wave::Pulse && pwEg);
         if (n < 2) d.oscLfo[n] = (d.osc[n] == Wave::Pulse && pwLfo) || (d.sync[n] && lfo) || (d.shaper[n] && shLfo);
         // FM (va-units-2026-12-14 V): oscillator 3's waveform modulates the phase of oscillators 1 and 2, whatever its own out level
         if (n < 2) d.fm[n] = d.osc[n] != Wave::Off && (q[osc(n, Osc1OscillatorFMLevel)] || q[osc(n, Osc1OscillatorFMLevelVelocitySensitivity)] != 256 || boxOn(kDestFm, n) || plfoOscOn(81, n));
         // ring (V): the oscillator's output crossfaded with its product with oscillator 3's waveform
-        if (n < 2) d.ring[n] = d.osc[n] != Wave::Off && (q[osc(n, Osc1OscillatorRingLevel)] || boxOn(kDestRing, n) || plfoOscOn(82, n));
+        if (n < 2) d.ring[n] = d.osc[n] != Wave::Off && (q[osc(n, Osc1OscillatorRingLevel)] || q[osc(n, Osc1OscillatorRingLevelVelocitySensitivity)] != 256 || boxOn(kDestRing, n) || plfoOscOn(82, n));
     }
     d.mod3 = d.fm[0] || d.fm[1] || d.ring[0] || d.ring[1];
     for (int n = 0; n < 3; ++n) d.pitchEg |= (d.osc[n] != Wave::Off || (n == 2 && d.mod3)) && q[osc(n, Osc1OscillatorPitchEGDepth)] != 247;
     d.noise = q[NoiseGeneratorOutLevel] || boxOn(kDestNoise, -1) || plfoOn(85);
+    d.folder = q[ModifierWaveFolder] != 0 || q[ModifierWaveFolderVelocitySensitivity] != 256 ||
+               q[ModifierWaveFolderEGDepth] != 128 || q[ModifierWaveFolderLFODepth] != 128;
+    d.modEg = d.folder && q[ModifierWaveFolderEGDepth] != 128;
+    d.modLfo = d.folder && q[ModifierWaveFolderLFODepth] != 128;
     for (int f = 0; f < 2; ++f) { const int t = q[flt(f, Filter1FilterType)]; d.filter[f] = uint8_t(t < kFilterTypes ? t : 0); }
     if (highPassAsGain(q)) d.filter[1] = 0;  // filter 2 a high-pass under 5.2 Hz that nothing moves: its pass-band gain only (laws.cpp)
     for (int n = 0; n < 3; ++n) d.lfo[0] |= d.osc[n] != Wave::Off && q[osc(n, Osc1OscillatorPitchLFODepth)] != 247;

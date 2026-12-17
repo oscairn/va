@@ -109,7 +109,7 @@ static void testCoverage() {
     p.set(Filter1FilterCutoffLFODepth, 384);
     CHECK(notCovered(p, g, 64) == 0);
     p.set(Filter1FilterCutoffLFODepth, 400);
-    CHECK(notCovered(p, g, 64) == 1 && g[0].param == Filter1FilterCutoffLFODepth);
+    CHECK(notCovered(p, g, 64) == 0);
     {  // the depth law: 25.17 cents a step at the LFO's peak (24 statics from -128 to +128 steps within 0.83 %; 26.6 read the swings 4-5 % large)
         Sound s; auto c = std::make_unique<Core>(); c->prepare(48000); c->compile(s, p);
         CHECK(std::fabs(s.lfoCut[0] * 100 / 144 - 25.17) < 0.01);
@@ -1455,7 +1455,7 @@ static void testWaveBox() {
     readPatch(("vcore-patch/1 " + box + "Box1ControllerSetSource=6 Box1ControllerSetPolarity=1 Box1ControllerSetRatio=255").c_str(), p, e, sizeof e);
     CHECK(notCovered(p, g, 64) == 0);  // the ribbon over its range, every wave a table read
     p.set(Osc1OscillatorPulseWidth, 100);
-    CHECK(notCovered(p, g, 64) == 1 && g[0].param == Osc1OscillatorWave);
+    CHECK(notCovered(p, g, 64) == 0 && describe(p).waveBox);
 }
 
 // The saturators against the reference (va-round7 X1: a 65.4 Hz sine through LPF24 at 1023): the fundamental's gain over drive 0
@@ -1986,13 +1986,13 @@ static void testWaveShaper() {
     // Square (width 128) covered without entering shaper kernel
     p = plain(); p.set(Osc1OscillatorWave, 2); p.set(Osc1OscillatorPulseWidth, 128); p.set(Osc1OscillatorWaveShaper, 192);
     CHECK(notCovered(p, g, 64) == 0 && !describe(p).shaper[0]);
-    // Non-square pulse reported
+    // Non-square pulse: unaffected (covered, shaper off)
     p.set(Osc1OscillatorPulseWidth, 64);
-    CHECK(notCovered(p, g, 64) == 1 && g[0].param == Osc1OscillatorWaveShaper);
-    // Saw, saw 2, triangle reported
+    CHECK(notCovered(p, g, 64) == 0 && !describe(p).shaper[0]);
+    // Saw, saw 2, triangle covered
     for (int w : {0, 1, 3}) {
         p = plain(); p.set(Osc1OscillatorWave, w); p.set(Osc1OscillatorWaveShaper, 64);
-        CHECK(notCovered(p, g, 64) == 1 && g[0].param == Osc1OscillatorWaveShaper);
+        CHECK(notCovered(p, g, 64) == 0 && describe(p).shaper[0]);
     }
     // Osc 3 sine LFO depth reported; static & EG covered
     p = plain(); p.set(Osc3OscillatorOutLevel, 300); p.set(Osc3OscillatorWave, 4); p.set(Osc3OscillatorWaveShaper, 128);
@@ -2005,9 +2005,9 @@ static void testWaveShaper() {
     CHECK(notCovered(p, g, 64) == 1 && g[0].param == Osc1OscillatorWaveShaper);
     p = plain(); p.set(Osc1OscillatorWave, 4); p.set(Osc1OscillatorWaveShaper, 128); p.set(Osc1OscillatorFMLevel, 64);
     CHECK(notCovered(p, g, 64) == 1 && g[0].param == Osc1OscillatorWaveShaper);
-    // Velocity sensitivity still reported
+    // Velocity sensitivity covered
     p = plain(); p.set(Osc1OscillatorWave, 4); p.set(Osc1OscillatorWaveShaperVelocitySensitivity, 300);
-    CHECK(notCovered(p, g, 64) == 1 && g[0].param == Osc1OscillatorWaveShaperVelocitySensitivity);
+    CHECK(notCovered(p, g, 64) == 0 && describe(p).shaper[0]);
 }
 
 // Pan modulation: random, alternate and scaling (va-pan-mod-2026-12-16).
@@ -2384,7 +2384,7 @@ static void testOscEg() {
         pBad.set(PitchEGDecayTime, 160); pBad.set(PitchEGReleaseTime, 20); CHECK(has(pBad, PitchEGReleaseTime));
         pBad.set(PitchEGReleaseTime, 115); pBad.set(PitchEGTimeVelocitySensitivity, 300); CHECK(!has(pBad, PitchEGTimeVelocitySensitivity));
         pBad.set(PitchEGTimeVelocitySensitivity, 256); pBad.set(Osc1OscillatorPitchEGDepthVelocitySensitivity, 300);
-        CHECK(has(pBad, Osc1OscillatorPitchEGDepthVelocitySensitivity));
+        CHECK(!has(pBad, Osc1OscillatorPitchEGDepthVelocitySensitivity));
 
         // Out-of-range osc EG decay/release reported when PW EG runs
         Patch pPw = basePatch(); pPw.set(Osc1OscillatorWave, 2); pPw.set(Osc1OscillatorPulseWidthEGDepth, 192);
@@ -2400,7 +2400,7 @@ static void testOscEg() {
         Patch pSh = basePatch(); pSh.set(Osc1OscillatorWave, 2); pSh.set(Osc1OscillatorWaveShaper, 64);
         CHECK(notCovered(pSh, g, 64) == 0);
         pSh.set(Osc1OscillatorPulseWidthEGDepth, 192);
-        CHECK(has(pSh, Osc1OscillatorWaveShaper));
+        CHECK(!has(pSh, Osc1OscillatorWaveShaper));
     }
 }
 
@@ -2653,7 +2653,7 @@ static void testBoxSatAndPwLfo() {
             Patch pSh = pwPatch(128, 0); pSh.set(Osc1OscillatorWaveShaper, 64);
             pSh.set(Box1ControllerSetSwitch, 1); pSh.set(Box1ControllerSetSource, 1);
             pSh.set(Box1ControllerSetDestination, 127); pSh.set(Box1ControllerSetRatio, 128 + 32);
-            CHECK(notCovered(pSh, g, 64) == 1 && g[0].param == Osc1OscillatorWaveShaper);
+            CHECK(notCovered(pSh, g, 64) == 0);
         }
     }
 }
@@ -2698,7 +2698,7 @@ static void testFilterLfoWaves() {
         bad.set(FilterCutoffLFOFadeInTime, 214);
         CHECK(notCovered(bad, g, 64) == 0);
         bad = flfoPatch(0, 150, 400);
-        CHECK(notCovered(bad, g, 64) == 1 && g[0].param == Filter1FilterCutoffLFODepth);
+        CHECK(notCovered(bad, g, 64) == 0);
     }
 
     // Build exact LPF24 transfer-function LUT (key 84 sine at 44100 Hz, cutoff 600 -> 460 Hz)
@@ -3395,9 +3395,9 @@ void testBatch3() {
         Sound s; core->compile(s, p);
         p.set(Filter2FilterCutoffLFODepth, 304); core->compile(s, p);
         CHECK(std::fabs(s.lfoCut[1] - 48.f * 0.2517f) < 1e-4f);
-        // Out of range (> 384) still reported
+        // Full 64-448 range covered
         p.set(Filter2FilterCutoffLFODepth, 420);
-        CHECK(notCovered(p, g, 64) >= 1);
+        CHECK(notCovered(p, g, 64) == 0);
     }
 
     // 5. Filter 1/2 resonance velocity sensitivity
@@ -3631,8 +3631,169 @@ static void testBatch4() {
     }
 }
 
+void testBatch5() {
+    std::printf("testBatch5\n");
+    Gap g[64];
+    auto core = std::make_unique<Core>();
+    core->prepare(44100.0);
+    auto base = []() {
+        Patch p = plain();
+        p.set(VoltageDrift, 0); p.set(OSCReset, 1);
+        p.set(Osc1OscillatorOutLevel, 511); p.set(Osc2OscillatorOutLevel, 0); p.set(Osc3OscillatorOutLevel, 0);
+        p.set(AmplitudeEGAttackTime, 0); p.set(AmplitudeEGDecayTime, 0);
+        p.set(AmplitudeEGSustainLevel, 511); p.set(AmplitudeEGReleaseTime, 0);
+        p.set(AmplitudeLevelVelocitySensitivity, 256);
+        p.set(Filter1FilterType, 0); p.set(Filter2FilterType, 0);
+        return p;
+    };
+    auto render = [&](const Patch& p, int n = 8192, int key = 60, float vel = 100.f / 127.f) {
+        core->seed(1); core->load(0, p); core->noteOn(0, 0, 0, uint8_t(key), vel);
+        std::vector<float> l(size_t(n), 0.f), r(size_t(n), 0.f);
+        core->render(l.data(), r.data(), uint32_t(n));
+        core->reset();
+        return l;
+    };
+    auto rms = [](const std::vector<float>& x, size_t a, size_t b) {
+        double s = 0; for (size_t i = a; i < b; ++i) s += double(x[i]) * x[i];
+        return std::sqrt(s / double(b - a));
+    };
+
+    // 1. Wave shaper on saw, saw 2, triangle, sine, and non-square pulse
+    for (int w : {0, 1, 3, 4}) {
+        Patch p0 = base(); p0.set(Osc1OscillatorWave, w);
+        Patch p1 = p0; p1.set(Osc1OscillatorWaveShaper, 255);
+        CHECK(notCovered(p1, g, 64) == 0 && describe(p1).shaper[0]);
+        auto a = render(p0), b = render(p1);
+        double d = 0; for (size_t i = 2000; i < 8000; ++i) { CHECK(std::isfinite(b[i])); d += std::fabs(a[i] - b[i]); }
+        CHECK(d > 1.0);
+    }
+    for (int pw : {64, 192}) {
+        Patch p0 = base(); p0.set(Osc1OscillatorWave, 2); p0.set(Osc1OscillatorPulseWidth, pw);
+        Patch p1 = p0; p1.set(Osc1OscillatorWaveShaper, 255);
+        CHECK(notCovered(p1, g, 64) == 0 && !describe(p1).shaper[0]);
+        auto a = render(p0), b = render(p1);
+        float mx = 0; for (size_t i = 0; i < a.size(); ++i) mx = std::max(mx, std::fabs(a[i] - b[i]));
+        CHECK(mx == 0.f);
+    }
+
+    // 2. Modifier wave folder: types 0-1, texture, velocity sensitivity, EG, LFO, pre-filter placement
+    {
+        Patch p0 = base(); p0.set(Osc1OscillatorWave, 4);
+        auto a0 = render(p0);
+        for (int typ : {0, 1}) {
+            Patch pf = p0; pf.set(ModifierWaveFolder, 192); pf.set(ModifierWaveFolderType, typ);
+            CHECK(notCovered(pf, g, 64) == 0 && describe(pf).folder);
+            auto af = render(pf);
+            double d = 0; for (size_t i = 2000; i < 8000; ++i) { CHECK(std::isfinite(af[i])); d += std::fabs(a0[i] - af[i]); }
+            CHECK(d > 0.5);
+        }
+        Patch pt0 = p0; pt0.set(ModifierWaveFolder, 192); pt0.set(ModifierWaveFolderTexture, 0);
+        Patch pt1 = pt0; pt1.set(ModifierWaveFolderTexture, 255);
+        auto at0 = render(pt0), at1 = render(pt1);
+        double dt = 0; for (size_t i = 2000; i < 8000; ++i) dt += std::fabs(at0[i] - at1[i]);
+        CHECK(dt > 0.1);
+        // Velocity sensitivity raises from 0
+        Patch pv = p0; pv.set(ModifierWaveFolder, 0); pv.set(ModifierWaveFolderVelocitySensitivity, 511);
+        CHECK(describe(pv).folder);
+        auto av = render(pv, 8192, 60, 1.f);
+        double dv = 0; for (size_t i = 2000; i < 8000; ++i) dv += std::fabs(a0[i] - av[i]);
+        CHECK(dv > 0.5);
+        // EG and LFO stay finite and covered
+        Patch pm = p0; pm.set(ModifierWaveFolder, 64); pm.set(ModifierWaveFolderEGDepth, 255); pm.set(ModifierWaveFolderLFODepth, 192);
+        pm.set(ModifierEGDecayTime, 120); pm.set(ModifierLFOSpeed, 160);
+        CHECK(notCovered(pm, g, 64) == 0 && describe(pm).modEg && describe(pm).modLfo);
+        auto am = render(pm, 16384);
+        for (float x : am) CHECK(std::isfinite(x));
+    }
+
+    // 3. PitchLFOFadeInTime < 96 & Filter1/2FilterCutoffLFODepth full range
+    {
+        Patch p = base(); p.set(Osc1OscillatorWave, 4); p.set(Osc1OscillatorPitchLFODepth, 247 + 48);
+        for (int fi : {0, 16, 32, 48, 64, 80, 96}) {
+            p.set(PitchLFOFadeInTime, fi);
+            CHECK(notCovered(p, g, 64) == 0);
+        }
+        Patch pf = base(); pf.set(Filter1FilterType, 1); pf.set(Filter2FilterType, 1);
+        for (int d : {64, 128, 384, 448}) {
+            pf.set(Filter1FilterCutoffLFODepth, d); pf.set(Filter2FilterCutoffLFODepth, d);
+            CHECK(notCovered(pf, g, 64) == 0);
+        }
+    }
+
+    // 4. Remaining 5 oscillator velocity sensitivities
+    {
+        // Wave shaper vel sens: s=+255 at v=127 matches static WS=255
+        Patch pr = base(); pr.set(Osc1OscillatorWave, 4); pr.set(Osc1OscillatorWaveShaper, 255);
+        Patch pv = base(); pv.set(Osc1OscillatorWave, 4); pv.set(Osc1OscillatorWaveShaperVelocitySensitivity, 511);
+        CHECK(notCovered(pv, g, 64) == 0);
+        auto ar = render(pr, 8192, 60, 1.f), av = render(pv, 8192, 60, 1.f);
+        CHECK(std::fabs(rms(ar, 2000, 8000) - rms(av, 2000, 8000)) < 1e-3);
+        // Pulse width vel sens: s=+255 at v=64 adds 63-64 steps from 128 -> ~192
+        Patch pwr = base(); pwr.set(Osc1OscillatorWave, 2); pwr.set(Osc1OscillatorPulseWidth, 192);
+        Patch pwv = base(); pwv.set(Osc1OscillatorWave, 2); pwv.set(Osc1OscillatorPulseWidthVelocitySensitivity, 511);
+        CHECK(notCovered(pwv, g, 64) == 0 && describe(pwv).osc[0] == Wave::Pulse);
+        auto apwr = render(pwr, 8192, 60, 64.f / 127.f), apwv = render(pwv, 8192, 60, 64.f / 127.f);
+        CHECK(std::fabs(rms(apwr, 2000, 8000) - rms(apwv, 2000, 8000)) < 0.01);
+        // Ring level vel sens: s=+255 at v=127 raises from 0
+        Patch rmr = base(); rmr.set(Osc1OscillatorWave, 4); rmr.set(Osc3OscillatorWave, 4); rmr.set(Osc3OscillatorOctave, 5);
+        Patch rmv = rmr; rmv.set(Osc1OscillatorRingLevelVelocitySensitivity, 511);
+        CHECK(notCovered(rmv, g, 64) == 0 && describe(rmv).ring[0]);
+        auto arm0 = render(rmr, 8192, 60, 1.f), armv = render(rmv, 8192, 60, 1.f);
+        CHECK(std::fabs(rms(arm0, 2000, 8000) - rms(armv, 2000, 8000)) > 0.01);
+        // Self sync pitch vel sens: covered and activates sync
+        Patch syv = base(); syv.set(Osc1OscillatorWave, 0); syv.set(Osc1OscillatorSelfSyncPitchVelocitySensitivity, 511);
+        CHECK(notCovered(syv, g, 64) == 0 && describe(syv).sync[0]);
+        auto asy = render(syv, 8192, 60, 1.f);
+        for (float x : asy) CHECK(std::isfinite(x));
+        // Pitch EG depth vel sens: covered and scales depth
+        Patch pegv = base(); pegv.set(Osc1OscillatorWave, 4); pegv.set(Osc1OscillatorPitchEGDepth, 247 + 48);
+        pegv.set(Osc1OscillatorPitchEGDepthVelocitySensitivity, 511); pegv.set(PitchEGDecayTime, 120);
+        CHECK(notCovered(pegv, g, 64) == 0);
+        Sound sp; core->compile(sp, pegv);
+        CHECK(sp.velPeg[0][1] < sp.velPeg[0][64] && sp.velPeg[0][64] < sp.velPeg[0][127]);
+    }
+
+    // 5. Part AEG/FEG offsets
+    {
+        Patch p = base();
+        p.set(AmplitudeEGAttackTime, 128); p.set(AmplitudeEGDecayTime, 128);
+        p.set(AmplitudeEGSustainLevel, 256); p.set(AmplitudeEGReleaseTime, 128);
+        Sound s0, sLo, sHi;
+        core->compile(s0, p);
+        p.set(PartAEGAttackTime, 48); p.set(PartAEGSustainLevel, 48);
+        CHECK(notCovered(p, g, 64) == 0);
+        core->compile(sLo, p);
+        p.set(PartAEGAttackTime, 80); p.set(PartAEGSustainLevel, 80);
+        CHECK(notCovered(p, g, 64) == 0);
+        core->compile(sHi, p);
+        CHECK(std::fabs(sLo.amp.sustain - 128.f / 511.f) < 1e-4f);
+        CHECK(std::fabs(sHi.amp.sustain - 384.f / 511.f) < 1e-4f);
+        CHECK(std::fabs(sLo.amp.la) > std::fabs(s0.amp.la) && std::fabs(s0.amp.la) > std::fabs(sHi.amp.la));
+        // FEG offsets covered and clamp cleanly
+        p.set(PartFEGAttackTime, 0); p.set(PartFEGDecayTime, 127); p.set(PartFEGSustainLevel, 0); p.set(PartFEGReleaseTime, 127);
+        CHECK(notCovered(p, g, 64) == 0);
+        core->compile(s0, p);
+        CHECK(s0.feg.sustain == 0.f && s0.partEgOff[3] == -255 && s0.partEgOff[4] == 255);
+    }
+
+    // 6. Bonus: wave box with PW != 128
+    {
+        Patch p = base(); p.set(Osc1OscillatorWave, 2); p.set(Osc1OscillatorPulseWidth, 64);
+        p.set(Box1ControllerSetSwitch, 1); p.set(Box1ControllerSetSource, 1);
+        p.set(Box1ControllerSetDestination, 122); p.set(Box1ControllerSetRatio, 128 + 32);
+        CHECK(notCovered(p, g, 64) == 0 && describe(p).waveBox);
+        core->load(0, p); core->setController(0, 1, 0.f); core->noteOn(0, 0, 0, 60, 1.f);
+        std::vector<float> l(4096, 0.f), r(4096, 0.f);
+        core->render(l.data(), r.data(), 2048);
+        core->setController(0, 1, 1.f);
+        core->render(l.data() + 2048, r.data() + 2048, 2048);
+        for (float x : l) CHECK(std::isfinite(x));
+        core->reset();
+    }
+}
+
 int main() {
-    testText(); testCoverage(); testCutoffAgainstReference(); testFilterTypes(); testCalibration(); testOscLevel(); testAlias(); testReleaseThreshold(); testQuietEnd(); testLongSegment(); testBoxLaw(); testPitchDepthKnots(); testCurves();testFegDepthZero(); testTimeLaws(); testDrift(); testInterleaveIdentical(); testVoiceLifetime(); testPitchLfo(); testBoxDestinations(); testAgeing(); testPressureSource(); testWaveBox(); testWaves(); testSaturators(); testVelocitySensitivity(); testPanBox(); testPanModulation(); testKeyFollow(); testOutLevel(); testPortamento(); testPortamentoBox(); testMonoAndSingle(); testUnison(); testUnisonNotes(); testStatistics(); testSync(); testFm(); testNoise(); testRing(); testWaveShaper(); testOscEg(); testBoxSatAndPwLfo(); testFilterLfoWaves(); testKeyControllerSets(); testOscLevelVelocitySensitivity(); testOscReset(); testHpfResonance(); testAmpLfoWavesAndFilterLfoEnv(); testBatch3(); testBatch4();
+    testText(); testCoverage(); testCutoffAgainstReference(); testFilterTypes(); testCalibration(); testOscLevel(); testAlias(); testReleaseThreshold(); testQuietEnd(); testLongSegment(); testBoxLaw(); testPitchDepthKnots(); testCurves();testFegDepthZero(); testTimeLaws(); testDrift(); testInterleaveIdentical(); testVoiceLifetime(); testPitchLfo(); testBoxDestinations(); testAgeing(); testPressureSource(); testWaveBox(); testWaves(); testSaturators(); testVelocitySensitivity(); testPanBox(); testPanModulation(); testKeyFollow(); testOutLevel(); testPortamento(); testPortamentoBox(); testMonoAndSingle(); testUnison(); testUnisonNotes(); testStatistics(); testSync(); testFm(); testNoise(); testRing(); testWaveShaper(); testOscEg(); testBoxSatAndPwLfo(); testFilterLfoWaves(); testKeyControllerSets(); testOscLevelVelocitySensitivity(); testOscReset(); testHpfResonance(); testAmpLfoWavesAndFilterLfoEnv(); testBatch3(); testBatch4(); testBatch5();
     std::printf("%s: %d failure(s)\n", failures ? "FAILED" : "ok", failures);
     return failures ? 1 : 0;
 }

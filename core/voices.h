@@ -142,6 +142,15 @@ struct Sound {
     bool hasSatVel = false;      // true if either active filter has non-neutral saturator drive velocity sensitivity
     int16_t velFm[2][128] = {};  // FM level delta (raw steps, round(sens * ve / 128))
     bool hasFmVel = false;       // true if osc 1 or 2 has non-neutral FM level velocity sensitivity
+    // Remaining oscillator velocity sensitivities (measured 2026-12-17):
+    // bit 0: pitch EG depth (multiplier x 128, same curve as velFeg); bit 1: sync pitch (trunc(s*ve*192/32768));
+    // bit 2: wave shaper (round(s*ve/128)); bit 3: pulse width (trunc(s*ve/256)); bit 4: ring level (round(s*ve/128)).
+    uint8_t oscModVelMask = 0;
+    uint8_t velPeg[3][128] = {};
+    int16_t velSync[3][128] = {}, velShaper[3][128] = {}, velRing[2][128] = {};
+    int8_t velPw[3][128] = {};
+    int16_t partEgOff[6] = {};   // part AEG/FEG time offsets (ampA, ampD, ampR, fegA, fegD, fegR; round((raw-64)*255/64), 255 at 127)
+    uint8_t wave[3] = {};        // each oscillator's base wave (0-4)
     int8_t velAmpTime[128] = {}, velFegTime[128] = {}, velPegTime[128] = {};  // EG time delta (raw steps, -round(sens * ve / 256))
     bool hasAmpTimeVel = false, hasFegTimeVel = false, hasPegTimeVel = false;
     uint8_t rawPegA = 0, rawPegD = 255, rawPegR = 0;  // stored pitch EG raw times (for velocity time scaling)
@@ -215,6 +224,17 @@ struct Sound {
     float hpK = 0;
     float modelHpK = 0;     // model oscillator high-pass coefficient (0: off); latched per note in MHPK
     float modelInvert = 0;  // model output polarity invert (0: normal, 1: inverted); latched per note in MINV
+    // Modifier wave folder (measured 2026-12-17): pre-filter after oscillator mixer and HPF, types 0-1, texture 0-255.
+    struct FoldCoef { float dpt, mix, slope, gain; };
+    struct Folder {
+        uint8_t depth = 0, tex = 128, type = 1;
+        bool hasVel = false;
+        int16_t vel[128] = {};
+        float texA = 0, texB = 0, texC = 0, texD = 0;
+        float egDpt = 0, lfoDpt = 0, egMix = 0, lfoMix = 0;
+        Env eg{};
+        Lfo lfo{};
+    } folder;
     // Key-on delay (measured 2026-12-17 against reference): frames at prepared rate (or tempo-synced note length 5-21).
     uint32_t delayFrames = 0;
     bool delaySync = false;
@@ -230,6 +250,8 @@ struct Sound {
         PartLfoSlot slot[3] = {};
     } partLfo;
 };
+// Wave folder depth-dependent coefficients for type (0 or 1) and clamped depth (0..255).
+Sound::FoldCoef folderCoef(int type, int depth);
 // Map a Key Controller Set destination (1..58) to its controller box destination number (-1 if unbuilt/out of scope).
 int keyDestToBoxDest(int kd);
 // The destinations' raw values with the boxes at the given source values (src: 0..1023 per source; knob: 0..1).
@@ -246,11 +268,13 @@ enum Field {
     GL, DGL, GR, DGR,
     AENV, ASTG, AEND, ALOW, FENV, FSTG, FEND, FLOW, PENV, PSTG, PEND, PLOW,
     LP0, LP1, LP2, LR0, LR1, LR2, LT,
-    KEY, GOFF, GRATE, DS1, DS2, DS3, DA1, DB1, DP1, DA2, DB2, DP2, DA3, DB3, DP3, DCUT, DCUT2, VFEG, VFEG2, VRES, VRES2, VSAT1, VSAT2, VFM1, VFM2, VAMPT, VFEGT, VPEGT, VOL, VELG, VO1, VO2, VO3, FADE, DFADE, FRESH, SAT1, SAT2, SATC, SDC, SDC2, SDCA, UC,
+    KEY, GOFF, GRATE, DS1, DS2, DS3, DA1, DB1, DP1, DA2, DB2, DP2, DA3, DB3, DP3, DCUT, DCUT2, VFEG, VFEG2, VRES, VRES2, VSAT1, VSAT2, VFM1, VFM2, VAMPT, VFEGT, VPEGT, VPEG1, VPEG2, VPEG3, VSYNC1, VSYNC2, VSYNC3, VSH1, VSH2, VSH3, VPW1, VPW2, VPW3, VRING1, VRING2, VOL, VELG, VO1, VO2, VO3, FADE, DFADE, FRESH, SAT1, SAT2, SATC, SDC, SDC2, SDCA, UC,
     PS1, PS2, PS3, SR1, DSR1, SR2, DSR2, SR3, DSR3, SD1, SD2, SD3,  // sync: the slave's phase, its ratio (ramped) and the window's depth
     SHM1, DSHM1, SHM2, DSHM2, SHM3, DSHM3, SHK1, DSHK1, SHK2, DSHK2, SHK3, DSHK3,  // wave shaper: mix m and drive k (ramped)
     OE1, OS1, OEND1, OLOW1, OE2, OS2, OEND2, OLOW2, OE3, OS3, OEND3, OLOW3, HPL,  // the oscillators' EGs; the high-pass's low-pass state
     NLP,  // the noise shelf's low-pass state
+    FS0, FS1, VFOLD, ME, MS, MEND, MLOW, MLP, MLR,  // modifier wave folder: 2 filter states, vel delta, EG, LFO
+    MVO, MLV,  // modifier EG and LFO values (control step -> waveFolderRun)
     PANM, // per-voice pan modulation steps (alt + scaling + random)
     MHPK, MINV,  // the model's oscillator high-pass coefficient (0: off) and output polarity invert (0 or 1) latched at note-on
     QEND,  // released: the amplitude envelope level at or under which the note's output gain is below -96 dBFS (0: none; the end test only)
