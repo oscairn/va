@@ -418,6 +418,7 @@ static bool buildLaws() {
     for (int i = 0; i < 1024; ++i) gLaw.cutSemi[i] = float(12 * std::log2(filterFc(i)));
     for (int k = 0; k < 4; ++k)
         for (int i = 0; i < kHpN; ++i) gLaw.hpGain[k][i] = float(std::pow(10.0, at(Law{kHpTabX[k], kHpTabY[k], kHpTabN[k], 0, 0}, float(i)) / 20));
+    for (int i = 0; i < kHpN; ++i) gLaw.bpGain[i] = float(std::pow(10.0, at(Law{kBp6X, kBp6Y, kBp6N, 0, 0}, float(i)) / 20));
     // High-pass resonant section (HPF24/18/12 section A) cutoff-gain fade weight w(r) (2026-12-17: 56 combos across
     // HPF24/18/12, cutoffs 0-960, resonance 0-255: 0.054 dB RMS): linear in gain between hpGain[2](fc) at r <= 16
     // (w = 1) and 1.0 at r >= 112 (w = 0), piecewise-linear on 16-step boundaries (checked at 24, 40, 104 within 0.001).
@@ -690,6 +691,30 @@ void applyLaws(Sound& s, const Patch& q, double sr, const ModelParams& m) {
         s.hasOscVel |= (os != 0);
         levelVelocityLaw(s.velOsc[n], os, vDepth, vOff);
     }
+    // FM level velocity sensitivity (osc 1-2; verified 2026-12-17 across v=1..127 and s=+-64/+-128/+-255):
+    // round(s * v' / 128) added to the raw FM level before clamping to [0, 255] (raises from 0 too).
+    s.hasFmVel = false;
+    for (int n = 0; n < 2; ++n) {
+        const int fs = q[Param(Osc1OscillatorFMLevelVelocitySensitivity + n * stride)] - 256;
+        s.hasFmVel |= (fs != 0);
+        for (int v = 0; v < 128; ++v) {
+            const double ve = velCurve(v, vDepth, vOff);
+            s.velFm[n][v] = fs ? int16_t(std::max(-255.0, std::min(255.0, std::round(fs * ve / 128.0)))) : 0;
+        }
+    }
+    // EG time velocity sensitivity (amplitude, filter, pitch; verified 2026-12-17 across v=1..127, s=+-128/+-255, and velCurve):
+    // affects attack, decay and release equally, adding -round(s * v' / 256) raw steps before clamping to [0, 255].
+    auto timeVel = [&](int8_t out[128], int sens) {
+        for (int v = 0; v < 128; ++v) {
+            const double ve = velCurve(v, vDepth, vOff);
+            out[v] = sens ? int8_t(std::max(-127.0, std::min(127.0, -std::round(sens * ve / 256.0)))) : 0;
+        }
+        return sens != 0;
+    };
+    s.hasAmpTimeVel = timeVel(s.velAmpTime, q[AmplitudeEGTimeVelocitySensitivity] - 256);
+    s.hasFegTimeVel = timeVel(s.velFegTime, q[FilterCutoffEGTimeVelocitySensitivity] - 256);
+    s.hasPegTimeVel = timeVel(s.velPegTime, q[PitchEGTimeVelocitySensitivity] - 256);
+    s.rawPegA = uint8_t(q[PitchEGAttackTime]); s.rawPegD = uint8_t(q[PitchEGDecayTime]); s.rawPegR = uint8_t(q[PitchEGReleaseTime]);
     s.oscReset = uint8_t(q[OSCReset]);
     ampKeyLaw(s, q[AmplitudeLevelKeyFollow], q[AmplitudeLevel]);
     s.porta = q[PortamentoMaster] && q[PartPortamentoSwitch];
@@ -848,20 +873,21 @@ void applyLaws(Sound& s, const Patch& q, double sr, const ModelParams& m) {
     // alike; 0.375 before, 0.04 dB under it at 32 and 96)
     const double f1OutDb = (q[Filter1FilterOutLevel] - 64) * (6.0206 / 16);
     const double f2OutDb = (q[Filter2FilterOutLevel] - 64) * (6.0206 / 16);
+    const double f1OutGain = std::pow(10.0, f1OutDb / 20.0);
+    s.f1OutGain = float(f1OutGain);
     double db = at(kAmpLevel, float(q[AmplitudeLevel])) + f1OutDb + f2OutDb + m.calibrationDb;
     if (highPassAsGain(q)) {
         const int k = q[Filter2FilterType] - 5;
         db += at(Law{kHpTabX[k], kHpTabY[k], kHpTabN[k], 0, 0}, float(12 * std::log2(filterFc(q[Filter2FilterCutoff]))));
     }
-    // the saturators in series (filter 1, filter 2, then the amplitude's after the amplitude EG and filter out levels: verified
-    // 2026-12-17, F1 out level 80 shifts amp drive by +8 steps): each active saturator has input scale g_in(d) scaled by the
-    // small-signal gains before it, and their small-signal gains multiply into s.level.
+    // Signal chain (verified 2026-12-17): F1 -> F1Sat -> F1OutLevel -> F2 -> F2Sat -> F2OutLevel -> AmpEG -> AmpSat -> AmpLevel.
+    // F1OutLevel scales F2Sat's and AmpSat's inputs; F2OutLevel scales AmpSat's input; small-signal gains multiply into s.level.
     const LawTables& lt = lawTables();
     double g = 1;
     float f1 = 0.f, f2 = 0.f;
     for (int f = 0; f < 2; ++f) {
         const int d = q[f ? Filter2FilterType : Filter1FilterType] ? std::max(0, std::min(kSatFiltDrives - 1, q[f ? Filter2FilterSaturatorDrive : Filter1FilterSaturatorDrive])) : 0;
-        if (d > 0) { (f ? f2 : f1) = float(lt.satFiltIn[d] * g); g *= lt.satFiltGain[d]; }
+        if (d > 0) { (f ? f2 : f1) = float(lt.satFiltIn[d] * g * (f ? f1OutGain : 1.0)); g *= lt.satFiltGain[d]; }
     }
     const int da = std::max(0, std::min(kSatDrives - 1, q[AmplitudeSaturatorDrive]));
     const double giAmp = da == 0 ? 0.0 : da < kSatLowDrives ? kSatAmpA2[da] / kSatAmpAlpha : kSatAmpIn32 * std::exp2((da - 32) / 8.0);
@@ -893,6 +919,61 @@ void applyLaws(Sound& s, const Patch& q, double sr, const ModelParams& m) {
     const int sc = q[ScalingPanDepth] - 64;
     s.panScale = int8_t(sc == 63 ? 64 : sc);
     s.panMod = s.panRand != 0 || s.panAlt != 0 || s.panScale != 0;
+    // Key-on delay (0-127, verified 2026-12-17 within 0.3% of the 64-frame-at-44.1-kHz table; tempo sync 5-21 at 120 BPM).
+    {
+        static constexpr uint16_t kKeyOnDelayBlocks[128] = {
+            0, 10, 15, 20, 39, 46, 57, 75, 91, 108, 126, 148, 168, 186, 206, 227,
+            248, 280, 296, 325, 357, 371, 401, 430, 464, 492, 515, 544, 582, 606, 643, 679,
+            703, 740, 775, 809, 844, 875, 916, 955, 986, 1027, 1065, 1100, 1137, 1182, 1211, 1252,
+            1298, 1337, 1376, 1420, 1460, 1502, 1545, 1591, 1635, 1676, 1721, 1762, 1814, 1863, 1901, 1952,
+            1994, 2041, 2089, 2133, 2181, 2234, 2276, 2329, 2380, 2433, 2476, 2523, 2580, 2626, 2684, 2731,
+            2790, 2836, 2887, 2947, 3004, 3050, 3106, 3159, 3211, 3269, 3324, 3376, 3437, 3487, 3547, 3604,
+            3660, 3712, 3778, 3831, 3896, 3948, 4009, 4069, 4125, 4192, 4245, 4308, 4367, 4432, 4494, 4554,
+            4614, 4679, 4740, 4803, 4862, 4923, 4987, 5047, 5119, 5178, 5245, 5313, 5370, 5443, 5506, 5570};
+        const int kl = std::max(0, std::min(127, q[KeyOnDelayTimeLength]));
+        s.delayFrames = uint32_t(std::llround(double(kKeyOnDelayBlocks[kl]) * (64.0 / 44100.0) * sr));
+        s.delaySync = q[KeyOnDelayTempoSyncSwitch] != 0;
+        s.delayNote = uint8_t(q[KeyOnDelayNoteLength]);
+    }
+    // Part LFO (verified 2026-12-17: shares the platform part LFO speed, phase, envelope and 13 wave laws).
+    {
+        Sound::PartLfo& pl = s.partLfo;
+        pl = Sound::PartLfo{};
+        const int spd = q[PartLfoLFOSpeed];
+        const double hz = spd <= 0 ? 0.0 : spd == 1 ? 0.00177 : std::exp2(-4.26258 + 0.124591 * double(spd));
+        pl.rate = float(hz / sr);
+        pl.wave = uint8_t(q[PartLfoLFOWave]);
+        pl.reset = uint8_t(q[PartLfoLFOKeyOnReset]);
+        static constexpr float kStartPhase[6] = {0.f, 0.25f, 1.f / 3.f, 0.5f, 2.f / 3.f, 0.75f};
+        pl.phase0 = kStartPhase[std::max(0, std::min(5, q[PartLfoLFOPhase]))];
+        auto plTime = [](int raw) { return raw <= 0 ? 0.f : float(0.017476 * std::exp2(double(raw) / 13.635)); };
+        pl.delay = plTime(q[PartLfoLFODelayTime]);
+        pl.fadeIn = plTime(q[PartLfoLFOFadeInTime]);
+        pl.hold = q[PartLfoLFOHoldTime] >= 127 ? -1.f : plTime(q[PartLfoLFOHoldTime]);
+        pl.fadeOut = plTime(q[PartLfoLFOFadeOutTime]);
+        static constexpr uint8_t kCycles[7] = {2, 3, 4, 6, 8, 12, 16};
+        pl.cycle = kCycles[std::max(0, std::min(6, q[PartLfoUserLFOCycle]))];
+        pl.slope = uint8_t(q[PartLfoUserLFOSlope]);
+        for (int k = 0; k < 16; ++k) pl.step[k] = int8_t(q[Param(PartLfoUserLFOStepValue1 + k)] - 64);
+        for (int k = 0; k < 3; ++k) {
+            const int dep = q[Param(PartLfoLFODepth1 + 2 * k)];
+            const int dst = q[Param(PartLfoLFODestination1 + 2 * k)];
+            if (dep <= 0 || !((dst >= 79 && dst <= 85) || dst == 87 || dst == 88)) continue;
+            Sound::PartLfoSlot& sl = pl.slot[pl.slots++];
+            sl.dest = uint8_t(dst);
+            sl.depth = uint8_t(dep);
+            for (int n = 0; n < 3; ++n) {
+                const bool sw = q[Param(Osc1LFOBox1Switch + n * stride + k)] != 0;
+                const int rr = q[Param(Osc1PartLFODestination1DepthRatio + n * stride + k)];
+                sl.oscRatio[n] = sw ? float(rr) / 127.f : 0.f;
+            }
+            for (int f = 0; f < 2; ++f) {
+                const bool sw = q[Param(Filter1LFOBox1Switch + f * fstride + k)] != 0;
+                const int rr = q[Param(Filter1PartLFODestination1DepthRatio + f * fstride + k)];
+                sl.fltRatio[f] = sw ? float(rr) / 127.f : 0.f;
+            }
+        }
+    }
 }
 
 }  // namespace vcore

@@ -637,14 +637,10 @@ static void testTimeLaws() {
     }
     Gap g[64]; Patch q = plain(); q.set(FilterCutoffEGDecayTime, 117); q.set(AmplitudeEGDecayTime, 0);
     CHECK(notCovered(q, g, 64) == 0);
-    q.set(FilterCutoffEGDecayTime, 48);
+    q.set(FilterCutoffEGDecayTime, 0);
     CHECK(notCovered(q, g, 64) == 0);
-    q.set(FilterCutoffEGDecayTime, 47);
-    CHECK(notCovered(q, g, 64) == 1 && g[0].param == FilterCutoffEGDecayTime);
-    q = plain(); q.set(AmplitudeEGReleaseTime, 0); q.set(FilterCutoffEGReleaseTime, 55);
+    q = plain(); q.set(AmplitudeEGReleaseTime, 0); q.set(FilterCutoffEGReleaseTime, 0);
     CHECK(notCovered(q, g, 64) == 0);
-    q.set(FilterCutoffEGReleaseTime, 54);
-    CHECK(notCovered(q, g, 64) == 1 && g[0].param == FilterCutoffEGReleaseTime);
 }
 
 // The pitch LFO's depth between the knots 80 and 96 (va-round3 R1: the mod wheel's box landing on 86 and 92 steps):
@@ -1774,7 +1770,7 @@ static void testSaturators() {
     }
     Gap g[64]; Patch q = plain();
     q.set(Filter1FilterSaturatorDrive, 23); q.set(Filter2FilterSaturatorDrive, 15); q.set(AmplitudeSaturatorDrive, 8);
-    CHECK(notCovered(q, g, 64) == 1 && g[0].param == Filter1FilterSaturatorDrive);  // filter 2 a filter: filter 1's runs after it
+    CHECK(notCovered(q, g, 64) == 0);  // filter 1 saturator runs between filter 1 and filter 2 (2026-12-17)
     q = Patch();  // the model's default: filter 2 a high-pass at 0 (under 5.2 Hz, its gain only)
     q.set(Filter1FilterSaturatorDrive, 23); q.set(Filter2FilterSaturatorDrive, 15); q.set(AmplitudeSaturatorDrive, 8);
     CHECK(notCovered(q, g, 64) == 0);
@@ -2386,7 +2382,7 @@ static void testOscEg() {
         Patch pBad = basePatch(); pBad.set(Osc1OscillatorPitchEGDepth, 350);
         pBad.set(PitchEGDecayTime, 50); CHECK(has(pBad, PitchEGDecayTime));
         pBad.set(PitchEGDecayTime, 160); pBad.set(PitchEGReleaseTime, 20); CHECK(has(pBad, PitchEGReleaseTime));
-        pBad.set(PitchEGReleaseTime, 115); pBad.set(PitchEGTimeVelocitySensitivity, 300); CHECK(has(pBad, PitchEGTimeVelocitySensitivity));
+        pBad.set(PitchEGReleaseTime, 115); pBad.set(PitchEGTimeVelocitySensitivity, 300); CHECK(!has(pBad, PitchEGTimeVelocitySensitivity));
         pBad.set(PitchEGTimeVelocitySensitivity, 256); pBad.set(Osc1OscillatorPitchEGDepthVelocitySensitivity, 300);
         CHECK(has(pBad, Osc1OscillatorPitchEGDepthVelocitySensitivity));
 
@@ -2553,7 +2549,7 @@ static void testBoxSatAndPwLfo() {
             p2.set(Box1ControllerSetSwitch, 1); p2.set(Box1ControllerSetSource, 1);
             p2.set(Box1ControllerSetDestination, 146); p2.set(Box1ControllerSetPolarity, 0);
             p2.set(Box1ControllerSetRatio, 128 + 8);
-            CHECK(notCovered(p2, g, 64) == 1 && g[0].param == Filter1FilterSaturatorDrive);
+            CHECK(notCovered(p2, g, 64) == 0);
         }
     }
 
@@ -3440,8 +3436,203 @@ void testBatch3() {
     }
 }
 
+static void testBatch4() {
+    std::printf("testBatch4\n");
+    constexpr double sr = 44100.0;
+    auto core = std::make_unique<Core>();
+    core->prepare(sr);
+    Gap g[64];
+
+    // 1. F1 saturator runs between F1 and F2; F1OutLevel sits between F1Sat and F2Sat; F2OutLevel sits after F2Sat.
+    {
+        auto hdb = [&](const char* extra) {
+            std::vector<double> L, R;
+            std::string t = std::string("Osc1OscillatorWave=4 Osc1OscillatorOutLevel=511 Osc2OscillatorOutLevel=0 Osc3OscillatorOutLevel=0 "
+                                        "Filter1FilterType=1 Filter1FilterCutoff=1023 Filter2FilterType=0 ") + extra;
+            Patch p; char e[128] = {};
+            CHECK(readPatch(("vcore-patch/1 VoltageDrift=0 AmplitudeEGSustainLevel=511 AmplitudeEGDecayTime=255 AmplitudeEGAttackTime=0 " + t).c_str(), p, e, sizeof e));
+            CHECK(notCovered(p, g, 64) == 0);
+            core->load(0, p); core->noteOn(0, 0, 0, 60, 100.f / 127.f);
+            std::vector<float> l(22050, 0.f), r(22050, 0.f);
+            core->render(l.data(), r.data(), 22050);
+            core->reset();
+            const double f0 = 440.0 * std::exp2(-9.0 / 12.0);
+            std::vector<double> out(3);
+            const int i0 = 8820, n = 8820;
+            for (int h = 1; h <= 3; ++h) {
+                double re = 0, im = 0, w = 2.0 * 3.14159265358979323846 * h * f0 / sr;
+                for (int k = 0; k < n; ++k) {
+                    const double win = 0.5 - 0.5 * std::cos(2.0 * 3.14159265358979323846 * k / n);
+                    re += l[i0 + k] * win * std::cos(w * k); im -= l[i0 + k] * win * std::sin(w * k);
+                }
+                out[h - 1] = 20.0 * std::log10(std::max(std::hypot(re, im), 1e-12));
+            }
+            return out;
+        };
+        const auto s48 = hdb("Filter1FilterSaturatorDrive=48");
+        const auto s48_o80 = hdb("Filter1FilterSaturatorDrive=48 Filter1FilterOutLevel=80");
+        // F1OutLevel=80 (+6.02 dB) is AFTER F1Sat, so all harmonics shift equally by +6.02 dB
+        for (int i = 0; i < 3; ++i) CHECK(std::fabs((s48_o80[i] - s48[i]) - 6.0206) < 0.05);
+        // F1OutLevel=80 is BEFORE F2Sat, so F2Sat is driven harder (h3/h1 increases)
+        const auto f2_o80 = hdb("Filter2FilterType=1 Filter2FilterCutoff=1023 Filter2FilterSaturatorDrive=48 Filter1FilterOutLevel=80");
+        CHECK((f2_o80[2] - f2_o80[0]) > (s48[2] - s48[0]) + 5.0);
+        // F2OutLevel=80 is AFTER F2Sat, matching F1Sat + F1OutLevel=80
+        const auto f2_f2o80 = hdb("Filter2FilterType=1 Filter2FilterCutoff=1023 Filter2FilterSaturatorDrive=48 Filter2FilterOutLevel=80");
+        for (int i = 0; i < 3; ++i) CHECK(std::fabs(f2_f2o80[i] - s48_o80[i]) < 0.05);
+        // F1Sat before F2 HPF24 (800): h2/h3 survive relative to h1
+        const auto hp = hdb("Filter1FilterSaturatorDrive=48 Filter2FilterType=5 Filter2FilterCutoff=800");
+        CHECK(hp[2] > hp[0] + 1.0);
+    }
+
+    // 2. Part LFO: speed, pan depth, cutoff depth, depth ratio, coverage (0-88)
+    {
+        Patch p; char e[128] = {};
+        CHECK(readPatch("vcore-patch/1 VoltageDrift=0 Filter1FilterType=0 Filter2FilterType=0 Osc1OscillatorWave=4 Osc1OscillatorOutLevel=511 "
+                        "Osc2OscillatorOutLevel=0 Osc3OscillatorOutLevel=0 AmplitudeEGAttackTime=0 AmplitudeEGSustainLevel=511 "
+                        "PartLfoLFOWave=6 PartLfoLFOSpeed=48 PartLfoLFOKeyOnReset=1 PartLfoLFODestination1=79 PartLfoLFODepth1=64", p, e, sizeof e));
+        CHECK(notCovered(p, g, 64) == 0);
+        core->load(0, p); core->noteOn(0, 0, 0, 60, 1.f);
+        std::vector<float> l(44100, 0.f), r(44100, 0.f);
+        core->render(l.data(), r.data(), 44100);
+        core->reset();
+        auto rms = [](const std::vector<float>& x, int a, int b) {
+            double s = 0; for (int i = a; i < b; ++i) s += x[i] * x[i]; return 20.0 * std::log10(std::max(std::sqrt(s / (b - a)), 1e-12));
+        };
+        // First half-cycle (+1): panned right -> L down ~52.68 dB (kPanDb[61])
+        CHECK(std::fabs((rms(l, 1000, 4000) - rms(r, 1000, 4000)) + 52.68) < 0.2);
+        // Host destination (0-55) reported as host's; modifier (86) as out of scope; random speed reported
+        p.set(PartLfoLFODestination1, 2); CHECK(notCovered(p, g, 64) == 1 && std::strstr(g[0].why, "the host's"));
+        p.set(PartLfoLFODestination1, 86); CHECK(notCovered(p, g, 64) == 1 && std::strstr(g[0].why, "out of scope"));
+        p.set(PartLfoLFODestination1, 87); p.set(PartLfoPartLFORandomSpeedDepth, 16);
+        CHECK(notCovered(p, g, 64) == 1 && g[0].param == PartLfoPartLFORandomSpeedDepth);
+        // Depth ratio 64 halves modulation relative to 127
+        Sound s; p.set(PartLfoPartLFORandomSpeedDepth, 0); p.set(Filter1PartLFODestination1DepthRatio, 64);
+        core->compile(s, p);
+        CHECK(s.partLfo.slots == 1 && std::fabs(s.partLfo.slot[0].fltRatio[0] - 64.f / 127.f) < 1e-4f);
+    }
+
+    // 3. EG time velocity sensitivity (AmpEG, FEG, PitchEG) & velCurve
+    {
+        Patch p = plain();
+        p.set(AmplitudeEGTimeVelocitySensitivity, 384);  // +128
+        p.set(FilterCutoffEGTimeVelocitySensitivity, 128);  // -128
+        p.set(PitchEGTimeVelocitySensitivity, 511);  // +255
+        p.set(PartVelocitySensitivityDepth, 32); p.set(PartVelocitySensitivityOffset, 80);
+        CHECK(notCovered(p, g, 64) == 0);
+        Sound s; core->compile(s, p);
+        // v=32 -> v'=48; s=+128 -> -round(128*48/256) = -24
+        CHECK(s.velAmpTime[32] == -24);
+        // v=127 -> v'=95.5; s=-128 -> +round(128*95.5/256) = +48
+        CHECK(s.velFegTime[127] == 48);
+        // v=1 -> v'=32.5; s=+255 -> -round(255*32.5/256) = -32
+        CHECK(s.velPegTime[1] == -32);
+        // Verify runtime AmpEG decay runs 4x faster at v=64 with s=+128 (v'=64 -> -32 steps)
+        Patch pd; pd.set(VoltageDrift, 0); pd.set(Filter1FilterType, 0); pd.set(Filter2FilterType, 0);
+        pd.set(Osc1OscillatorWave, 4); pd.set(Osc1OscillatorOutLevel, 511); pd.set(Osc2OscillatorOutLevel, 0); pd.set(Osc3OscillatorOutLevel, 0);
+        pd.set(AmplitudeEGAttackTime, 0); pd.set(AmplitudeEGDecayTime, 160); pd.set(AmplitudeEGSustainLevel, 0);
+        pd.set(AmplitudeEGTimeVelocitySensitivity, 384);
+        auto lvlAt = [&](int v, int at) {
+            core->load(0, pd); core->noteOn(0, 0, 0, 84, float(v) / 127.f);
+            std::vector<float> l(at + 200, 0.f), r(at + 200, 0.f);
+            core->render(l.data(), r.data(), uint32_t(l.size()));
+            core->reset();
+            double e = 0; for (int i = at; i < at + 200; ++i) e += l[i] * l[i];
+            return std::sqrt(e / 200.0);
+        };
+        // At v=1 (~196 ms tau) vs v=64 (~49 ms tau), level at 100 ms should be much lower for v=64
+        CHECK(lvlAt(64, 4410) < lvlAt(1, 4410) * 0.35);
+    }
+
+    // 4. Short FEG decay/release (0..55)
+    {
+        Patch p = plain();
+        p.set(FilterCutoffEGDecayTime, 0); p.set(FilterCutoffEGReleaseTime, 0);
+        CHECK(notCovered(p, g, 64) == 0);
+        p.set(FilterCutoffEGDecayTime, 16); p.set(FilterCutoffEGReleaseTime, 32);
+        CHECK(notCovered(p, g, 64) == 0);
+    }
+
+    // 5. Osc1/2 FM level velocity sensitivity (including raising from 0)
+    {
+        Patch p; p.set(VoltageDrift, 0); p.set(Filter1FilterType, 0); p.set(Filter2FilterType, 0);
+        p.set(Osc1OscillatorWave, 4); p.set(Osc1OscillatorOutLevel, 511); p.set(Osc2OscillatorOutLevel, 0);
+        p.set(Osc3OscillatorWave, 4); p.set(Osc3OscillatorOutLevel, 0);
+        p.set(Osc1OscillatorFMLevel, 0); p.set(Osc1OscillatorFMLevelVelocitySensitivity, 511);
+        CHECK(notCovered(p, g, 64) == 0 && describe(p).fm[0]);
+        Sound s; core->compile(s, p);
+        CHECK(s.velFm[0][1] == 2 && s.velFm[0][64] == 128 && s.velFm[0][127] == 253);
+        p.set(Osc2OscillatorFMLevelVelocitySensitivity, 128);
+        core->compile(s, p);
+        CHECK(s.velFm[1][1] == -1 && s.velFm[1][64] == -64);
+    }
+
+    // 6a. Key-on delay (table, tempo sync, cancellation on noteOff)
+    {
+        Patch p; p.set(VoltageDrift, 0); p.set(Filter1FilterType, 0); p.set(Filter2FilterType, 0);
+        p.set(Osc1OscillatorWave, 4); p.set(Osc1OscillatorOutLevel, 511); p.set(Osc2OscillatorOutLevel, 0); p.set(Osc3OscillatorOutLevel, 0);
+        p.set(AmplitudeEGAttackTime, 0); p.set(AmplitudeEGSustainLevel, 511);
+        p.set(KeyOnDelayTimeLength, 16);  // 248 * 64 = 15872 frames at 44.1 kHz
+        CHECK(notCovered(p, g, 64) == 0);
+        core->load(0, p); core->noteOn(0, 0, 0, 60, 1.f);
+        CHECK(core->voiceCount() == 1 && core->voice(0).sounding);
+        std::vector<float> l(20000, 0.f), r(20000, 0.f);
+        core->render(l.data(), r.data(), 20000);
+        int on = -1; for (int i = 0; i < 20000; ++i) if (std::fabs(l[i]) > 1e-6f) { on = i; break; }
+        CHECK(on >= 15872 && on <= 15880);
+        core->reset();
+        // Cancel before expiry
+        core->noteOn(0, 0, 0, 60, 1.f);
+        std::fill(l.begin(), l.end(), 0.f); std::fill(r.begin(), r.end(), 0.f);
+        core->render(l.data(), r.data(), 5000);
+        core->noteOff(0);
+        CHECK(core->voiceCount() == 0);
+        core->render(l.data() + 5000, r.data() + 5000, 15000);
+        float pk = 0; for (float x : l) pk = std::max(pk, std::fabs(x));
+        CHECK(pk == 0.f);
+        // Tempo sync: note length 11 (1 quarter) at 120 BPM = 22050 frames
+        p.set(KeyOnDelayTempoSyncSwitch, 1); p.set(KeyOnDelayNoteLength, 11);
+        CHECK(notCovered(p, g, 64) == 0);
+        core->setTempo(120.0); core->load(0, p); core->noteOn(0, 0, 0, 60, 1.f);
+        l.assign(25000, 0.f); r.assign(25000, 0.f);
+        core->render(l.data(), r.data(), 25000);
+        on = -1; for (int i = 0; i < 25000; ++i) if (std::fabs(l[i]) > 1e-6f) { on = i; break; }
+        CHECK(on >= 22050 && on <= 22058);
+        core->reset();
+    }
+
+    // 6b. Band-pass filters (BPF12=9, BPF6=10): coverage, F1==F2, resonance stability, 48 kHz stability
+    {
+        for (double rate : {44100.0, 48000.0}) {
+            core->prepare(rate);
+            for (int ft : {9, 10}) {
+                Patch p1, p2;
+                p1.set(VoltageDrift, 0); p1.set(Osc1OscillatorWave, 0); p1.set(Osc1OscillatorOutLevel, 511);
+                p1.set(Osc2OscillatorOutLevel, 0); p1.set(Osc3OscillatorOutLevel, 0);
+                p1.set(AmplitudeEGAttackTime, 0); p1.set(AmplitudeEGSustainLevel, 511);
+                p1.set(Filter1FilterType, ft); p1.set(Filter1FilterCutoff, 660); p1.set(Filter1FilterResonance, 64); p1.set(Filter2FilterType, 0);
+                p2 = p1; p2.set(Filter1FilterType, 0); p2.set(Filter2FilterType, ft); p2.set(Filter2FilterCutoff, 660); p2.set(Filter2FilterResonance, 64);
+                CHECK(notCovered(p1, g, 64) == 0 && notCovered(p2, g, 64) == 0);
+                auto run = [&](const Patch& p) {
+                    core->seed(1); core->load(0, p); core->noteOn(0, 0, 0, 36, 1.f);
+                    std::vector<float> l(8192, 0.f), r(8192, 0.f);
+                    core->render(l.data(), r.data(), 8192);
+                    core->reset();
+                    return l;
+                };
+                const auto a = run(p1), b = run(p2);
+                float diff = 0; for (size_t i = 0; i < a.size(); ++i) diff = std::max(diff, std::fabs(a[i] - b[i]));
+                CHECK(diff < 1e-4f);
+                // Extreme cutoff + resonance must stay finite
+                p1.set(Filter1FilterCutoff, 1023); p1.set(Filter1FilterResonance, 255);
+                const auto ex = run(p1);
+                for (float x : ex) CHECK(std::isfinite(x) && std::fabs(x) < 10.f);
+            }
+        }
+    }
+}
+
 int main() {
-    testText(); testCoverage(); testCutoffAgainstReference(); testFilterTypes(); testCalibration(); testOscLevel(); testAlias(); testReleaseThreshold(); testQuietEnd(); testLongSegment(); testBoxLaw(); testPitchDepthKnots(); testCurves();testFegDepthZero(); testTimeLaws(); testDrift(); testInterleaveIdentical(); testVoiceLifetime(); testPitchLfo(); testBoxDestinations(); testAgeing(); testPressureSource(); testWaveBox(); testWaves(); testSaturators(); testVelocitySensitivity(); testPanBox(); testPanModulation(); testKeyFollow(); testOutLevel(); testPortamento(); testPortamentoBox(); testMonoAndSingle(); testUnison(); testUnisonNotes(); testStatistics(); testSync(); testFm(); testNoise(); testRing(); testWaveShaper(); testOscEg(); testBoxSatAndPwLfo(); testFilterLfoWaves(); testKeyControllerSets(); testOscLevelVelocitySensitivity(); testOscReset(); testHpfResonance(); testAmpLfoWavesAndFilterLfoEnv(); testBatch3();
+    testText(); testCoverage(); testCutoffAgainstReference(); testFilterTypes(); testCalibration(); testOscLevel(); testAlias(); testReleaseThreshold(); testQuietEnd(); testLongSegment(); testBoxLaw(); testPitchDepthKnots(); testCurves();testFegDepthZero(); testTimeLaws(); testDrift(); testInterleaveIdentical(); testVoiceLifetime(); testPitchLfo(); testBoxDestinations(); testAgeing(); testPressureSource(); testWaveBox(); testWaves(); testSaturators(); testVelocitySensitivity(); testPanBox(); testPanModulation(); testKeyFollow(); testOutLevel(); testPortamento(); testPortamentoBox(); testMonoAndSingle(); testUnison(); testUnisonNotes(); testStatistics(); testSync(); testFm(); testNoise(); testRing(); testWaveShaper(); testOscEg(); testBoxSatAndPwLfo(); testFilterLfoWaves(); testKeyControllerSets(); testOscLevelVelocitySensitivity(); testOscReset(); testHpfResonance(); testAmpLfoWavesAndFilterLfoEnv(); testBatch3(); testBatch4();
     std::printf("%s: %d failure(s)\n", failures ? "FAILED" : "ok", failures);
     return failures ? 1 : 0;
 }

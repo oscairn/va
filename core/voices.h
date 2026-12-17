@@ -68,11 +68,11 @@ enum TauKind { TAttack, TAmpDecay, TAmpRelease, TFegDecay, TFegRelease, kTaus };
 // the pass-band gain of each resonance value. kTopSemi: 22050 Hz.
 constexpr int kHpN = 182;
 constexpr float kTopSemi = 173.2756f;
-constexpr int kFilterTypes = 9;  // thru, LPF24, LPF18, LPF12, LPF6, HPF24, HPF18, HPF12, HPF6 (the band-passes are not built)
+constexpr int kFilterTypes = 11;  // thru, LPF24, LPF18, LPF12, LPF6, HPF24, HPF18, HPF12, HPF6, BPF12, BPF6
 constexpr int kShaperN = 256;
 constexpr int kSatDrives = 81;      // 0-80 (amplitude saturator)
 constexpr int kSatFiltDrives = 81;  // 0-80 (filter 1-2 saturators)
-struct LawTables { float cutSemi[1024], hpGain[4][kHpN], hpResW[256], pitchSemi[495], oscLevel[512], resGain[256], invTau[kTaus][256], invTauRelBase[256], lfoHz[416], portaRate[128], lfoAmp[256], panFar[65], fmIdx[256], ringMix[256], noiseLevel[512], noiseLow[128], noiseHigh[128], noiseCorner[128], waveShaper[kShaperN + 1], satFiltGain[kSatFiltDrives], satFiltIn[kSatFiltDrives]; };
+struct LawTables { float cutSemi[1024], hpGain[4][kHpN], bpGain[kHpN], hpResW[256], pitchSemi[495], oscLevel[512], resGain[256], invTau[kTaus][256], invTauRelBase[256], lfoHz[416], portaRate[128], lfoAmp[256], panFar[65], fmIdx[256], ringMix[256], noiseLevel[512], noiseLow[128], noiseHigh[128], noiseCorner[128], waveShaper[kShaperN + 1], satFiltGain[kSatFiltDrives], satFiltIn[kSatFiltDrives]; };
 const LawTables& lawTables();
 bool releaseAgeRates(int raw, int ageing, float invSrLn2, float outLr[16]);
 
@@ -140,6 +140,11 @@ struct Sound {
     int8_t velRes[2][128] = {};
     int8_t velSat[2][128] = {};  // saturator drive delta (raw steps, trunc(sens * 80 * ve / 32768))
     bool hasSatVel = false;      // true if either active filter has non-neutral saturator drive velocity sensitivity
+    int16_t velFm[2][128] = {};  // FM level delta (raw steps, round(sens * ve / 128))
+    bool hasFmVel = false;       // true if osc 1 or 2 has non-neutral FM level velocity sensitivity
+    int8_t velAmpTime[128] = {}, velFegTime[128] = {}, velPegTime[128] = {};  // EG time delta (raw steps, -round(sens * ve / 256))
+    bool hasAmpTimeVel = false, hasFegTimeVel = false, hasPegTimeVel = false;
+    uint8_t rawPegA = 0, rawPegD = 255, rawPegR = 0;  // stored pitch EG raw times (for velocity time scaling)
     uint8_t velFeg[2][128] = {};  // the EG depth factor x 128
     float rateRatio = 1;    // 44100 / the prepared rate: the filters' poles are the reference's at 44.1 kHz (1: no mapping)
     int16_t cutOffset = 0;  // the part's cutoff offset in raw steps (a destination value set from outside gets it too)
@@ -180,6 +185,7 @@ struct Sound {
     // gains sit in `level`; sat: any saturator acts.
     bool sat = false;
     float satF1 = 0, satF2 = 0, satCa = 0;
+    float f1OutGain = 1;  // linear gain of Filter1FilterOutLevel (scales F2 saturator and amp saturator inputs)
     float satAmpIn = 0, satAmpGain = 1;  // the amplitude saturator's own g_in * filterOut / kSatUnit and linear gain (fixed)
     float satK = 0;  // DC removal one-pole coefficient at 5 Hz (per frame)
     float gain = 1, panL = 0.70710678f, panR = 0.70710678f;  // the caller's level and pan
@@ -209,6 +215,20 @@ struct Sound {
     float hpK = 0;
     float modelHpK = 0;     // model oscillator high-pass coefficient (0: off); latched per note in MHPK
     float modelInvert = 0;  // model output polarity invert (0: normal, 1: inverted); latched per note in MINV
+    // Key-on delay (measured 2026-12-17 against reference): frames at prepared rate (or tempo-synced note length 5-21).
+    uint32_t delayFrames = 0;
+    bool delaySync = false;
+    uint8_t delayNote = 14;
+    // Part LFO (measured 2026-12-17): one oscillator per sound with up to 3 destination slots (79-88, except 86).
+    struct PartLfoSlot { uint8_t dest; uint8_t depth; float oscRatio[3]; float fltRatio[2]; };
+    struct PartLfo {
+        uint8_t slots = 0, wave = 0, reset = 2, cycle = 16, slope = 0;
+        float rate = 0;  // cycles per frame
+        float phase0 = 0;
+        float delay = 0, fadeIn = 0, hold = -1.f, fadeOut = 0;  // seconds (hold < 0: infinite)
+        int8_t step[16] = {};
+        PartLfoSlot slot[3] = {};
+    } partLfo;
 };
 // Map a Key Controller Set destination (1..58) to its controller box destination number (-1 if unbuilt/out of scope).
 int keyDestToBoxDest(int kd);
@@ -226,7 +246,7 @@ enum Field {
     GL, DGL, GR, DGR,
     AENV, ASTG, AEND, ALOW, FENV, FSTG, FEND, FLOW, PENV, PSTG, PEND, PLOW,
     LP0, LP1, LP2, LR0, LR1, LR2, LT,
-    KEY, GOFF, GRATE, DS1, DS2, DS3, DA1, DB1, DP1, DA2, DB2, DP2, DA3, DB3, DP3, DCUT, DCUT2, VFEG, VFEG2, VRES, VRES2, VSAT1, VSAT2, VOL, VELG, VO1, VO2, VO3, FADE, DFADE, FRESH, SAT1, SAT2, SATC, SDC, SDC2, SDCA, UC,
+    KEY, GOFF, GRATE, DS1, DS2, DS3, DA1, DB1, DP1, DA2, DB2, DP2, DA3, DB3, DP3, DCUT, DCUT2, VFEG, VFEG2, VRES, VRES2, VSAT1, VSAT2, VFM1, VFM2, VAMPT, VFEGT, VPEGT, VOL, VELG, VO1, VO2, VO3, FADE, DFADE, FRESH, SAT1, SAT2, SATC, SDC, SDC2, SDCA, UC,
     PS1, PS2, PS3, SR1, DSR1, SR2, DSR2, SR3, DSR3, SD1, SD2, SD3,  // sync: the slave's phase, its ratio (ramped) and the window's depth
     SHM1, DSHM1, SHM2, DSHM2, SHM3, DSHM3, SHK1, DSHK1, SHK2, DSHK2, SHK3, DSHK3,  // wave shaper: mix m and drive k (ramped)
     OE1, OS1, OEND1, OLOW1, OE2, OS2, OEND2, OLOW2, OE3, OS3, OEND3, OLOW3, HPL,  // the oscillators' EGs; the high-pass's low-pass state

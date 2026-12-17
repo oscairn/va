@@ -64,7 +64,7 @@ struct PlanDesc {
     bool ring[2];            // oscillators 1-2: ring modulated by oscillator 3 (its ring level, or a box on it)
     bool mod3;               // oscillator 3 runs as a modulator (at any out level)
     bool noise;              // the noise generator sounds (its level, or a box on it)
-    uint8_t filter[2];       // each filter's type (Filter1FilterType's numbers; 0 thru: no stage; the band-passes are not built)
+    uint8_t filter[2];       // each filter's type (Filter1FilterType's numbers 0-10; 0 thru: no stage)
     bool lfo[3];             // the pitch, filter and amplitude LFOs (control rate; absent: not computed)
     uint8_t boxes;           // controller boxes switched on (control rate, once per sound)
     bool sat;                // a saturator acts (after the filters, per sample)
@@ -102,6 +102,7 @@ public:
     void load(uint32_t sound, const Patch& patch, const ModelParams& model = ModelParams{}) { Sound s; compile(s, patch, model); install(sound, s); }
     void setModel(uint32_t sound, float hpK, bool invert);  // the model's per-note behavior for notes begun from now on (a sounding note keeps its own)
     void setGain(uint32_t sound, float gain, float pan);  // the caller's level (linear) and pan (-1..1)
+    void setTempo(double bpm) { tempo_ = bpm > 1.0 ? bpm : 120.0; }  // transport tempo for tempo-synced key-on delay
 
     void noteOn(uint32_t voice, uint32_t sound, int channel, int key, float velocity);  // velocity 0..1
     void noteOff(uint32_t voice);
@@ -190,6 +191,14 @@ private:
     int8_t altPan_[kMaxSounds] = {1, 1, 1, 1, 1, 1, 1, 1};  // alternate pan sign (+1 / -1), flips on every note-on
     uint8_t ageIdx_[kMaxSounds] = {};                        // per-sound voice counter for the 16-voice ageing cycle
     void sources_(uint32_t sound, int channel, float* src) const;  // a sound's box sources now (the channel's controllers, its panel)
+    void noteOn_(uint32_t voice, uint32_t sound, int channel, int key, float velocity);
+    void renderSlice_(float* const* left, float* const* right, uint32_t frames, uint32_t only);
+    struct Pending { bool active = false; uint32_t voice = 0, sound = 0; int ch = 0, key = 0; float vel = 0; uint32_t left = 0; };
+    Pending pending_[kMaxVoices];
+    uint32_t npending_ = 0;
+    double tempo_ = 120.0;
+    double plfoPhase_[kMaxSounds] = {};
+    float plfoTime_[kMaxSounds] = {};
     Slot slot_[kMaxVoices];
     Sound sound_[kMaxSounds];
     Pool pool_[kMaxSounds];

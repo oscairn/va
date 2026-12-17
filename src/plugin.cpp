@@ -487,6 +487,7 @@ struct Plugin : oscairn::contexts::Engine<Plugin, Voice, Patch, kContexts, kVoic
         if (pr->audio_outputs_count < 1 || pr->audio_outputs[0].channel_count < 2 || !pr->audio_outputs[0].data32 ||
             !pr->audio_outputs[0].data32[0] || !pr->audio_outputs[0].data32[1])
             return CLAP_PROCESS_ERROR;
+        if (pr->transport && (pr->transport->flags & CLAP_TRANSPORT_HAS_TEMPO)) s.core->setTempo(pr->transport->tempo);
         s.output = pr->out_events; s.eventTime = 0; s.steadyTime = pr->steady_time;
         // after the block, eventTime is its end: the ages importance reports are the next block's start
         struct ClearOutput { Plugin& s; uint32_t frames; ~ClearOutput() { s.output = nullptr; s.ringOut = nullptr; s.eventTime = frames; } } clearOutput{s, pr->frames_count};

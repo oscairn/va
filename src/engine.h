@@ -172,6 +172,7 @@ public:
     virtual void setController(int16_t channel, int source, double value) = 0;
     virtual void setKeyPressure(int16_t channel, int16_t key, double value) = 0;
     virtual void setVoicePressure(uint32_t voice, double value) = 0;
+    virtual void setTempo(double bpm) { (void)bpm; }
     // Adds the sound of every voice of every context into left/right.
     virtual void render(float* left, float* right, uint32_t frames) = 0;
     // The same for the contexts in `only` (bit c: context c), each into its own outputs: context c adds into left[c], right[c]
