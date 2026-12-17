@@ -100,9 +100,11 @@ struct Gaps {
 constexpr int kOscStride = Osc2OscillatorWave - Osc1OscillatorWave;
 constexpr int kFilterStride = Filter2FilterType - Filter1FilterType;
 constexpr int kBoxStride = Box2ControllerSetSwitch - Box1ControllerSetSwitch;
+constexpr int kKeyBoxStride = PartKeyControllerSet2Switch - PartKeyControllerSet1Switch;
 Param osc(int n, Param p1) { return Param(p1 + n * kOscStride); }
 Param flt(int n, Param p1) { return Param(p1 + n * kFilterStride); }
 Param box(int n, Param p1) { return Param(p1 + n * kBoxStride); }
+Param kbox(int n, Param p1) { return Param(p1 + n * kKeyBoxStride); }
 
 // Why a box destination the core does not move is not played, by the reference's destination numbers.
 const char* unbuiltDest(int d) {
@@ -202,6 +204,73 @@ void reach(const Patch& q, Gaps& g, Reach& r) {
         const float a = out(clo), z = out(chi);
         for (int i = 0; i < nd; ++i) { lo[d[i]] += a < z ? a : z; hi[d[i]] += a < z ? z : a; any[d[i]] = true; }
     }
+    // Key controller sets 1-4 (driven by per-key polyphonic aftertouch, 0xAn; same curve/ratio/polarity law as controller boxes).
+    for (int k = 0; k < 4; ++k) {
+        if (!q[kbox(k, PartKeyControllerSet1Switch)]) continue;
+        if (q[kbox(k, PartKeyControllerSet1Ratio)] == 128) continue;
+        const int kd = q[kbox(k, PartKeyControllerSet1Destination)];
+        const int dest = keyDestToBoxDest(kd);
+        if (dest < 0) {
+            const char* why = (kd >= 56 && kd <= 58) ? "key controller box on the modifier: out of scope" : "key controller box destination: not built";
+            g.add(kbox(k, PartKeyControllerSet1Destination), why);
+            continue;
+        }
+        Dest d[4]; int nd = 0;
+        auto oscOn = [&](int n) { return q[osc(n, Osc1OscillatorOutLevel)] && q[Param(osc(n, Osc1OscillatorKeyControllerSet1Switch) + k)]; };
+        const bool f1 = q[Filter1FilterType] && q[Param(Filter1FilterKeyControllerBox1Switch + k)];
+        const bool f2 = q[Filter2FilterType] && q[Param(Filter2FilterKeyControllerBox1Switch + k)];
+        switch (dest) {
+        case kDestPitchDepth: for (int n = 0; n < 2; ++n) if (oscOn(n)) d[nd++] = Dest(DPitchDepth1 + n); if (oscOn(2)) d[nd++] = DPitchDepth3; break;
+        case kDestOscLevel:
+            for (int n = 0; n < 2; ++n) if (q[Param(osc(n, Osc1OscillatorKeyControllerSet1Switch) + k)]) d[nd++] = Dest(DOscLevel1 + n);
+            if (oscOn(2)) g.add(kbox(k, PartKeyControllerSet1Destination), "key controller box on oscillator 3's level: not built");
+            break;
+        case kDestCutoff: case kDestFegDepth: case kDestReso: case kDestSat:
+            if (f1) d[nd++] = dest == kDestCutoff ? DCutoff : dest == kDestFegDepth ? DFegDepth : dest == kDestReso ? DReso : DSat1;
+            if (f2) d[nd++] = dest == kDestCutoff ? DCutoff2 : dest == kDestFegDepth ? DFegDepth2 : dest == kDestReso ? DReso2 : DSat2;
+            break;
+        case kDestFreq: for (int n = 0; n < 3; ++n) if (oscOn(n)) d[nd++] = Dest(DFreq1 + n); break;
+        case kDestPw:
+            for (int n = 0; n < 2; ++n) if (oscOn(n)) d[nd++] = Dest(DPw1 + n);
+            if (oscOn(2)) g.add(kbox(k, PartKeyControllerSet1Destination), "key controller box on oscillator 3's pulse width: not built");
+            break;
+        case kDestPwLfo:
+            for (int n = 0; n < 2; ++n) if (oscOn(n)) d[nd++] = Dest(DPwLfo1 + n);
+            if (oscOn(2)) g.add(kbox(k, PartKeyControllerSet1Destination), "key controller box on oscillator 3's pulse width LFO depth: not built");
+            break;
+        case kDestLfoCutDepth:
+            if (f1) d[nd++] = DLfoCutDepth;
+            if (f2) g.add(kbox(k, PartKeyControllerSet1Destination), "key controller box on filter 2's cutoff LFO depth: not measured");
+            break;
+        case kDestPitchLfoSpeed: d[nd++] = DLfoSpeed; break;
+        case kDestWave: for (int n = 0; n < 3; ++n) if (oscOn(n)) d[nd++] = Dest(DWave1 + n); break;
+        case kDestPitch: d[nd++] = DPitch; break;
+        case kDestLfoAll: d[nd++] = DLfoAll; break;
+        case kDestAmpLfo: d[nd++] = DAmpLfo; break;
+        case kDestUniDet: if (q[Unison]) d[nd++] = DUniDet; break;
+        case kDestUniSpread: if (q[Unison]) d[nd++] = DUniSpread; break;
+        case kDestPan: d[nd++] = DPan; break;
+        case kDestSync: for (int n = 0; n < 3; ++n) if (oscOn(n)) d[nd++] = Dest(DSync1 + n); break;
+        case kDestSyncLfo: for (int n = 0; n < 3; ++n) if (oscOn(n)) d[nd++] = Dest(DSyncLfo1 + n); break;
+        case kDestShaper: for (int n = 0; n < 3; ++n) if (oscOn(n)) d[nd++] = Dest(DShaper1 + n); break;
+        case kDestFm: for (int n = 0; n < 2; ++n) if (oscOn(n)) d[nd++] = Dest(DFm1 + n); break;
+        case kDestRing: for (int n = 0; n < 2; ++n) if (oscOn(n)) d[nd++] = Dest(DRing1 + n); break;
+        case kDestNoise: d[nd++] = DNoise; break;
+        case kDestNoiseTone: if (q[NoiseGeneratorOutLevel]) d[nd++] = DNoiseTone; break;
+        default: break;
+        }
+        if (!nd) continue;
+        const int curve = findCurve(q[kbox(k, PartKeyControllerSet1CurveBank)], q[kbox(k, PartKeyControllerSet1CurveType)],
+                                    q[kbox(k, PartKeyControllerSet1CurveParameter1)], q[kbox(k, PartKeyControllerSet1CurveParameter2)]);
+        if (curve < 0) { g.add(kbox(k, PartKeyControllerSet1CurveType), "key controller box curve: not measured"); continue; }
+        float clo = 1e9f, chi = -1e9f;
+        for (int v = 0; v < 128; ++v) { const float c = curveAt(curve, curveKnot(v)); clo = c < clo ? c : clo; chi = c > chi ? c : chi; }
+        const int rr = q[kbox(k, PartKeyControllerSet1Ratio)] - 128;
+        const float ratio = float(rr == 127 ? 128 : rr), off = q[kbox(k, PartKeyControllerSet1Polarity)] ? 512.f : 1024.f;
+        auto out = [&](float c) { const float o = (c + off - 1024) * ratio / 8; return o < -8192 ? -8192.f : o > 8192 ? 8192.f : o; };
+        const float a = out(clo), z = out(chi);
+        for (int i = 0; i < nd; ++i) { lo[d[i]] += a < z ? a : z; hi[d[i]] += a < z ? z : a; any[d[i]] = true; }
+    }
     const int st[kDests] = {q[Osc1OscillatorPitchLFODepth], q[Osc2OscillatorPitchLFODepth], q[Osc1OscillatorOutLevel], q[Osc2OscillatorOutLevel],
                             [&] { const int c = q[Filter1FilterCutoff] + 16 * (q[PartFilterCutoffFrequency] - 64); return c < 0 ? 0 : c > 1023 ? 1023 : c; }(),  // the part's offset
                             q[Filter1FilterCutoffEGDepth] - 256 + 3 * (q[PartFEGDepth] - 64), q[Filter1FilterResonance], q[FilterCutoffEGAttackTime],
@@ -237,7 +306,7 @@ uint32_t notCovered(const Patch& q, Gap* out, uint32_t cap) {
     // common
     g.need(q, KeyOnDelayTimeLength, 0, 0, "key-on delay: not built");
     g.need(q, KeyOnDelayTempoSyncSwitch, 0, 0, "key-on delay: not built");
-    g.need(q, OSCReset, 0, 0, "oscillator reset modes: not built (free running only)");
+    // OSCReset (0-3, 2026-12-17): bit 0 resets oscillator phases to 0 on note-on (Phase/Full); bit 1 removes pitch drift mean (Tune/Full).
     // ageing (va-round7 X1 / G2, va-round8 D / R2, va-aging-2026-12-16): no effect on voltage drift (0-200 at drift 0 and 100,
     // 100-200 at drift 64); its deterministic 16-voice release-time spread is built for both amplitude and filter EGs.
     // noise (va-units-2026-12-14 U, V): built; its velocity sensitivity not measured
@@ -305,8 +374,7 @@ uint32_t notCovered(const Patch& q, Gap* out, uint32_t cap) {
         if (n == 2) g.need(q, Osc3OscillatorRingLevel, 0, 0, "oscillator 3's ring level: not measured");
         for (Param p : {Osc1OscillatorPitchEGDepthVelocitySensitivity, Osc1OscillatorSelfSyncPitchVelocitySensitivity,
                         Osc1OscillatorPulseWidthVelocitySensitivity, Osc1OscillatorWaveShaperVelocitySensitivity,
-                        Osc1OscillatorFMLevelVelocitySensitivity, Osc1OscillatorRingLevelVelocitySensitivity,
-                        Osc1OscillatorOutLevelVelocitySensitivity})
+                        Osc1OscillatorFMLevelVelocitySensitivity, Osc1OscillatorRingLevelVelocitySensitivity})
             g.need(q, osc(n, p), 256, 256, "velocity sensitivity: no measured law");
     }
     // filters (va-round5: the reference's sections and their laws, docs/coverage.md)
@@ -315,9 +383,7 @@ uint32_t notCovered(const Patch& q, Gap* out, uint32_t cap) {
         if (!t) continue;
         const Param type = flt(f, Filter1FilterType);
         if (t > 8) { g.add(type, "band-pass filters: not built"); continue; }
-        const bool high = t >= 5;
-        const Dest dc = f ? DCutoff2 : DCutoff, dr = f ? DReso2 : DReso, dd = f ? DFegDepth2 : DFegDepth;
-        if (high && r.hi[dr] > 0) g.add(flt(f, Filter1FilterResonance), "high-pass resonance: its pass-band gain not measured");
+        const Dest dc = f ? DCutoff2 : DCutoff, dd = f ? DFegDepth2 : DFegDepth;
         if ((t == 6 || t == 8) && (r.lo[dc] < 340 || r.hi[dc] > 960)) g.add(flt(f, Filter1FilterCutoff), "HPF18 / HPF6: measured at cutoffs 340-960");
         if (f == 1 && q[PartFilterCutoffFrequency] != 64 && !(q[Filter2FilterCutoff] == 0 && q[PartFilterCutoffFrequency] < 64))
             g.add(PartFilterCutoffFrequency, "the part's cutoff offset on filter 2: not measured");
@@ -388,8 +454,6 @@ uint32_t notCovered(const Patch& q, Gap* out, uint32_t cap) {
     g.need(q, PartDetune, 128, 128, "part detune: not built");
     g.need(q, PartMicroTuningScale, 0, 0, "micro tuning: not built");
     for (Param p : {PartLfoLFODepth1, PartLfoLFODepth2, PartLfoLFODepth3}) g.need(q, p, 0, 0, "part LFO: not built");
-    for (Param p : {PartKeyControllerSet1Switch, PartKeyControllerSet2Switch, PartKeyControllerSet3Switch, PartKeyControllerSet4Switch})
-        g.need(q, p, 0, 0, "key controller boxes: not built");
     return g.n;
 }
 
@@ -411,6 +475,11 @@ bool highPassAsGain(const Patch& q) {
         if (q[box(b, Box1ControllerSetSwitch)] && q[Param(Filter2FilterControllerBox1Switch + b)] && (d == kDestCutoff || d == kDestFegDepth || d == kDestReso))
             return false;
     }
+    for (int k = 0; k < 4; ++k) {
+        const int d = keyDestToBoxDest(q[kbox(k, PartKeyControllerSet1Destination)]);
+        if (q[kbox(k, PartKeyControllerSet1Switch)] && q[kbox(k, PartKeyControllerSet1Ratio)] != 128 && q[Param(Filter2FilterKeyControllerBox1Switch + k)] && (d == kDestCutoff || d == kDestFegDepth || d == kDestReso))
+            return false;
+    }
     return true;
 }
 
@@ -422,6 +491,9 @@ PlanDesc describe(const Patch& q) {
         for (int b = 0; b < 16; ++b)
             if (q[box(b, Box1ControllerSetSwitch)] && q[box(b, Box1ControllerSetRatio)] != 128 && q[box(b, Box1ControllerSetDestination)] == dest &&
                 (n < 0 || q[Param(osc(n, Osc1OscillatorControllerSet1Switch) + b)])) return true;
+        for (int k = 0; k < 4; ++k)
+            if (q[kbox(k, PartKeyControllerSet1Switch)] && q[kbox(k, PartKeyControllerSet1Ratio)] != 128 && keyDestToBoxDest(q[kbox(k, PartKeyControllerSet1Destination)]) == dest &&
+                (n < 0 || q[Param(osc(n, Osc1OscillatorKeyControllerSet1Switch) + k)])) return true;
         return false;
     };
     for (int n = 0; n < 3; ++n) {
@@ -453,6 +525,9 @@ PlanDesc describe(const Patch& q) {
     for (int b = 0; b < 16; ++b)  // a box on an oscillator's pitch LFO depth
         if (q[box(b, Box1ControllerSetSwitch)] && q[box(b, Box1ControllerSetDestination)] == kDestPitchDepth)
             for (int n = 0; n < 3; ++n) d.lfo[0] |= d.osc[n] != Wave::Off && q[Param(osc(n, Osc1OscillatorControllerSet1Switch) + b)];
+    for (int k = 0; k < 4; ++k)
+        if (q[kbox(k, PartKeyControllerSet1Switch)] && q[kbox(k, PartKeyControllerSet1Ratio)] != 128 && keyDestToBoxDest(q[kbox(k, PartKeyControllerSet1Destination)]) == kDestPitchDepth)
+            for (int n = 0; n < 3; ++n) d.lfo[0] |= d.osc[n] != Wave::Off && q[Param(osc(n, Osc1OscillatorKeyControllerSet1Switch) + k)];
     d.lfo[1] = d.filter[0] && (q[Filter1FilterCutoffLFODepth] != 256 || boxOn(kDestLfoCutDepth, -1));
     for (int b = 0; b < 16; ++b) d.boxes += q[box(b, Box1ControllerSetSwitch)] ? 1 : 0;
     d.lfo[2] = q[AmplitudeLevelLFODepth] != 128 || boxOn(kDestAmpLfo, -1);
@@ -460,6 +535,9 @@ PlanDesc describe(const Patch& q) {
         for (int b = 0; b < 16; ++b)
             if (q[box(b, Box1ControllerSetSwitch)] && q[box(b, Box1ControllerSetRatio)] != 128 && q[box(b, Box1ControllerSetDestination)] == dest &&
                 q[Param(Filter1FilterControllerBox1Switch + f * kFilterStride + b)]) return true;
+        for (int k = 0; k < 4; ++k)
+            if (q[kbox(k, PartKeyControllerSet1Switch)] && q[kbox(k, PartKeyControllerSet1Ratio)] != 128 && keyDestToBoxDest(q[kbox(k, PartKeyControllerSet1Destination)]) == dest &&
+                q[Param(Filter1FilterKeyControllerBox1Switch + f * kFilterStride + k)]) return true;
         return false;
     };
     d.sat = q[AmplitudeSaturatorDrive] || (q[Filter1FilterType] && (q[Filter1FilterSaturatorDrive] || fltBoxOn(kDestSat, 0))) ||

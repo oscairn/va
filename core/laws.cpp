@@ -232,12 +232,13 @@ double velCurve(int v, int depth, int offset) {
     return std::max(0.0, std::min(127.0, v * (depth / 64.0) + (offset - 64) * 2.0));
 }
 
-// Amplitude level velocity sensitivity (va-coverage-2026-11-22 G; extended to 1..511 in va-vkm-2026-12-16): the gain
-// is the amplitude level law's at x = 511 - c u against its value at 511, where u = 127 - v' for a positive sensitivity
-// s (raw - 256), or v' for a negative one (v' after PartVelocitySensitivityDepth/Offset). Slope c by |s|: for |s| <= 128,
+// Level velocity sensitivity (va-coverage-2026-11-22 G; extended to 1..511 in va-vkm-2026-12-16; confirmed identical on
+// Osc1/2/3 out level in 2026-12-17 across -255..+255 and levels 300/511, 0.105 dB RMS): the gain is the amplitude level
+// law's at x = 511 - c u against its value at 511, where u = 127 - v' for a positive sensitivity s (raw - 256), or v'
+// for a negative one (v' after PartVelocitySensitivityDepth/Offset). Slope c by |s|: for |s| <= 128,
 // c = (|s| / 32) * scale; for |s| > 128, c = (512 / (256 - |s|)) * scale, with scale = 128/127 for s > 0 and 1 for s < 0
 // (288 readings across +128..+255 and -144..-255 down to -40 dB: 0.097 dB RMS; under the level law's 56, (x / 511)^2).
-void ampVelocityLaw(Sound& s, int sens, int depth, int offset) {
+void levelVelocityLaw(float out[128], int sens, int depth, int offset) {
     const double top = at(kAmpLevel, 511);
     const int a = std::abs(sens);
     const double scale = sens > 0 ? 128.0 / 127.0 : 1.0;
@@ -250,7 +251,7 @@ void ampVelocityLaw(Sound& s, int sens, int depth, int offset) {
         if (x >= 56.0) g = std::pow(10.0, (at(kAmpLevel, float(x)) - top) / 20.0);
         else if (x > 0.0) { const double r = x / 511.0; g = r * r; }
         else g = 0.0;
-        s.velAmp[v] = float(g);
+        out[v] = float(g);
     }
 }
 
@@ -396,6 +397,12 @@ static bool buildLaws() {
     for (int i = 0; i < 1024; ++i) gLaw.cutSemi[i] = float(12 * std::log2(filterFc(i)));
     for (int k = 0; k < 4; ++k)
         for (int i = 0; i < kHpN; ++i) gLaw.hpGain[k][i] = float(std::pow(10.0, at(Law{kHpTabX[k], kHpTabY[k], kHpTabN[k], 0, 0}, float(i)) / 20));
+    // High-pass resonant section (HPF24/18/12 section A) cutoff-gain fade weight w(r) (2026-12-17: 56 combos across
+    // HPF24/18/12, cutoffs 0-960, resonance 0-255: 0.054 dB RMS): linear in gain between hpGain[2](fc) at r <= 16
+    // (w = 1) and 1.0 at r >= 112 (w = 0), piecewise-linear on 16-step boundaries (checked at 24, 40, 104 within 0.001).
+    static constexpr float kHpResWX[] = {0, 16, 32, 48, 64, 96, 112, 255};
+    static constexpr float kHpResWY[] = {1.0f, 1.0f, 0.95015f, 0.80363f, 0.60939f, 0.21970f, 0.0f, 0.0f};
+    for (int i = 0; i < 256; ++i) gLaw.hpResW[i] = at(Law{kHpResWX, kHpResWY, 8, 0, 255}, float(i));
     for (int i = 0; i <= 494; ++i) gLaw.pitchSemi[i] = float(pitchDepthSemi(i - 247));
     for (int i = 0; i < 512; ++i) gLaw.oscLevel[i] = oscLevel(i);
     for (int i = 0; i <= 415; ++i) gLaw.lfoHz[i] = float(lfoHz(i));
@@ -510,8 +517,39 @@ const DestDef kDestDefs[kDests] = {
     {80, 0, 80}, {80, 0, 80},  // filter 1-2 saturator drive (146), 80 at a full box within 0-80 (+8 / +12 / -8 / -16 from 16 -> 26 / 31 / 6 / 0, +8 / +16 from 0 -> 10 / 20)
     {127, 1, 255}, {127, 1, 255}};  // oscillators 1-2 pulse width LFO depth (127), 127 at a full box within 1-255 (+16 / +32 / +64 / -32 from 128, -16 from 160)
 
+int keyDestToBoxDest(int kd) {
+    switch (kd) {
+    case 1: return kDestPitch;
+    case 27: return kDestPan;
+    case 28: return kDestLfoAll;
+    case 29: return kDestWave;
+    case 30: return kDestPitchDepth;
+    case 31: return kDestPw;
+    case 32: return kDestPwLfo;
+    case 33: return kDestSync;
+    case 34: return kDestSyncLfo;
+    case 35: return kDestShaper;
+    case 37: return kDestFm;
+    case 38: return kDestRing;
+    case 39: return kDestOscLevel;
+    case 40: return kDestNoiseTone;
+    case 41: return kDestNoise;
+    case 42: return kDestCutoff;
+    case 43: return kDestFegDepth;
+    case 44: return kDestLfoCutDepth;
+    case 45: return kDestReso;
+    case 46: return kDestSat;
+    case 47: return kDestAmpLfo;
+    case 48: return kDestUniDet;
+    case 49: return kDestUniSpread;
+    case 50: return kDestPitchLfoSpeed;
+    case 55: return kDestFreq;
+    default: return -1;
+    }
+}
+
 // The destinations' raw values with the boxes at these source values (src: s 0..1023 per source; knobs 0..1).
-void boxRaw(const Sound& s, const float* src, const float* knob, int16_t* raw, const int16_t* stored, const float* mod) {
+void boxRaw(const Sound& s, const float* src, const float* knob, int16_t* raw, const int16_t* stored, const float* mod, float kpres) {
     if (!stored) stored = s.stored;
     float out[16], total[kDests] = {};
     for (int b = 0; b < s.boxes; ++b) {
@@ -521,6 +559,15 @@ void boxRaw(const Sound& s, const float* src, const float* knob, int16_t* raw, c
         out[b] = o < -8192.f ? -8192.f : o > 8192.f ? 8192.f : o;
     }
     for (int t = 0; t < s.targets; ++t) total[s.target[t].dest] += out[s.target[t].box];
+    if (kpres >= 0.f && s.kboxes) {
+        float kout[4];
+        for (int b = 0; b < s.kboxes; ++b) {
+            const Sound::KeyBox& x = s.kbox[b];
+            const float o = (curveAt(x.curve, kpres) + x.off - 1024.f) * x.ratio * 0.125f;
+            kout[b] = o < -8192.f ? -8192.f : o > 8192.f ? 8192.f : o;
+        }
+        for (int t = 0; t < s.ktargets; ++t) total[s.ktarget[t].dest] += kout[s.ktarget[t].box];
+    }
     if (mod) for (int d = 0; d < kDests; ++d) total[d] += mod[d];
     auto linear = [&](int d) {
         const float tt = total[d] < -8192.f ? -8192.f : total[d] > 8192.f ? 8192.f : total[d];
@@ -605,7 +652,15 @@ void applyLaws(Sound& s, const Patch& q, double sr, const ModelParams& m) {
     s.lfoSpeed[0] = int16_t(q[FilterCutoffLFOSpeed]); s.lfoSpeed[1] = int16_t(q[AmplitudeLFOSpeed]);
     s.lfoSpeed[2] = int16_t(q[Osc1OscillatorLFOSpeed]); s.lfoSpeed[3] = int16_t(q[Osc2OscillatorLFOSpeed]);
     unisonLaws(s, q);
-    ampVelocityLaw(s, q[AmplitudeLevelVelocitySensitivity] - 256, q[PartVelocitySensitivityDepth], q[PartVelocitySensitivityOffset]);
+    const int vDepth = q[PartVelocitySensitivityDepth], vOff = q[PartVelocitySensitivityOffset];
+    levelVelocityLaw(s.velAmp, q[AmplitudeLevelVelocitySensitivity] - 256, vDepth, vOff);
+    s.hasOscVel = false;
+    for (int n = 0; n < 3; ++n) {
+        const int os = q[Param(Osc1OscillatorOutLevelVelocitySensitivity + n * stride)] - 256;
+        s.hasOscVel |= (os != 0);
+        levelVelocityLaw(s.velOsc[n], os, vDepth, vOff);
+    }
+    s.oscReset = uint8_t(q[OSCReset]);
     ampKeyLaw(s, q[AmplitudeLevelKeyFollow], q[AmplitudeLevel]);
     s.porta = q[PortamentoMaster] && q[PartPortamentoSwitch];
     s.portaFull = q[PartPortamentoMode] != 0;
@@ -619,7 +674,7 @@ void applyLaws(Sound& s, const Patch& q, double sr, const ModelParams& m) {
     {
         const float d = float(q[VoltageDrift]);
         const Law mean{kDriftX, m.driftMean, 6, 0, 127}, sd{kDriftX, m.driftStaticSd, 6, 0, 127}, amp{kDriftX, m.driftAmp, 6, 0, 127}, cut{kDriftX, m.driftCut, 6, 0, 127};
-        s.driftMean = at(mean, d) / 100; s.driftStatic = at(sd, d) * std::sqrt(3.f) / 100; s.driftAmp = at(amp, d) / 100;
+        s.driftMean = (s.oscReset & 2) ? 0.f : at(mean, d) / 100; s.driftStatic = at(sd, d) * std::sqrt(3.f) / 100; s.driftAmp = at(amp, d) / 100;
         s.driftRate = float(1 / (m.driftPeriod * sr));
         s.driftCutMean = 0; s.driftCutSpread = at(cut, d);
     }
@@ -684,17 +739,7 @@ void applyLaws(Sound& s, const Patch& q, double sr, const ModelParams& m) {
         s.stored[DMono] = int16_t(q[PartMonoPolyMode]);
         s.stored[DUniDet] = int16_t(q[UnisonDetune]); s.stored[DUniSpread] = int16_t(q[UnisonSpread]);
     }
-    const int bs = Box2ControllerSetSwitch - Box1ControllerSetSwitch;
-    for (int b = 0; b < 16; ++b) {
-        auto B = [&](Param p) { return q[Param(p + b * bs)]; };
-        if (!B(Box1ControllerSetSwitch)) continue;
-        const int src = B(Box1ControllerSetSource), dest = B(Box1ControllerSetDestination);
-        const int curve = findCurve(B(Box1ControllerSetCurveBank), B(Box1ControllerSetCurveType), B(Box1ControllerSetCurveParameter1), B(Box1ControllerSetCurveParameter2));
-        if (src >= kSources) continue;
-        const uint8_t before = s.targets;
-        auto aim = [&](Dest d) { if (s.targets < 32) s.target[s.targets++] = {s.boxes, uint8_t(d)}; };
-        auto oscOn = [&](int n) { return q[Param(Osc1OscillatorControllerSet1Switch + n * stride + b)] != 0; };
-        const bool f1 = q[Param(Filter1FilterControllerBox1Switch + b)] != 0, f2 = q[Param(Filter2FilterControllerBox1Switch + b)] != 0;
+    auto addDestTargets = [&](int dest, auto oscOn, bool f1, bool f2, auto aim) {
         switch (dest) {
         case kDestPitchDepth: for (int n = 0; n < 2; ++n) if (oscOn(n)) aim(Dest(DPitchDepth1 + n)); if (oscOn(2)) aim(DPitchDepth3); break;
         case kDestOscLevel: for (int n = 0; n < 2; ++n) if (oscOn(n)) aim(Dest(DOscLevel1 + n)); break;
@@ -732,9 +777,38 @@ void applyLaws(Sound& s, const Patch& q, double sr, const ModelParams& m) {
         case kDestNoiseTone: aim(DNoiseTone); break;
         default: break;
         }
+    };
+    const int bs = Box2ControllerSetSwitch - Box1ControllerSetSwitch;
+    for (int b = 0; b < 16; ++b) {
+        auto B = [&](Param p) { return q[Param(p + b * bs)]; };
+        if (!B(Box1ControllerSetSwitch)) continue;
+        const int src = B(Box1ControllerSetSource), dest = B(Box1ControllerSetDestination);
+        const int curve = findCurve(B(Box1ControllerSetCurveBank), B(Box1ControllerSetCurveType), B(Box1ControllerSetCurveParameter1), B(Box1ControllerSetCurveParameter2));
+        if (src >= kSources) continue;
+        const uint8_t before = s.targets;
+        auto aim = [&](Dest d) { if (s.targets < 32) s.target[s.targets++] = {s.boxes, uint8_t(d)}; };
+        auto oscOn = [&](int n) { return q[Param(Osc1OscillatorControllerSet1Switch + n * stride + b)] != 0; };
+        const bool f1 = q[Param(Filter1FilterControllerBox1Switch + b)] != 0, f2 = q[Param(Filter2FilterControllerBox1Switch + b)] != 0;
+        addDestTargets(dest, oscOn, f1, f2, aim);
         if (s.targets == before) continue;
         const int r = B(Box1ControllerSetRatio) - 128;
         s.box[s.boxes++] = {uint8_t(src), uint8_t(curve < 0 ? 0 : curve), float(r == 127 ? 128 : r), B(Box1ControllerSetPolarity) ? 512.f : 1024.f};
+    }
+    const int kbs = PartKeyControllerSet2Switch - PartKeyControllerSet1Switch;
+    for (int k = 0; k < 4; ++k) {
+        auto K = [&](Param p) { return q[Param(p + k * kbs)]; };
+        if (!K(PartKeyControllerSet1Switch)) continue;
+        const int dest = keyDestToBoxDest(K(PartKeyControllerSet1Destination));
+        if (dest < 0) continue;
+        const int curve = findCurve(K(PartKeyControllerSet1CurveBank), K(PartKeyControllerSet1CurveType), K(PartKeyControllerSet1CurveParameter1), K(PartKeyControllerSet1CurveParameter2));
+        const uint8_t before = s.ktargets;
+        auto aim = [&](Dest d) { if (s.ktargets < 16) s.ktarget[s.ktargets++] = {s.kboxes, uint8_t(d)}; };
+        auto oscOn = [&](int n) { return q[Param(Osc1OscillatorKeyControllerSet1Switch + n * stride + k)] != 0; };
+        const bool f1 = q[Param(Filter1FilterKeyControllerBox1Switch + k)] != 0, f2 = q[Param(Filter2FilterKeyControllerBox1Switch + k)] != 0;
+        addDestTargets(dest, oscOn, f1, f2, aim);
+        if (s.ktargets == before) continue;
+        const int r = K(PartKeyControllerSet1Ratio) - 128;
+        s.kbox[s.kboxes++] = {uint8_t(curve < 0 ? 0 : curve), float(r == 127 ? 128 : r), K(PartKeyControllerSet1Polarity) ? 512.f : 1024.f};
     }
     for (int k = 0; k < 8; ++k) s.knob[k] = float(q[Param(PartAssignableKnob1Value + k)]) / 1023.f;
 

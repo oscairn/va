@@ -206,8 +206,13 @@ struct Plugin : oscairn::contexts::Engine<Plugin, Voice, Patch, kContexts, kVoic
     void applyExpression(const clap_event_note_expression_t& e) {
         Base::applyExpression(e);
         if (e.port_index > 0) return;
-        if (e.expression_id == CLAP_NOTE_EXPRESSION_PRESSURE) {  // aftertouch, box source 2, on the note's channel (the latest wins)
-            if (e.channel >= 0 && e.channel < 16 && std::isfinite(e.value)) core->setController(e.channel, 2, e.value);
+        if (e.expression_id == CLAP_NOTE_EXPRESSION_PRESSURE) {
+            if (!std::isfinite(e.value)) return;
+            if (e.note_id < 0 && e.key < 0) {  // channel-wide wildcard: aftertouch, box source 2
+                if (e.channel >= 0 && e.channel < 16) core->setController(e.channel, 2, e.value);
+            } else {  // targeted note/key expression: per-voice polyphonic aftertouch (key controller sets)
+                for (uint32_t i = 0; i < kVoices; ++i) if (matches(voices[i], e.note_id, e.key, e.channel)) core->setVoicePressure(i, e.value);
+            }
             return;
         }
         if (e.expression_id != CLAP_NOTE_EXPRESSION_VOLUME) return;
@@ -221,6 +226,7 @@ struct Plugin : oscairn::contexts::Engine<Plugin, Voice, Patch, kContexts, kVoic
         const int ch = e.data[0] & 15, kind = e.data[0] & 0xf0;
         if (kind == 0xe0) core->setPitchBend(int16_t(ch), channelBend[ch]);
         else if (kind == 0xd0) core->setController(int16_t(ch), 2, (e.data[1] & 127) / 127.0);
+        else if (kind == 0xa0) core->setKeyPressure(int16_t(ch), int16_t(e.data[1] & 127), (e.data[2] & 127) / 127.0);
         else if (kind == 0xb0) {
             int source = -2;
             switch (e.data[1]) {

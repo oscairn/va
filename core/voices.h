@@ -72,7 +72,7 @@ constexpr int kFilterTypes = 9;  // thru, LPF24, LPF18, LPF12, LPF6, HPF24, HPF1
 constexpr int kShaperN = 256;
 constexpr int kSatDrives = 33;      // 0-32 (amplitude saturator)
 constexpr int kSatFiltDrives = 81;  // 0-80 (filter 1-2 saturators)
-struct LawTables { float cutSemi[1024], hpGain[4][kHpN], pitchSemi[495], oscLevel[512], resGain[256], invTau[kTaus][256], invTauRelBase[256], lfoHz[416], portaRate[128], lfoAmp[256], panFar[65], fmIdx[256], ringMix[256], noiseLevel[512], noiseLow[128], noiseHigh[128], noiseCorner[128], waveShaper[kShaperN + 1], satFiltGain[kSatFiltDrives], satFiltIn[kSatFiltDrives]; };
+struct LawTables { float cutSemi[1024], hpGain[4][kHpN], hpResW[256], pitchSemi[495], oscLevel[512], resGain[256], invTau[kTaus][256], invTauRelBase[256], lfoHz[416], portaRate[128], lfoAmp[256], panFar[65], fmIdx[256], ringMix[256], noiseLevel[512], noiseLow[128], noiseHigh[128], noiseCorner[128], waveShaper[kShaperN + 1], satFiltGain[kSatFiltDrives], satFiltIn[kSatFiltDrives]; };
 const LawTables& lawTables();
 bool releaseAgeRates(int raw, int ageing, float invSrLn2, float outLr[16]);
 
@@ -132,6 +132,9 @@ struct Sound {
     Filter flt[2];
     int16_t velCut[2][128] = {};
     float velAmp[128] = {};  // the amplitude's gain at each velocity (laws.cpp ampVelocityLaw)
+    float velOsc[3][128] = {};  // each oscillator's output level velocity gain (same law as ampVelocityLaw)
+    bool hasOscVel = false;  // true if any oscillator has non-neutral out level velocity sensitivity
+    uint8_t oscReset = 0;    // OSCReset: bit 0 resets oscillator phase to 0 on note-on; bit 1 (Tune) clears driftMean
     float keyAmp[128] = {};  // and at each key, uncapped (ampKeyLaw; velAmp * keyAmp capped at ampHeadroom)
     float ampHeadroom = 1;   // headroom from AmplitudeLevel to 511 (linear gain ceiling for velocity + key follow)
     int8_t velRes[2][128] = {};
@@ -146,6 +149,11 @@ struct Sound {
     Box box[16] = {};
     Target target[32] = {};
     uint8_t boxes = 0, targets = 0;
+    // Key controller sets 1-4 (driven by per-key polyphonic aftertouch, 0xAn; same curve/ratio/polarity law as boxes).
+    struct KeyBox { uint8_t curve; float ratio, off; };
+    KeyBox kbox[4] = {};
+    Target ktarget[16] = {};
+    uint8_t kboxes = 0, ktargets = 0;
     int16_t stored[kDests] = {};  // each destination's raw value before the boxes
     float knob[8] = {};      // the patch's own knob values, 0..1
     float invSrLn2 = 0;      // 1 / (sample rate x ln 2): an envelope time's per-frame log2 coefficient is -invTau x this
@@ -199,21 +207,23 @@ struct Sound {
     float modelHpK = 0;     // model oscillator high-pass coefficient (0: off); latched per note in MHPK
     float modelInvert = 0;  // model output polarity invert (0: normal, 1: inverted); latched per note in MINV
 };
+// Map a Key Controller Set destination (1..58) to its controller box destination number (-1 if unbuilt/out of scope).
+int keyDestToBoxDest(int kd);
 // The destinations' raw values with the boxes at the given source values (src: 0..1023 per source; knob: 0..1).
 // stored: each destination's value before the boxes (null: the sound's own); mod: added to each destination's box sum before
-// its clamp (null: none).
-void boxRaw(const Sound& s, const float* src, const float* knob, int16_t* raw, const int16_t* stored = nullptr, const float* mod = nullptr);
+// its clamp (null: none); kpres: if >= 0, evaluate s.kbox at this per-voice polyphonic aftertouch (0..1024) and sum before clamp.
+void boxRaw(const Sound& s, const float* src, const float* knob, int16_t* raw, const int16_t* stored = nullptr, const float* mod = nullptr, float kpres = -1.f);
 
 // Per-voice fields. Oscillators, filters, amplitude ramps, envelopes, voice data.
 enum Field {
     PH1, PH2, PH3, INC1, DINC1, INC2, DINC2, INC3, DINC3, TA1, TB1, TW1, DTW1, TA2, TB2, TW2, DTW2, TA3, TB3, TW3, DTW3,
     PW1, DPW1, PW2, DPW2, LO1, LO2, LOR1, LOR2,
-    L1, L2, L3, L4, LF, DLF, LQA, DLQA, LQB, DLQB, LFB, DLFB, LK, DLK,
-    H1, H2, H3, H4, HF, DHF, HQA, DHQA, HQB, DHQB, HFB, DHFB, HK, DHK,
+    L1, L2, L3, L4, LF, DLF, LQA, DLQA, LQB, DLQB, LFB, DLFB, LK, DLK, LPZ,
+    H1, H2, H3, H4, HF, DHF, HQA, DHQA, HQB, DHQB, HFB, DHFB, HK, DHK, HPZ,
     GL, DGL, GR, DGR,
     AENV, ASTG, AEND, ALOW, FENV, FSTG, FEND, FLOW, PENV, PSTG, PEND, PLOW,
     LP0, LP1, LP2, LR0, LR1, LR2, LT,
-    KEY, GOFF, GRATE, DS1, DS2, DS3, DA1, DB1, DP1, DA2, DB2, DP2, DA3, DB3, DP3, DCUT, DCUT2, VFEG, VFEG2, VRES, VRES2, VOL, VELG, FADE, DFADE, FRESH, SAT1, SAT2, SATC, SDC, SDC2, SDCA, UC,
+    KEY, GOFF, GRATE, DS1, DS2, DS3, DA1, DB1, DP1, DA2, DB2, DP2, DA3, DB3, DP3, DCUT, DCUT2, VFEG, VFEG2, VRES, VRES2, VOL, VELG, VO1, VO2, VO3, FADE, DFADE, FRESH, SAT1, SAT2, SATC, SDC, SDC2, SDCA, UC,
     PS1, PS2, PS3, SR1, DSR1, SR2, DSR2, SR3, DSR3, SD1, SD2, SD3,  // sync: the slave's phase, its ratio (ramped) and the window's depth
     SHM1, DSHM1, SHM2, DSHM2, SHM3, DSHM3, SHK1, DSHK1, SHK2, DSHK2, SHK3, DSHK3,  // wave shaper: mix m and drive k (ramped)
     OE1, OS1, OEND1, OLOW1, OE2, OS2, OEND2, OLOW2, OE3, OS3, OEND3, OLOW3, HPL,  // the oscillators' EGs; the high-pass's low-pass state
@@ -229,7 +239,9 @@ struct Pool {
     alignas(64) float f[NFIELDS][kMaxVoices];
     uint8_t voice[kMaxVoices];   // the caller's voice slot of each position
     uint8_t channel[kMaxVoices];
+    uint8_t midiKey[kMaxVoices] = {}; // played MIDI key (0..127), for polyphonic aftertouch matching
     uint8_t age[kMaxVoices] = {};     // each voice's ageing rank (0..15)
+    float kpres[kMaxVoices] = {};     // per-voice polyphonic aftertouch (0..1024, mapped via sevenBit; reset on note-on)
     uint32_t rng[kMaxVoices];    // each voice's random source (drift knots)
     alignas(16) uint32_t nrng[kMaxVoices];  // and its noise generator's (xorshift, never 0)
     uint32_t n = 0;              // voices 0..n-1 are live

@@ -117,6 +117,8 @@ public:
     void setController(int16_t ch, int source, double x) override {
         if (source < 0) core_.resetControllers(ch); else core_.setController(ch, source, float(x));
     }
+    void setKeyPressure(int16_t ch, int16_t key, double x) override { core_.setKeyPressure(ch, key, float(x)); }
+    void setVoicePressure(uint32_t v, double x) override { core_.setVoicePressure(v, float(x)); }
     void render(float* l, float* r, uint32_t n) override { sync(); core_.render(l, r, n); }
     void render(float* const* l, float* const* r, uint32_t n, uint32_t only) override { sync(); core_.render(l, r, n, only); }
     uint32_t voiceCount() const override { return core_.voiceCount(); }
