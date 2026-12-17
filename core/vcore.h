@@ -57,13 +57,16 @@ struct PlanDesc {
     Wave osc[3];             // oscillator 3: Off or Saw only
     bool oscLfo[2];          // oscillators 1-2: their own LFO runs (it moves the pulse width, the sync pitch or the wave shaper)
     bool sync[3];            // the oscillator is synced (its sync pitch, EG or LFO depth, or a box on it): the sync kernels
-    bool shaper[3];          // sine wave shaper runs (its value, EG or LFO depth, or box 131 on a sine oscillator): the sync kernels
+    bool shaper[3];          // wave shaper runs (its value, EG/LFO depth, vel sens, or box 131 on a non-pulse wave or movable wave): the sync kernels
     bool oscEg[3];           // its own EG runs (it moves the sync pitch, the pulse width or the wave shaper)
     bool pitchEg;            // the part's pitch EG runs (any sounding oscillator has a non-neutral pitch EG depth)
     bool fm[2];              // oscillators 1-2: phase modulated by oscillator 3 (its FM level, or a box on it)
-    bool ring[2];            // oscillators 1-2: ring modulated by oscillator 3 (its ring level, or a box on it)
+    bool ring[2];            // oscillators 1-2: ring modulated by oscillator 3 (its ring level, vel sens, or a box on it)
     bool mod3;               // oscillator 3 runs as a modulator (at any out level)
     bool noise;              // the noise generator sounds (its level, or a box on it)
+    bool folder;             // the modifier wave folder runs (depth, vel sens, EG or LFO depth active): the sync kernels
+    bool modEg, modLfo;      // modifier EG and LFO run (when folder is active and EG/LFO depth != 128)
+    bool waveBox;            // a controller box moves an oscillator's wave (routes to sync kernels when pulse width != 128 or moving)
     uint8_t filter[2];       // each filter's type (Filter1FilterType's numbers 0-10; 0 thru: no stage)
     bool lfo[3];             // the pitch, filter and amplitude LFOs (control rate; absent: not computed)
     uint8_t boxes;           // controller boxes switched on (control rate, once per sound)

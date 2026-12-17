@@ -14,6 +14,15 @@ namespace {
 
 struct Law { const float* x; const float* y; int n; int lo, hi; };
 #include "laws.inc"
+#include "folder.inc"
+
+inline float foldMixLin(int16_t raw) {
+    const uint16_t w = uint16_t(raw);
+    if (w & 0x8000u) return 0.f;
+    return (1.f + float(w & 0x7ffu) * (1.f / 2048.f)) / float(1u << (16u - (w >> 11u)));
+}
+inline int partEgTimeOff(int raw) { return raw == 127 ? 255 : int(std::round((raw - 64) * 255.0 / 64.0)); }
+inline int partEgSusOff(int raw) { return raw == 127 ? 511 : int(std::round((raw - 64) * 511.0 / 64.0)); }
 
 // Linear between knots, held at the ends.
 float at(const Law& l, float x) {
@@ -622,9 +631,10 @@ void applyLaws(Sound& s, const Patch& q, double sr, const ModelParams& m) {
     for (int n = 0; n < 3; ++n) {
         auto P = [&](Param p) { return q[Param(p + n * stride)]; };
         const int level = P(Osc1OscillatorOutLevel), wave = P(Osc1OscillatorWave);
+        s.wave[n] = uint8_t(wave);
         s.osc[n] = oscLevel(level);
         s.pw[n] = pulseWidth(float(P(Osc1OscillatorPulseWidth)));
-        s.tab[n] = waveTable(wave, s.plan.osc[n] != Wave::Pulse);
+        s.tab[n] = waveTable(wave, wave != 2 || s.plan.osc[n] != Wave::Pulse);
         s.stride[n] = wave == 4 ? 0.f : float(kTabN + 1);
         // Self sync (va-units-2026-12-14 S, V: a sine and a saw at keys 24-108, sync 0-192): the slave's ratio 2^(S / 48); the EG depth adds
         // depth - 256 steps of S at EG level 1, the LFO depth (depth - 256) / 2 at LFO value 1; above the frequency of key 72 at octave 3
@@ -702,6 +712,33 @@ void applyLaws(Sound& s, const Patch& q, double sr, const ModelParams& m) {
             s.velFm[n][v] = fs ? int16_t(std::max(-255.0, std::min(255.0, std::round(fs * ve / 128.0)))) : 0;
         }
     }
+    // Remaining 5 oscillator velocity sensitivities (measured 2026-12-17 against reference):
+    // ring & wave shaper: round(s * v' / 128); pulse width: trunc(s * v' / 256); self sync: trunc(s * v' * 192 / 32768);
+    // pitch EG depth: same multiplicative ratio curve as filter EG depth (kVelFeg, x 128).
+    s.oscModVelMask = 0;
+    for (int n = 0; n < 3; ++n) {
+        auto P = [&](Param p) { return q[Param(p + n * stride)]; };
+        const int sp = P(Osc1OscillatorPitchEGDepthVelocitySensitivity) - 256;
+        const int ss = P(Osc1OscillatorSelfSyncPitchVelocitySensitivity) - 256;
+        const int sw = P(Osc1OscillatorWaveShaperVelocitySensitivity) - 256;
+        const int spw = P(Osc1OscillatorPulseWidthVelocitySensitivity) - 256;
+        const int sr0 = n < 2 ? P(Osc1OscillatorRingLevelVelocitySensitivity) - 256 : 0;
+        if (sp) s.oscModVelMask |= 1;
+        if (ss) s.oscModVelMask |= 2;
+        if (sw) s.oscModVelMask |= 4;
+        if (spw) s.oscModVelMask |= 8;
+        if (sr0) s.oscModVelMask |= 16;
+        for (int v = 0; v < 128; ++v) {
+            const double ve = velCurve(v, vDepth, vOff);
+            const float vf = float(sp < 0 ? 128.0 - ve : ve);
+            const double m = sp ? std::max(0.0, 1.0 + std::abs(sp) * double(at(Law{kVelFegX, kVelFeg, 3, 1, 127}, vf))) : 1.0;
+            s.velPeg[n][v] = uint8_t(std::min(255.0, std::round(m * 128.0)));
+            s.velSync[n][v] = ss ? int16_t(std::max(-192, std::min(192, int(ss * ve * 192.0 / 32768.0)))) : 0;
+            s.velShaper[n][v] = sw ? int16_t(std::max(-255.0, std::min(255.0, std::round(sw * ve / 128.0)))) : 0;
+            s.velPw[n][v] = spw ? int8_t(std::max(-127, std::min(127, int(spw * ve / 256.0)))) : 0;
+            if (n < 2) s.velRing[n][v] = sr0 ? int16_t(std::max(-255.0, std::min(255.0, std::round(sr0 * ve / 128.0)))) : 0;
+        }
+    }
     // EG time velocity sensitivity (amplitude, filter, pitch; verified 2026-12-17 across v=1..127, s=+-128/+-255, and velCurve):
     // affects attack, decay and release equally, adding -round(s * v' / 256) raw steps before clamping to [0, 255].
     auto timeVel = [&](int8_t out[128], int sens) {
@@ -756,17 +793,33 @@ void applyLaws(Sound& s, const Patch& q, double sr, const ModelParams& m) {
     }
 
     // Envelopes: one-pole segments; sustain = level / 511, linear.
-    envelope(s.amp, attackTau(q[AmplitudeEGAttackTime]), ampDecayTau(q[AmplitudeEGDecayTime]), q[AmplitudeEGSustainLevel] / 511.0,
-             ampReleaseTau(q[AmplitudeEGReleaseTime]), sr, m.releaseThreshold, m.lowReleaseRate);
-    envelope(s.feg, attackTau(q[FilterCutoffEGAttackTime]), fegDecayTau(q[FilterCutoffEGDecayTime]), q[FilterCutoffEGSustainLevel] / 511.0,
-             fegReleaseTau(q[FilterCutoffEGReleaseTime]), sr, m.releaseThreshold, m.lowReleaseRate);
+    // Part AEG/FEG offsets (0-127, neutral 64; verified 2026-12-17): time adds round((raw-64)*255/64) (255 at 127),
+    // sustain adds round((raw-64)*511/64) (511 at 127), clamped to [0, 255] / [0, 511].
+    s.partEgOff[0] = int16_t(partEgTimeOff(q[PartAEGAttackTime]));
+    s.partEgOff[1] = int16_t(partEgTimeOff(q[PartAEGDecayTime]));
+    s.partEgOff[2] = int16_t(partEgTimeOff(q[PartAEGReleaseTime]));
+    s.partEgOff[3] = int16_t(partEgTimeOff(q[PartFEGAttackTime]));
+    s.partEgOff[4] = int16_t(partEgTimeOff(q[PartFEGDecayTime]));
+    s.partEgOff[5] = int16_t(partEgTimeOff(q[PartFEGReleaseTime]));
+    auto cl255 = [](int x) { return x < 0 ? 0 : x > 255 ? 255 : x; };
+    auto cl511 = [](int x) { return x < 0 ? 0 : x > 511 ? 511 : x; };
+    const int ampA = cl255(q[AmplitudeEGAttackTime] + s.partEgOff[0]);
+    const int ampD = cl255(q[AmplitudeEGDecayTime] + s.partEgOff[1]);
+    const int ampS = cl511(q[AmplitudeEGSustainLevel] + partEgSusOff(q[PartAEGSustainLevel]));
+    const int ampR = cl255(q[AmplitudeEGReleaseTime] + s.partEgOff[2]);
+    const int fegA = cl255(q[FilterCutoffEGAttackTime] + s.partEgOff[3]);
+    const int fegD = cl255(q[FilterCutoffEGDecayTime] + s.partEgOff[4]);
+    const int fegS = cl511(q[FilterCutoffEGSustainLevel] + partEgSusOff(q[PartFEGSustainLevel]));
+    const int fegR = cl255(q[FilterCutoffEGReleaseTime] + s.partEgOff[5]);
+    envelope(s.amp, attackTau(ampA), ampDecayTau(ampD), ampS / 511.0, ampReleaseTau(ampR), sr, m.releaseThreshold, m.lowReleaseRate);
+    envelope(s.feg, attackTau(fegA), fegDecayTau(fegD), fegS / 511.0, fegReleaseTau(fegR), sr, m.releaseThreshold, m.lowReleaseRate);
     // Part pitch EG (va-osc-eg-2026-12-16): shares the filter EG's attack, decay and release laws (attack 128/160, decay 144/176, release 144/176).
     envelope(s.peg, attackTau(q[PitchEGAttackTime]), fegDecayTau(q[PitchEGDecayTime]), q[PitchEGSustainLevel] / 511.0,
              fegReleaseTau(q[PitchEGReleaseTime]), sr, m.releaseThreshold, m.lowReleaseRate);
     s.invSrLn2 = float(1 / (sr * std::log(2.0)));
     s.ageing = uint8_t(q[Ageing]);
-    s.ampAge = releaseAgeRates(q[AmplitudeEGReleaseTime], s.ageing, s.invSrLn2, s.ampRelAge);
-    s.fegAge = releaseAgeRates(q[FilterCutoffEGReleaseTime], s.ageing, s.invSrLn2, s.fegRelAge);
+    s.ampAge = releaseAgeRates(ampR, s.ageing, s.invSrLn2, s.ampRelAge);
+    s.fegAge = releaseAgeRates(fegR, s.ageing, s.invSrLn2, s.fegRelAge);
 
     // Controller boxes (boxRaw): every box switched on whose source, curve and destination the core has; an oscillator's
     // or filter 1's destination only where that unit's switch for the box is on. The knobs are live (Core::setKnob), the
@@ -974,6 +1027,45 @@ void applyLaws(Sound& s, const Patch& q, double sr, const ModelParams& m) {
             }
         }
     }
+    if (s.plan.folder) {
+        Sound::Folder& fl = s.folder;
+        fl.depth = uint8_t(q[ModifierWaveFolder]);
+        fl.tex = uint8_t(q[ModifierWaveFolderTexture]);
+        fl.type = uint8_t(q[ModifierWaveFolderType] != 0 ? 1 : 0);
+        constexpr float kQ15 = 1.f / 32768.f;
+        fl.texA = float(kFoldTexA[fl.tex]) * kQ15;
+        fl.texB = float(kFoldTexB[fl.tex]) * kQ15;
+        fl.texC = float(kFoldTexC[fl.tex]) * kQ15 * 16.f;
+        fl.texD = float(kFoldTexD[fl.tex]) * kQ15;
+        const int vs = q[ModifierWaveFolderVelocitySensitivity] - 256;
+        fl.hasVel = vs != 0;
+        for (int v = 0; v < 128; ++v) {
+            const double ve = velCurve(v, vDepth, vOff);
+            fl.vel[v] = vs ? int16_t(std::max(-255.0, std::min(255.0, std::round(vs * ve / 128.0)))) : 0;
+        }
+        const int egd = q[ModifierWaveFolderEGDepth] - 128;
+        const int lfd = q[ModifierWaveFolderLFODepth] - 128;
+        fl.egDpt = float(egd) * (fl.type ? 0.01337f / 127.f : 1.f / 512.f);
+        fl.lfoDpt = float(lfd) * (fl.type ? 0.00668f / 127.f : 1.f / 1024.f);
+        fl.egMix = float(-egd) * (1.f / 256.f);
+        fl.lfoMix = float(-lfd) * (1.f / 512.f);
+        if (s.plan.modEg) {
+            envelope(fl.eg, attackTau(q[ModifierEGAttackTime]), fegDecayTau(q[ModifierEGDecayTime]),
+                     q[ModifierEGSustainLevel] / 511.0, fegReleaseTau(q[ModifierEGReleaseTime]),
+                     sr, m.releaseThreshold, m.lowReleaseRate);
+        }
+        if (s.plan.modLfo) {
+            lfoLaws(fl.lfo, q[ModifierLFOWave], q[ModifierLFOSpeed], q[ModifierLFOKeyOnReset],
+                    q[ModifierLFOPhase], q[ModifierLFODelayTime], q[ModifierLFOFadeInTime], sr);
+        }
+    }
+}
+
+Sound::FoldCoef folderCoef(int type, int depth) {
+    const int d = depth < 0 ? 0 : depth > 255 ? 255 : depth;
+    constexpr float kQ15 = 1.f / 32768.f;
+    if (type) return {float(kFoldDpt1[d]) * kQ15, foldMixLin(kFoldMix1[d]) * -2.f, float(kFoldSlope1[d]), float(kFoldGain1[d])};
+    return {float(kFoldDpt0[d]) * kQ15, foldMixLin(kFoldMix0[d]) * -2.f, float(kFoldSlope0[d]), float(kFoldGain0[d])};
 }
 
 }  // namespace vcore

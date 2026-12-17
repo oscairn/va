@@ -229,7 +229,27 @@ struct Sound {
         int8_t step[16] = {};
         PartLfoSlot slot[3] = {};
     } partLfo;
+    // Cold fields (kept at end so hot Sound offsets stay compact):
+    uint8_t oscModVelMask = 0;   // bit 0: pitchEg, 1: sync, 2: shaper, 3: pw, 4: ring
+    uint8_t wave[3] = {};        // each oscillator's base wave (0-4)
+    int16_t partEgOff[6] = {};   // part AEG/FEG time offsets (ampA, ampD, ampR, fegA, fegD, fegR)
+    uint8_t velPeg[3][128] = {};
+    int16_t velSync[3][128] = {}, velShaper[3][128] = {}, velRing[2][128] = {};
+    int8_t velPw[3][128] = {};
+    // Modifier wave folder (measured 2026-12-17): pre-filter after oscillator mixer and HPF, types 0-1, texture 0-255.
+    struct FoldCoef { float dpt, mix, slope, gain; };
+    struct Folder {
+        uint8_t depth = 0, tex = 128, type = 1;
+        bool hasVel = false;
+        int16_t vel[128] = {};
+        float texA = 0, texB = 0, texC = 0, texD = 0;
+        float egDpt = 0, lfoDpt = 0, egMix = 0, lfoMix = 0;
+        Env eg{};
+        Lfo lfo{};
+    } folder;
 };
+// Wave folder depth-dependent coefficients for type (0 or 1) and clamped depth (0..255).
+Sound::FoldCoef folderCoef(int type, int depth);
 // Map a Key Controller Set destination (1..58) to its controller box destination number (-1 if unbuilt/out of scope).
 int keyDestToBoxDest(int kd);
 // The destinations' raw values with the boxes at the given source values (src: 0..1023 per source; knob: 0..1).
@@ -254,6 +274,8 @@ enum Field {
     PANM, // per-voice pan modulation steps (alt + scaling + random)
     MHPK, MINV,  // the model's oscillator high-pass coefficient (0: off) and output polarity invert (0 or 1) latched at note-on
     QEND,  // released: the amplitude envelope level at or under which the note's output gain is below -96 dBFS (0: none; the end test only)
+    VPEG1, VPEG2, VPEG3, VSYNC1, VSYNC2, VSYNC3, VSH1, VSH2, VSH3, VPW1, VPW2, VPW3, VRING1, VRING2,
+    FS0, FS1, VFOLD, ME, MS, MEND, MLOW, MLP, MLR, MVO, MLV,  // modifier wave folder
     NFIELDS
 };
 constexpr int kStageAttack = 0, kStageDecay = 1, kStageRelease = 2;
