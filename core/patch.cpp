@@ -311,9 +311,7 @@ uint32_t notCovered(const Patch& q, Gap* out, uint32_t cap) {
     Gaps g{out, cap};
     Reach r;
     reach(q, g, r);
-    // common
-    g.need(q, KeyOnDelayTimeLength, 0, 0, "key-on delay: not built");
-    g.need(q, KeyOnDelayTempoSyncSwitch, 0, 0, "key-on delay: not built");
+    // common: key-on delay (0-127 and tempo sync 5-21) verified and built (2026-12-17)
     // OSCReset (0-3, 2026-12-17): bit 0 resets oscillator phases to 0 on note-on (Phase/Full); bit 1 removes pitch drift mean (Tune/Full).
     // ageing (va-round7 X1 / G2, va-round8 D / R2, va-aging-2026-12-16): no effect on voltage drift (0-200 at drift 0 and 100,
     // 100-200 at drift 64); its deterministic 16-voice release-time spread is built for both amplitude and filter EGs.
@@ -374,7 +372,7 @@ uint32_t notCovered(const Patch& q, Gap* out, uint32_t cap) {
         if (n == 2) g.need(q, Osc3OscillatorRingLevel, 0, 0, "oscillator 3's ring level: not measured");
         for (Param p : {Osc1OscillatorPitchEGDepthVelocitySensitivity, Osc1OscillatorSelfSyncPitchVelocitySensitivity,
                         Osc1OscillatorPulseWidthVelocitySensitivity, Osc1OscillatorWaveShaperVelocitySensitivity,
-                        Osc1OscillatorFMLevelVelocitySensitivity, Osc1OscillatorRingLevelVelocitySensitivity})
+                        Osc1OscillatorRingLevelVelocitySensitivity})
             g.need(q, osc(n, p), 256, 256, "velocity sensitivity: no measured law");
     }
     // filters (va-round5: the reference's sections and their laws, docs/coverage.md)
@@ -382,29 +380,22 @@ uint32_t notCovered(const Patch& q, Gap* out, uint32_t cap) {
         const int t = q[flt(f, Filter1FilterType)];
         if (!t) continue;
         const Param type = flt(f, Filter1FilterType);
-        if (t > 8) { g.add(type, "band-pass filters: not built"); continue; }
+        if (t > 10) { g.add(type, "band-pass filters: not built"); continue; }
         const Dest dc = f ? DCutoff2 : DCutoff, dd = f ? DFegDepth2 : DFegDepth;
         if ((t == 6 || t == 8) && (r.lo[dc] < 340 || r.hi[dc] > 960)) g.add(flt(f, Filter1FilterCutoff), "HPF18 / HPF6: measured at cutoffs 340-960");
         if (f == 1 && q[PartFilterCutoffFrequency] != 64 && !(q[Filter2FilterCutoff] == 0 && q[PartFilterCutoffFrequency] < 64))
             g.add(PartFilterCutoffFrequency, "the part's cutoff offset on filter 2: not measured");
         if (r.lo[dd] < -160) g.add(flt(f, Filter1FilterCutoffEGDepth), "EG depth (with its boxes) under 96: law measured 96-448 (it stops at 448)");
-        if (!f && r.hi[DSat1] > 0 && q[Filter2FilterType] && !highPassAsGain(q))
-            g.add(Filter1FilterSaturatorDrive, "filter 1's saturator with filter 2 a filter: the saturators run after both filters, so not built");
-        // saturator drive and resonance velocity sensitivities (2026-12-17): verified across v=1..127 and positive/negative sens on F1 and F2
+        // filter 1 saturator runs between filter 1 and filter 2 (before F1 out level); saturator/resonance vel sens built (2026-12-17)
     }
     g.need(q, ModifierWaveFolder, 0, 0, "wave folder: out of scope");
-    // envelopes
-    const int t1 = q[Filter1FilterType] || q[Filter2FilterType];
-    if (t1 && (r.lo[DFegDecay] < 48 || r.hi[DFegDecay] > 255)) g.add(FilterCutoffEGDecayTime, "decay (with its boxes): law measured 48-255");
-    if (t1 && r.lo[DFegRelease] < 55) g.add(FilterCutoffEGReleaseTime, "release (with its boxes): law measured 55-255");
-    g.need(q, FilterCutoffEGTimeVelocitySensitivity, 256, 256, "EG time velocity sensitivity: no measured law");
+    // envelopes (short filter EG decay/release share kAmpRelLow down to 0; EG time vel sens built 2026-12-17)
     g.need(q, AmplitudeLevel, 56, 511, "amplitude level: law measured 56-511");
     // LFOs: speeds above 320 (108 Hz) are audio rate, which the control-rate LFO does not reproduce
     const PlanDesc d = describe(q);
     if (d.pitchEg) {
         g.need(q, PitchEGDecayTime, 100, 255, "pitch EG decay: the filter EG's law, measured 100-255");
         g.need(q, PitchEGReleaseTime, 55, 255, "pitch EG release: the filter EG's law, measured 55-255");
-        g.need(q, PitchEGTimeVelocitySensitivity, 256, 256, "EG time velocity sensitivity: no measured law");
     }
     if (d.lfo[0]) {
         g.need(q, PitchLFOSpeed, 0, 320, "pitch LFO speed over 320: audio rate, not built");
@@ -435,7 +426,7 @@ uint32_t notCovered(const Patch& q, Gap* out, uint32_t cap) {
         g.need(q, AmplitudeLFOSpeed, 0, 320, "amplitude LFO speed over 320: audio rate, not built");
         g.need(q, AmplitudeLFOPhase, 0, 0, "amplitude LFO phase: measured at 0 only");
     }
-    g.need(q, AmplitudeEGTimeVelocitySensitivity, 256, 256, "EG time velocity sensitivity: no measured law");
+    // AmplitudeEGTimeVelocitySensitivity built (2026-12-17)
     // part
     if (q[PortamentoMaster] && q[PartPortamentoSwitch]) {
         if (r.moved[DPorta] && (q[PartPortamentoTimeMode] & 1)) g.add(PartPortamentoTime, "controller box on the portamento time in time modes 1 and 3: not built");
@@ -450,7 +441,18 @@ uint32_t notCovered(const Patch& q, Gap* out, uint32_t cap) {
         g.need(q, p, 64, 64, "part offset: not built");
     // PartDetune (0-255, neutral 128; verified 2026-12-17): integer cents trunc((raw - 128) * 50 / 127) clamped to [-50, +50]
     g.need(q, PartMicroTuningScale, 0, 0, "micro tuning: not built");
-    for (Param p : {PartLfoLFODepth1, PartLfoLFODepth2, PartLfoLFODepth3}) g.need(q, p, 0, 0, "part LFO: not built");
+    bool partLfoActive = false;
+    for (int k = 0; k < 3; ++k) {
+        if (!q[Param(PartLfoLFODepth1 + 2 * k)]) continue;
+        partLfoActive = true;
+        const int dst = q[Param(PartLfoLFODestination1 + 2 * k)];
+        if ((dst >= 79 && dst <= 85) || dst == 87 || dst == 88 || (dst >= 56 && dst <= 63)) continue;
+        const Param dp = Param(PartLfoLFODestination1 + 2 * k);
+        if (dst <= 55) g.add(dp, "part LFO destination: the host's (effect parameter)");
+        else if (dst == 86) g.add(dp, "part LFO destination on the modifier: out of scope");
+        else g.add(dp, "part LFO destination: not built");
+    }
+    if (partLfoActive) g.need(q, PartLfoPartLFORandomSpeedDepth, 0, 0, "part LFO random speed: not built");
     return g.n;
 }
 
@@ -478,6 +480,11 @@ bool highPassAsGain(const Patch& q) {
         if (q[kbox(k, PartKeyControllerSet1Switch)] && q[kbox(k, PartKeyControllerSet1Ratio)] != 128 && q[Param(Filter2FilterKeyControllerBox1Switch + k)] && (d == kDestCutoff || d == kDestFegDepth || d == kDestReso || d == kDestLfoCutDepth))
             return false;
     }
+    for (int k = 0; k < 3; ++k) {
+        const int d = q[Param(PartLfoLFODestination1 + 2 * k)];
+        if (q[Param(PartLfoLFODepth1 + 2 * k)] && (d == 87 || d == 88) && q[Param(Filter2LFOBox1Switch + k)] && q[Param(Filter2PartLFODestination1DepthRatio + k)])
+            return false;
+    }
     return true;
 }
 
@@ -494,8 +501,19 @@ PlanDesc describe(const Patch& q) {
                 (n < 0 || q[Param(osc(n, Osc1OscillatorKeyControllerSet1Switch) + k)])) return true;
         return false;
     };
+    auto plfoOscOn = [&](int dest, int n) {
+        for (int k = 0; k < 3; ++k)
+            if (q[Param(PartLfoLFODepth1 + 2 * k)] && q[Param(PartLfoLFODestination1 + 2 * k)] == dest &&
+                q[Param(osc(n, Osc1LFOBox1Switch) + k)] && q[Param(osc(n, Osc1PartLFODestination1DepthRatio) + k)]) return true;
+        return false;
+    };
+    auto plfoOn = [&](int dest) {
+        for (int k = 0; k < 3; ++k)
+            if (q[Param(PartLfoLFODepth1 + 2 * k)] && q[Param(PartLfoLFODestination1 + 2 * k)] == dest) return true;
+        return false;
+    };
     for (int n = 0; n < 3; ++n) {
-        const bool levelOn = q[osc(n, Osc1OscillatorOutLevel)] != 0 || boxOn(kDestOscLevel, n);
+        const bool levelOn = q[osc(n, Osc1OscillatorOutLevel)] != 0 || boxOn(kDestOscLevel, n) || plfoOscOn(83, n);
         const bool pwBox = boxOn(kDestPw, n);
         const bool pwLfo = n < 2 && (q[osc(n, Osc1OscillatorPulseWidthLFODepth)] != 128 || pwBox || boxOn(kDestPwLfo, n));
         const bool pwEg = q[osc(n, Osc1OscillatorWave)] == 2 && q[osc(n, Osc1OscillatorPulseWidthEGDepth)] != 128;
@@ -512,13 +530,13 @@ PlanDesc describe(const Patch& q) {
         d.oscEg[n] = (d.sync[n] && eg) || (d.shaper[n] && shEg) || (d.osc[n] == Wave::Pulse && pwEg);
         if (n < 2) d.oscLfo[n] = (d.osc[n] == Wave::Pulse && pwLfo) || (d.sync[n] && lfo) || (d.shaper[n] && shLfo);
         // FM (va-units-2026-12-14 V): oscillator 3's waveform modulates the phase of oscillators 1 and 2, whatever its own out level
-        if (n < 2) d.fm[n] = d.osc[n] != Wave::Off && (q[osc(n, Osc1OscillatorFMLevel)] || boxOn(kDestFm, n));
+        if (n < 2) d.fm[n] = d.osc[n] != Wave::Off && (q[osc(n, Osc1OscillatorFMLevel)] || q[osc(n, Osc1OscillatorFMLevelVelocitySensitivity)] != 256 || boxOn(kDestFm, n) || plfoOscOn(81, n));
         // ring (V): the oscillator's output crossfaded with its product with oscillator 3's waveform
-        if (n < 2) d.ring[n] = d.osc[n] != Wave::Off && (q[osc(n, Osc1OscillatorRingLevel)] || boxOn(kDestRing, n));
+        if (n < 2) d.ring[n] = d.osc[n] != Wave::Off && (q[osc(n, Osc1OscillatorRingLevel)] || boxOn(kDestRing, n) || plfoOscOn(82, n));
     }
     d.mod3 = d.fm[0] || d.fm[1] || d.ring[0] || d.ring[1];
     for (int n = 0; n < 3; ++n) d.pitchEg |= (d.osc[n] != Wave::Off || (n == 2 && d.mod3)) && q[osc(n, Osc1OscillatorPitchEGDepth)] != 247;
-    d.noise = q[NoiseGeneratorOutLevel] || boxOn(kDestNoise, -1);
+    d.noise = q[NoiseGeneratorOutLevel] || boxOn(kDestNoise, -1) || plfoOn(85);
     for (int f = 0; f < 2; ++f) { const int t = q[flt(f, Filter1FilterType)]; d.filter[f] = uint8_t(t < kFilterTypes ? t : 0); }
     if (highPassAsGain(q)) d.filter[1] = 0;  // filter 2 a high-pass under 5.2 Hz that nothing moves: its pass-band gain only (laws.cpp)
     for (int n = 0; n < 3; ++n) d.lfo[0] |= d.osc[n] != Wave::Off && q[osc(n, Osc1OscillatorPitchLFODepth)] != 247;

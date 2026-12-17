@@ -100,6 +100,7 @@ last x of the table). "Effect" is what the engine uses the table for.
 | `kHp18` | `core/filters.inc` | `float kHp18X[]` / `kHp18Y[]` | 69.155..159.788 | the same | HPF18's output gain (dB) by log2 fc x 12 |
 | `kHp12` | `core/filters.inc` | `float kHp12X[]` / `kHp12Y[]` | 16.542..165.645 | the same | HPF12's output gain (dB) by log2 fc x 12 |
 | `kHp6` | `core/filters.inc` | `float kHp6X[]` / `kHp6Y[]` | 69.155..159.788 | the same | HPF6's output gain (dB) by log2 fc x 12 |
+| `kBp6` | `core/filters.inc` | `float kBp6X[]` / `kBp6Y[]` | 16.341..172.461 | the same | BPF6's output gain (dB) at resonance 0 by log2 fc x 12 |
 | `kKeyFollowSemis` | `core/filters.inc` | `float[6]` | 6 entries | the file's comment: F2, 1/3, 1/2, 2/3, 1 and 2 octaves an octave, keys 36-96, within 0.03 semitone | semitones the cutoff moves for each key away from key 60, by the key-follow setting 0-5 (`core/laws.cpp`) |
 | `kVel` | `core/filters.inc` | `float kVelX[]` | 1..127 | the file's comment: F2, key 60, sensitivities -255..+255 at velocities 1/32/64/96/127, within 1.1 semitone | the velocity values the cutoff velocity law is measured at |
 | `kVelCut` | `core/filters.inc` | `float[5]` | 5 entries | the same | the cutoff's velocity sensitivity (semitones) at those velocities |

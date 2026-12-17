@@ -133,6 +133,7 @@ public:
         return {cost_[c].voice.load(std::memory_order_relaxed), cost_[c].rest.load(std::memory_order_relaxed)};
     }
     void reset() override { sync(); core_.reset(); }
+    void setTempo(double bpm) override { core_.setTempo(bpm); }
 
 private:
     static constexpr uint32_t kDirty = 4;

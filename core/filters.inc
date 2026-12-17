@@ -23,6 +23,11 @@ constexpr float kHp6Y[] = {-0.806f, -1.258f, -1.264f, -1.526f, -1.598f, -1.580f,
 constexpr const float* kHpTabX[4] = {kHp24X, kHp18X, kHp12X, kHp6X};
 constexpr const float* kHpTabY[4] = {kHp24Y, kHp18Y, kHp12Y, kHp6Y};
 constexpr int kHpTabN[4] = {int(sizeof kHp24X / sizeof(float)), int(sizeof kHp18X / sizeof(float)), int(sizeof kHp12X / sizeof(float)), int(sizeof kHp6X / sizeof(float))};
+// Band-pass output gain (dB) at resonance 0 by log2 fc x 12 (BPF6; measured 2026-12-17 across cutoffs 0-1023,
+// within 0.02 dB RMS on the band-pass section; section A fades to 0 dB with resonance via hpResW, BPF12 section B holds r=32 gain).
+constexpr float kBp6X[] = {16.341f, 41.052f, 56.794f, 69.144f, 80.661f, 92.315f, 103.935f, 115.452f, 126.977f, 138.519f, 150.317f, 159.788f, 172.461f};
+constexpr float kBp6Y[] = {-0.206f, -0.443f, -0.722f, -1.061f, -1.219f, -1.594f, -1.998f, -2.438f, -2.964f, -3.564f, -4.274f, -4.929f, -5.963f};
+constexpr int kBp6N = int(sizeof kBp6X / sizeof(float));
 // Key follow: semitones a key from key 60 (F2: 1/3, 1/2, 2/3, 1 and 2 octaves an octave, keys 36-96, within 0.03 semitone).
 constexpr float kKeyFollowSemis[6] = {0, 1.f / 3, 0.5f, 2.f / 3, 1, 2};
 // Velocity (F2, key 60): the cutoff moves by (sensitivity - 256) x kVelCut(v) semitones (sensitivities -255..+255 at velocities
