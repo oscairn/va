@@ -21,7 +21,7 @@ struct Ctl {  // one sound's constants for one control step of n frames
     float cut[2], feg[2], res[2];             // each filter's cutoff, EG move at level 1 (semitones) and resonance, with the boxes now
     float lfoPitch[3], osc[3];                // pitch LFO depth (semitones), oscillator out level (linear)
     float freq[3], pwRaw[3], pwDepth[2], lfoCut[2];  // the boxes' frequency offsets (semitones), pulse widths & LFO depths (raw), filter LFO depths (semitones)
-    float level, satF1, satF2, satCa; bool sat, oscVel, satVel, fmVel; uint8_t timeVel, oscModVel, wave[3], satDrive[2], fmRaw[2], ringRaw[2], rawAmpA, rawAmpD, rawAmpR, rawFegA, rawFegD, rawFegR;  // live level, saturator scales, velocity-sensitivity flags & base raw times
+    float level, satF1, satF2, satCa; bool sat, oscVel, satVel, fmVel; uint8_t timeVel, satDrive[2], fmRaw[2], rawAmpA, rawAmpD, rawAmpR, rawFegA, rawFegD, rawFegR;  // live level, saturator scales, velocity-sensitivity flags & base raw times
     float lfoRate[5];                         // the pitch, filter, amplitude and oscillators 1-2's LFO speeds (cycles a frame)
     float lfoAmp;                             // the amplitude LFO's depth (Sound::lfoAmp)
     float balL, balR;                         // the pan box's balance (1 at the center)
@@ -37,13 +37,14 @@ struct Ctl {  // one sound's constants for one control step of n frames
     float noiseAmp, noiseC, noiseLow, noiseHigh;  // the noise's level (with its gain), its shelf's one-pole coefficient and gains
     float ok[3][4];                           // the oscillators' EG coefficients over n frames (attack, decay, release, low release)
     float pk[4];                              // the part pitch EG's coefficients over n frames (attack, decay, release, low release)
-    float mk[4];                              // the modifier EG's coefficients over n frames
     bool ampAge, fegAge;                      // per-voice ageing release spread active for amp / filter EG
     float ampLr[16], fegLr[16];               // per-rank release log2 rates when ageing spread is active
     float krv[16], krlv[16], frv[16], frlv[16];  // per-rank release step coefficients over n frames
     int16_t rawOsc[3], rawCut[2], rawRes[2], rawRing[2], rawNoise, rawNoiseTone;  // base raw values for part LFO deltas
     int16_t rawLfoSpd[5];                     // base raw LFO speeds (with DLfoAll) for part LFO dest 80
     alignas(16) float bend[16];               // semitones per channel
+    float mk[4];                              // modifier EG coefficients over n frames (cold)
+    uint8_t wave[3], ringRaw[2];              // live oscillator waves and raw ring levels (cold)
 };
 
 // Fixed 16-voice slot rank permutation (va-aging-2026-12-16): fastest voice rank 0, slowest rank 15 (+7 slots later).
@@ -319,7 +320,7 @@ VC_NOINLINE void oscillatorsX(const Lane& l, const Sound& s, const Ctl& c, int n
     };
     auto ringVec = [&](int o) -> vf {
         if (!s.plan.ring[o]) return splat(0.f);
-        if (!(c.oscModVel & 16)) return splat(c.ring[o]);
+        if (!(s.oscModVelMask & 16)) return splat(c.ring[o]);
         alignas(16) float rk[W];
         for (int i = 0; i < W; ++i) {
             int idx = int(c.ringRaw[o]) + int(l.p->f[VRING1 + o][l.o + i]);
@@ -709,9 +710,9 @@ VC_INLINE void controlBody(const Lane& l, const Sound& s, const Ctl& c) {
         if (s.plan.oscEg[o])
             envStep(l, OE1 + 4 * o, OS1 + 4 * o, OEND1 + 4 * o, OLOW1 + 4 * o, c.ok[o][0], c.ok[o][1], c.ok[o][2], c.ok[o][3], s.oscEg[o].sustain);
     for (int o = 0; o < 3; ++o)
-        if (s.plan.osc[o] == Wave::Pulse && (o == 2 || s.plan.oscLfo[o] || s.plan.oscEg[o] || VC_UNLIKELY(c.oscModVel & 8))) {
+        if (s.plan.osc[o] == Wave::Pulse && (o == 2 || s.plan.oscLfo[o] || s.plan.oscEg[o] || (Sy && (s.oscModVelMask & 8)))) {
             vf raw = splat(c.pwRaw[o]);
-            if (VC_UNLIKELY(c.oscModVel & 8)) raw = raw + l(VPW1 + o);
+            if constexpr (Sy) { if (s.oscModVelMask & 8) raw = raw + l(VPW1 + o); }
             if (o < 2 && s.plan.oscLfo[o]) raw = fma(olfo[o], splat(c.pwDepth[o]), raw);
             if (s.plan.oscEg[o]) raw = fma(l(OE1 + 4 * o), splat(s.pwEg[o]), raw);
             const vf w = vmax(vmin(fma(raw, splat(0.98f / 256.f), splat(0.01f)), splat(0.99f)), splat(0.01f));
@@ -729,14 +730,14 @@ VC_INLINE void controlBody(const Lane& l, const Sound& s, const Ctl& c) {
     for (int o = 0; Sy && o < 3; ++o) {
         if (s.plan.sync[o]) {
             vf S = splat(c.sync[o]);
-            if (VC_UNLIKELY(c.oscModVel & 2)) S = S + l(VSYNC1 + o);
+            if (s.oscModVelMask & 2) S = S + l(VSYNC1 + o);
             if (s.plan.oscEg[o]) S = fma(l(OE1 + 4 * o), splat(c.syncEg[o]), S);
             if (o < 2 && s.plan.oscLfo[o]) S = fma(olfo[o], splat(c.syncLfo[o]), S);
             sl[o] = vmax(vmin(S, splat(192.f)), splat(0.f));
         }
         if (s.plan.shaper[o]) {
             vf sh = splat(c.shaper[o]);
-            if (VC_UNLIKELY(c.oscModVel & 4)) sh = sh + l(VSH1 + o);
+            if (s.oscModVelMask & 4) sh = sh + l(VSH1 + o);
             if (s.plan.oscEg[o]) sh = fma(l(OE1 + 4 * o), splat(s.shaperEg[o]), sh);
             if (o < 2 && s.plan.oscLfo[o]) sh = fma(olfo[o], splat(s.shaperLfo[o]), sh);
             sh = vmax(vmin(sh, splat(255.f)), splat(0.f));
@@ -758,9 +759,13 @@ VC_INLINE void controlBody(const Lane& l, const Sound& s, const Ctl& c) {
     const vf dt1 = fma(amp, fma(l(DB1) - l(DA1), l(DP1), l(DA1)), l(DS1)), dt2 = fma(amp, fma(l(DB2) - l(DA2), l(DP2), l(DA2)), l(DS2));
     vf p1 = semis + dt1 + lp1 + splat(c.freq[0]), p2 = semis + dt2 + lp2 + splat(c.freq[1]);
     if (s.plan.pitchEg) {
-        if (VC_UNLIKELY(c.oscModVel & 1)) {
-            p1 = fma(pe * l(VPEG1), splat(s.pitchEg[0]), p1);
-            p2 = fma(pe * l(VPEG2), splat(s.pitchEg[1]), p2);
+        if constexpr (Sy) {
+            if (s.oscModVelMask & 1) {
+                p1 = fma(pe * l(VPEG1), splat(s.pitchEg[0]), p1);
+                p2 = fma(pe * l(VPEG2), splat(s.pitchEg[1]), p2);
+            } else {
+                p1 = fma(pe, splat(s.pitchEg[0]), p1); p2 = fma(pe, splat(s.pitchEg[1]), p2);
+            }
         } else {
             p1 = fma(pe, splat(s.pitchEg[0]), p1); p2 = fma(pe, splat(s.pitchEg[1]), p2);
         }
@@ -784,7 +789,7 @@ VC_INLINE void controlBody(const Lane& l, const Sound& s, const Ctl& c) {
     if constexpr (O3) {
         const vf dt3 = fma(amp, fma(l(DB3) - l(DA3), l(DP3), l(DA3)), l(DS3));
         vf p3 = semis + dt3 + lp3 + splat(c.freq[2]);
-        if (s.plan.pitchEg) p3 = fma(VC_UNLIKELY(c.oscModVel & 1) ? pe * l(VPEG3) : pe, splat(s.pitchEg[2]), p3);
+        if (s.plan.pitchEg) p3 = fma((Sy && (s.oscModVelMask & 1)) ? pe * l(VPEG3) : pe, splat(s.pitchEg[2]), p3);
         const vf lg3 = fma(p3, splat(1.f / 12), splat(s.pitch[2]));
         const vf inc3 = vmin(exp2v(lg3), splat(0.45f));
         l.ramp(INC3, DINC3, inc3, fresh, rn);
@@ -966,7 +971,7 @@ template <bool LP, bool HP> constexpr Kernel kKX{&Plan<Wave::Saw, Wave::Saw, Wav
 const Kernel* const kKernelsX[4] = {&kKX<false, false>, &kKX<false, true>, &kKX<true, false>, &kKX<true, true>};
 // A table read for every wave (a square of width 0.5 has its own tables); two reads for any other pulse (describe()).
 const Kernel* kernelFor(const Sound& s) {
-    if (s.plan.sync[0] || s.plan.sync[1] || s.plan.sync[2] || s.plan.shaper[0] || s.plan.shaper[1] || s.plan.shaper[2] || s.plan.mod3 || s.plan.noise || s.plan.folder || s.plan.waveBox) return kKernelsX[(s.plan.filter[0] != 0) * 2 + (s.plan.filter[1] != 0)];
+    if (s.plan.sync[0] || s.plan.sync[1] || s.plan.sync[2] || s.plan.shaper[0] || s.plan.shaper[1] || s.plan.shaper[2] || s.plan.mod3 || s.plan.noise || s.plan.folder || s.plan.waveBox || s.oscModVelMask) return kKernelsX[(s.plan.filter[0] != 0) * 2 + (s.plan.filter[1] != 0)];
     return kKernels[((int(s.plan.osc[0]) * 3 + int(s.plan.osc[1])) * 3 + int(s.plan.osc[2])) * 4 + (s.plan.filter[0] != 0) * 2 + (s.plan.filter[1] != 0)];
 }
 
@@ -996,7 +1001,7 @@ void quietEnds(Pool& p, const Sound& s, const Ctl& c) {
         if (s.plan.osc[o] != Wave::Off) osc += t.oscLevel[511] * (s.plan.osc[o] == Wave::Pulse ? 2.f : 1.f) * kTabPeak;
     if (s.plan.ring[0] || s.plan.ring[1]) osc *= kTabPeak / kSinePeak;  // a ring's factor 1 - r + r m is at most the modulator's peak over the sine's
     if (s.plan.noise) osc += c.noiseAmp * (c.noiseLow > c.noiseHigh ? c.noiseLow : c.noiseHigh);  // the white source within +-1, the shelf's larger gain
-    if (s.plan.sync[0] || s.plan.sync[1] || s.plan.sync[2] || s.plan.shaper[0] || s.plan.shaper[1] || s.plan.shaper[2] || s.plan.mod3 || s.plan.noise || s.plan.folder || s.plan.waveBox || s.modelHpK > 0.f) osc *= 2;  // the sync kernels' high-pass: y - its mean, at most twice the peak
+    if (s.plan.sync[0] || s.plan.sync[1] || s.plan.sync[2] || s.plan.shaper[0] || s.plan.shaper[1] || s.plan.shaper[2] || s.plan.mod3 || s.plan.noise || s.plan.folder || s.plan.waveBox || s.oscModVelMask || s.modelHpK > 0.f) osc *= 2;  // the sync kernels' high-pass: y - its mean, at most twice the peak
     if (s.plan.folder && osc < kSinePeak * 16.f) osc = kSinePeak * 16.f;
     float hp[2] = {1, 1};  // a high-pass's output gain at its loudest cutoff
     for (int f = 0; f < 2; ++f)
@@ -1676,10 +1681,10 @@ void Core::renderSlice_(float* const* L, float* const* R, uint32_t frames, uint3
         for (int f = 0; f < 2; ++f) { c.cut[f] = s.flt[f].cut; c.feg[f] = s.flt[f].feg; c.res[f] = s.flt[f].res; }
         c.lfoPitch[0] = s.lfoPitch[0]; c.lfoPitch[1] = s.lfoPitch[1]; c.lfoPitch[2] = s.lfoPitch[2];
         c.osc[0] = s.osc[0]; c.osc[1] = s.osc[1]; c.osc[2] = s.osc[2];
-        for (int o = 0; o < 3; ++o) { c.tab[o] = s.tab[o]; c.stride[o] = s.stride[o]; c.wave[o] = s.wave[o]; }
+        for (int o = 0; o < 3; ++o) { c.tab[o] = s.tab[o]; c.stride[o] = s.stride[o]; }
         c.portaRate = s.portaRate;
         c.freq[0] = c.freq[1] = c.freq[2] = 0; c.pwRaw[0] = s.pwRaw[0]; c.pwRaw[1] = s.pwRaw[1]; c.pwRaw[2] = s.pwRaw[2]; c.pwDepth[0] = s.pwDepth[0]; c.pwDepth[1] = s.pwDepth[1]; c.lfoCut[0] = s.lfoCut[0]; c.lfoCut[1] = s.lfoCut[1];
-        c.level = s.level; c.sat = s.sat; c.oscVel = s.hasOscVel; c.satVel = s.hasSatVel; c.fmVel = s.hasFmVel; c.oscModVel = s.oscModVelMask;
+        c.level = s.level; c.sat = s.sat; c.oscVel = s.hasOscVel; c.satVel = s.hasSatVel; c.fmVel = s.hasFmVel;
         c.timeVel = uint8_t((s.hasAmpTimeVel ? 1 : 0) | (s.hasFegTimeVel ? 2 : 0) | (s.hasPegTimeVel ? 4 : 0));
         c.satDrive[0] = uint8_t(s.stored[DSat1]); c.satDrive[1] = uint8_t(s.stored[DSat2]); c.satF1 = s.satF1; c.satF2 = s.satF2; c.satCa = s.satCa;
         auto egIdx = [&](int raw, int off) { const int x = raw + off; return x < 0 ? 0 : x > 255 ? 255 : x; };
@@ -1688,7 +1693,7 @@ void Core::renderSlice_(float* const* L, float* const* R, uint32_t frames, uint3
             c.rawFegA = uint8_t(egIdx(s.stored[DFegAttack], s.partEgOff[3])); c.rawFegD = uint8_t(egIdx(s.stored[DFegDecay], s.partEgOff[4])); c.rawFegR = uint8_t(egIdx(s.stored[DFegRelease], s.partEgOff[5]));
         }
         if (c.fmVel || s.partLfo.slots) { c.fmRaw[0] = uint8_t(s.stored[DFm1]); c.fmRaw[1] = uint8_t(s.stored[DFm2]); }
-        if (c.oscModVel & 16) { c.ringRaw[0] = uint8_t(s.stored[DRing1]); c.ringRaw[1] = uint8_t(s.stored[DRing2]); }
+        if (VC_UNLIKELY(s.oscModVelMask & 16)) { c.ringRaw[0] = uint8_t(s.stored[DRing1]); c.ringRaw[1] = uint8_t(s.stored[DRing2]); }
         if (s.partLfo.slots) {
             for (int k = 0; k < 3; ++k) c.rawOsc[k] = s.stored[k < 2 ? DOscLevel1 + k : DOscLevel3];
             c.rawCut[0] = s.stored[DCutoff]; c.rawCut[1] = s.stored[DCutoff2];
@@ -1711,7 +1716,7 @@ void Core::renderSlice_(float* const* L, float* const* R, uint32_t frames, uint3
         const bool sy = s.plan.sync[0] || s.plan.sync[1] || s.plan.sync[2];
         if (sy) syncAt(s.stored);
         const bool sh = s.plan.shaper[0] || s.plan.shaper[1] || s.plan.shaper[2];
-        if (sh) for (int o = 0; o < 3; ++o) c.shaper[o] = float(s.stored[DShaper1 + o]);
+        if (sh || s.plan.waveBox) for (int o = 0; o < 3; ++o) { c.shaper[o] = float(s.stored[DShaper1 + o]); c.wave[o] = s.wave[o]; }
         if (s.plan.mod3) for (int o = 0; o < 2; ++o) { c.fm[o] = lt.fmIdx[s.stored[DFm1 + o]]; c.ring[o] = lt.ringMix[s.stored[DRing1 + o]]; }
         auto noiseAt = [&](int level, int tone) {  // the tone's corner to a one-pole coefficient at this rate (control rate: no libm)
             c.noiseAmp = lt.noiseLevel[level] * s.noiseGain; c.noiseLow = lt.noiseLow[tone]; c.noiseHigh = lt.noiseHigh[tone];
