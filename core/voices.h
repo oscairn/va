@@ -215,17 +215,6 @@ struct Sound {
     float hpK = 0;
     float modelHpK = 0;     // model oscillator high-pass coefficient (0: off); latched per note in MHPK
     float modelInvert = 0;  // model output polarity invert (0: normal, 1: inverted); latched per note in MINV
-    // Modifier wave folder (measured 2026-12-17): pre-filter after oscillator mixer and HPF, types 0-1, texture 0-255.
-    struct FoldCoef { float dpt, mix, slope, gain; };
-    struct Folder {
-        uint8_t depth = 0, tex = 128, type = 1;
-        bool hasVel = false;
-        int16_t vel[128] = {};
-        float texA = 0, texB = 0, texC = 0, texD = 0;
-        float egDpt = 0, lfoDpt = 0, egMix = 0, lfoMix = 0;
-        Env eg{};
-        Lfo lfo{};
-    } folder;
     // Key-on delay (measured 2026-12-17 against reference): frames at prepared rate (or tempo-synced note length 5-21).
     uint32_t delayFrames = 0;
     bool delaySync = false;
@@ -247,6 +236,17 @@ struct Sound {
     uint8_t velPeg[3][128] = {};
     int16_t velSync[3][128] = {}, velShaper[3][128] = {}, velRing[2][128] = {};
     int8_t velPw[3][128] = {};
+    // Modifier wave folder (measured 2026-12-17): pre-filter after oscillator mixer and HPF, types 0-1, texture 0-255.
+    struct FoldCoef { float dpt, mix, slope, gain; };
+    struct Folder {
+        uint8_t depth = 0, tex = 128, type = 1;
+        bool hasVel = false;
+        int16_t vel[128] = {};
+        float texA = 0, texB = 0, texC = 0, texD = 0;
+        float egDpt = 0, lfoDpt = 0, egMix = 0, lfoMix = 0;
+        Env eg{};
+        Lfo lfo{};
+    } folder;
 };
 // Wave folder depth-dependent coefficients for type (0 or 1) and clamped depth (0..255).
 Sound::FoldCoef folderCoef(int type, int depth);

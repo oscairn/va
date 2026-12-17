@@ -1026,7 +1026,8 @@ void quietEnds(Pool& p, const Sound& s, const Ctl& c) {
             float r = c.res[f] + p.f[f ? VRES2 : VRES][i];
             r = r < 0.f ? 0.f : r > 255.f ? 255.f : r;
             const float eg = c.feg[f] * p.f[f ? VFEG2 : VFEG][i] * p.f[FENV][i];
-            float semi = c.cut[f] + (eg > 0.f ? eg : 0.f) + p.f[f ? DCUT2 : DCUT][i] + (c.lfoCut[f] < 0.f ? -c.lfoCut[f] : c.lfoCut[f]);
+            const float lc = s.plan.lfo[1] ? (c.lfoCut[f] < 0.f ? -c.lfoCut[f] : c.lfoCut[f]) : 0.f;
+            float semi = c.cut[f] + (eg > 0.f ? eg : 0.f) + p.f[f ? DCUT2 : DCUT][i] + lc;
             semi = semi < kTopSemi ? semi : kTopSemi;
             const float ft0 = 2.f * lane0(cosv(splat(1.5707963f - lane0(exp2v(splat(semi * (1.f / 12)))) * (3.14159265f / 44100))));
             const float ft = ft0 < 1.9999f ? ft0 : 1.9999f;
@@ -1679,21 +1680,22 @@ void Core::renderSlice_(float* const* L, float* const* R, uint32_t frames, uint3
         if (c.ampAge) std::memcpy(c.ampLr, s.ampRelAge, sizeof c.ampLr);
         if (c.fegAge) std::memcpy(c.fegLr, s.fegRelAge, sizeof c.fegLr);
         for (int f = 0; f < 2; ++f) { c.cut[f] = s.flt[f].cut; c.feg[f] = s.flt[f].feg; c.res[f] = s.flt[f].res; }
-        c.lfoPitch[0] = s.lfoPitch[0]; c.lfoPitch[1] = s.lfoPitch[1]; c.lfoPitch[2] = s.lfoPitch[2];
         c.osc[0] = s.osc[0]; c.osc[1] = s.osc[1]; c.osc[2] = s.osc[2];
         for (int o = 0; o < 3; ++o) { c.tab[o] = s.tab[o]; c.stride[o] = s.stride[o]; }
         c.portaRate = s.portaRate;
-        c.freq[0] = c.freq[1] = c.freq[2] = 0; c.pwRaw[0] = s.pwRaw[0]; c.pwRaw[1] = s.pwRaw[1]; c.pwRaw[2] = s.pwRaw[2]; c.pwDepth[0] = s.pwDepth[0]; c.pwDepth[1] = s.pwDepth[1]; c.lfoCut[0] = s.lfoCut[0]; c.lfoCut[1] = s.lfoCut[1];
+        c.freq[0] = c.freq[1] = c.freq[2] = 0;
+        if (s.plan.osc[0] == Wave::Pulse || s.plan.osc[1] == Wave::Pulse || s.plan.osc[2] == Wave::Pulse) {
+            c.pwRaw[0] = s.pwRaw[0]; c.pwRaw[1] = s.pwRaw[1]; c.pwRaw[2] = s.pwRaw[2]; c.pwDepth[0] = s.pwDepth[0]; c.pwDepth[1] = s.pwDepth[1];
+        }
         c.level = s.level; c.sat = s.sat; c.oscVel = s.hasOscVel; c.satVel = s.hasSatVel; c.fmVel = s.hasFmVel;
         c.timeVel = uint8_t((s.hasAmpTimeVel ? 1 : 0) | (s.hasFegTimeVel ? 2 : 0) | (s.hasPegTimeVel ? 4 : 0));
-        c.satDrive[0] = uint8_t(s.stored[DSat1]); c.satDrive[1] = uint8_t(s.stored[DSat2]); c.satF1 = s.satF1; c.satF2 = s.satF2; c.satCa = s.satCa;
+        if (s.plan.sat) { c.satDrive[0] = uint8_t(s.stored[DSat1]); c.satDrive[1] = uint8_t(s.stored[DSat2]); c.satF1 = s.satF1; c.satF2 = s.satF2; c.satCa = s.satCa; }
         auto egIdx = [&](int raw, int off) { const int x = raw + off; return x < 0 ? 0 : x > 255 ? 255 : x; };
         if (c.timeVel) {
             c.rawAmpA = uint8_t(egIdx(s.stored[DAmpAttack], s.partEgOff[0])); c.rawAmpD = uint8_t(egIdx(s.stored[DAmpDecay], s.partEgOff[1])); c.rawAmpR = uint8_t(egIdx(s.stored[DAmpRelease], s.partEgOff[2]));
             c.rawFegA = uint8_t(egIdx(s.stored[DFegAttack], s.partEgOff[3])); c.rawFegD = uint8_t(egIdx(s.stored[DFegDecay], s.partEgOff[4])); c.rawFegR = uint8_t(egIdx(s.stored[DFegRelease], s.partEgOff[5]));
         }
         if (c.fmVel || s.partLfo.slots) { c.fmRaw[0] = uint8_t(s.stored[DFm1]); c.fmRaw[1] = uint8_t(s.stored[DFm2]); }
-        if (VC_UNLIKELY(s.oscModVelMask & 16)) { c.ringRaw[0] = uint8_t(s.stored[DRing1]); c.ringRaw[1] = uint8_t(s.stored[DRing2]); }
         if (s.partLfo.slots) {
             for (int k = 0; k < 3; ++k) c.rawOsc[k] = s.stored[k < 2 ? DOscLevel1 + k : DOscLevel3];
             c.rawCut[0] = s.stored[DCutoff]; c.rawCut[1] = s.stored[DCutoff2];
@@ -1702,8 +1704,12 @@ void Core::renderSlice_(float* const* L, float* const* R, uint32_t frames, uint3
             c.rawNoise = s.stored[DNoise]; c.rawNoiseTone = s.stored[DNoiseTone];
             c.rawLfoSpd[0] = s.stored[DLfoSpeed]; for (int k = 0; k < 4; ++k) c.rawLfoSpd[k + 1] = s.lfoSpeed[k];
         }
-        for (int k = 0; k < 3; ++k) c.lfoRate[k] = s.lfo[k].rate;
-        c.lfoRate[3] = s.oscLfo[0].rate; c.lfoRate[4] = s.oscLfo[1].rate; c.lfoAmp = s.lfoAmp;
+        if (s.plan.lfo[0] | s.plan.lfo[1] | s.plan.lfo[2] | s.plan.oscLfo[0] | s.plan.oscLfo[1] | (s.partLfo.slots != 0)) {
+            c.lfoPitch[0] = s.lfoPitch[0]; c.lfoPitch[1] = s.lfoPitch[1]; c.lfoPitch[2] = s.lfoPitch[2];
+            c.lfoCut[0] = s.lfoCut[0]; c.lfoCut[1] = s.lfoCut[1];
+            for (int k = 0; k < 3; ++k) c.lfoRate[k] = s.lfo[k].rate;
+            c.lfoRate[3] = s.oscLfo[0].rate; c.lfoRate[4] = s.oscLfo[1].rate; c.lfoAmp = s.lfoAmp;
+        }
         auto uni = [&](int det, int sp) { for (int k = 0; k < 4; ++k) { c.uniDet[k] = s.uniMul[k] * float(det); c.uniL[k] = s.uniGain[sp][0][k]; c.uniR[k] = s.uniGain[sp][1][k]; } };
         uni(s.stored[DUniDet], s.stored[DUniSpread]);
         c.balL = c.balR = 1;
@@ -1717,7 +1723,7 @@ void Core::renderSlice_(float* const* L, float* const* R, uint32_t frames, uint3
         if (sy) syncAt(s.stored);
         const bool sh = s.plan.shaper[0] || s.plan.shaper[1] || s.plan.shaper[2];
         if (sh || s.plan.waveBox) for (int o = 0; o < 3; ++o) { c.shaper[o] = float(s.stored[DShaper1 + o]); c.wave[o] = s.wave[o]; }
-        if (s.plan.mod3) for (int o = 0; o < 2; ++o) { c.fm[o] = lt.fmIdx[s.stored[DFm1 + o]]; c.ring[o] = lt.ringMix[s.stored[DRing1 + o]]; }
+        if (s.plan.mod3) for (int o = 0; o < 2; ++o) { c.fm[o] = lt.fmIdx[s.stored[DFm1 + o]]; c.ring[o] = lt.ringMix[s.stored[DRing1 + o]]; c.ringRaw[o] = uint8_t(s.stored[DRing1 + o]); }
         auto noiseAt = [&](int level, int tone) {  // the tone's corner to a one-pole coefficient at this rate (control rate: no libm)
             c.noiseAmp = lt.noiseLevel[level] * s.noiseGain; c.noiseLow = lt.noiseLow[tone]; c.noiseHigh = lt.noiseHigh[tone];
             c.noiseC = lane0(omexp(splat(float(6.283185307179586 / sr_) * lt.noiseCorner[tone])));
@@ -1869,7 +1875,7 @@ void Core::renderSlice_(float* const* L, float* const* R, uint32_t frames, uint3
                     const Env& e = s.peg;
                     c.pk[0] = stepCoef(e.la * fn); c.pk[1] = stepCoef(e.ld * fn); c.pk[2] = stepCoef(e.lr * fn); c.pk[3] = stepCoef(e.lrLow * fn);
                 }
-                if (s.plan.modEg) {
+                if (VC_UNLIKELY(s.plan.modEg)) {
                     const Env& e = s.folder.eg;
                     c.mk[0] = stepCoef(e.la * fn); c.mk[1] = stepCoef(e.ld * fn); c.mk[2] = stepCoef(e.lr * fn); c.mk[3] = stepCoef(e.lrLow * fn);
                 }
