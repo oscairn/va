@@ -74,22 +74,22 @@ parameter id.
 | `AmplitudeEGDecayTime`: decay (with its boxes): law measured 100-255 | 42 | 70 | yes | done: shares `kAmpRelLow` under 100 spliced to `kAmpDecay` at 100 (measured 2026-12-17; `FilterCutoffEGDecayTime` also verified 48-96) |
 | `Osc1OscillatorWaveShaper`: wave shaper: out of scope | 42 | 49 | yes | open |
 | `Osc3OscillatorOutLevelVelocitySensitivity`: velocity sensitivity: no measured law | 38 | 59 | yes | done: same law as oscillator 1 (measured 2026-12-17) |
-| `Osc2OscillatorOutLevel`: a box raising a silent oscillator: not built | 38 | 44 | yes | open |
-| `Filter1FilterSaturatorDriveVelocitySensitivity`: saturator velocity sensitivity: not built | 38 | 43 | yes | open |
+| `Osc2OscillatorOutLevel`: a box raising a silent oscillator: not built | 38 | 44 | yes | done: oscillators at level 0 with a box on destination 136 enter the plan and low-level knots 8-90 are measured (2026-12-17) |
+| `Filter1FilterSaturatorDriveVelocitySensitivity`: saturator velocity sensitivity: not built | 38 | 43 | yes | done: adds `trunc(s * 80 * v' / 32768)` steps after `velCurve`, clamped to 0-80 (raises from 0 too; F1 and F2 verified 2026-12-17) |
 | `Osc2OscillatorFMLevel`: FM: out of scope | 36 | 48 | yes | done (after 0.11.8): measured (va-units-2026-12-14) and played |
 | `AmplitudeLFOWave`: amplitude LFO wave: only the sine's phase is measured | 35 | 46 | yes | done: all 5 waves measured and implemented (falling saw `1 - 2 ph`, square unshifted, triangle/sine `+0.25` shifted, random/S&H; measured 2026-12-17) |
-| `Osc3OscillatorPulseWidth`: oscillator 3's pulse: only width 128 is built | 33 | 45 | yes | open |
+| `Osc3OscillatorPulseWidth`: oscillator 3's pulse: only width 128 is built | 33 | 45 | yes | done: shares oscillators 1-2's `0.01 + 0.98 raw / 256` PW law and PW EG (verified 2026-12-17) |
 | `BoxN ControllerSetCurveType`: controller box curve: measured at 17 points, a live source moves between them | 32 | 36 | yes | done (0.11.4): the 7-bit sources land on the curves' 128 measured values; the bend, which moves between them, is reported (counted again: 0 parts) |
 | `Osc1OscillatorSelfSyncLFODepth`: sync: out of scope | 31 | 46 | yes | done (after 0.11.8): measured (va-units-2026-12-14) and played |
-| `BoxN ControllerSetDestination`: controller box on oscillator 3's level: not built | 31 | 40 | yes | open |
+| `BoxN ControllerSetDestination`: controller box on oscillator 3's level: not built | 31 | 40 | yes | done: `DOscLevel3` wired on destination 136 including raising from level 0 (verified 2026-12-17) |
 | `Filter2FilterOutLevel`: filter out level: no measured law | 30 | 37 | yes | done: same `6.0206 / 16` dB/step law as filter 1 across 32-96, including thru (measured 2026-12-17) |
 | `PitchLFOFadeInTime`: pitch LFO fade-in under 96: shorter than 76 ms, not resolved | 29 | 40 | yes | open |
-| `Filter1FilterResonanceVelocitySensitivity`: resonance velocity sensitivity: measured at velocities 1 and 127 only | 29 | 38 | yes | open |
-| `BoxN ControllerSetDestination`: controller box on oscillator 3's pulse width: not built | 28 | 30 | yes | open |
+| `Filter1FilterResonanceVelocitySensitivity`: resonance velocity sensitivity: measured at velocities 1 and 127 only | 29 | 38 | yes | done: `trunc(-s (127 - v') / 256)` for `s > 0`, `trunc(s v' / 256)` for `s < 0` verified across v=1..127 (F1 and F2, 2026-12-17) |
+| `BoxN ControllerSetDestination`: controller box on oscillator 3's pulse width: not built | 28 | 30 | yes | done: `DPw3` wired on destination 125 (verified 2026-12-17) |
 | `Osc3OscillatorPitchEGDepth`: pitch EG: not built | 27 | 43 | yes | done |
 | `Osc2OscillatorRingLevel`: ring: out of scope | 27 | 40 | yes | done (after 0.11.8): measured (va-units-2026-12-14) and played |
 | `PartKeyControllerSet3Switch`: key controller boxes: not built | 27 | 40 | yes | done: see `PartKeyControllerSet1Switch` |
-| `BoxN ControllerSetDestination`: controller box on filter 2's cutoff LFO depth: not measured | 27 | 38 | yes | open |
+| `BoxN ControllerSetDestination`: controller box on filter 2's cutoff LFO depth: not measured | 27 | 38 | yes | done: `DLfoCutDepth2` wired on destination 144, sharing filter 1's law (verified 2026-12-17) |
 | `ScalingPanDepth`: pan modulation: not built | 27 | 30 | yes | done |
 | `Osc1OscillatorPulseWidthEGDepth`: pulse width EG: not built | 26 | 39 | yes | done |
 | `Filter1FilterSaturatorDrive`: filter 1's saturator with filter 2 a filter: the saturators run after both filters, so not built | 26 | 37 | yes | open |
@@ -105,24 +105,24 @@ parameter id.
 | `AmplitudeEGTimeVelocitySensitivity`: EG time velocity sensitivity: no measured law | 21 | 33 | yes | open |
 | `Osc1OscillatorWaveShaperEGDepth`: wave shaper: out of scope | 21 | 31 | yes | open |
 | `Osc2OscillatorSelfSyncLFODepth`: sync: out of scope | 21 | 28 | yes | done (after 0.11.8): measured (va-units-2026-12-14) and played |
-| `PartDetune`: part detune: not built | 20 | 31 | yes | open |
-| `AmplitudeLFOFadeInTime`: amplitude LFO fade-in: not measured | 19 | 26 | yes | open |
+| `PartDetune`: part detune: not built | 20 | 31 | yes | done: `trunc((raw - 128) * 50 / 127)` integer cents clamped to `[-50, +50]` (verified 2026-12-17) |
+| `AmplitudeLFOFadeInTime`: amplitude LFO fade-in: not measured | 19 | 26 | yes | done: verified `1 - (1 - u)^2` over `2^((x - 154.5) / 15.7)` s (2026-12-17) |
 | `FilterCutoffEGDecayTime`: decay (with its boxes): law measured 100-255 | 19 | 24 | yes | open |
 | `Osc1OscillatorFMLevelVelocitySensitivity`: velocity sensitivity: no measured law | 19 | 23 | yes | open |
 | `ModifierWaveFolder`: wave folder: out of scope | 18 | 30 | yes | open |
 | `PartKeyControllerSet4Switch`: key controller boxes: not built | 18 | 24 | yes | done: see `PartKeyControllerSet1Switch` |
 | `FilterCutoffEGTimeVelocitySensitivity`: EG time velocity sensitivity: no measured law | 17 | 24 | yes | open |
 | `Osc2OscillatorPulseWidthLFODepth`: pulse width LFO depth: measured 128-192 | 16 | 23 | yes | done: measured across 1-255 and with box 127 |
-| `AmplitudeLFODelayTime`: amplitude LFO delay: not measured | 16 | 20 | yes | open |
+| `AmplitudeLFODelayTime`: amplitude LFO delay: not measured | 16 | 20 | yes | done: verified `0.00563 d^1.5` s (2026-12-17) |
 | `FilterCutoffLFOSpeed`: filter LFO speed over 320: audio rate, not built | 15 | 20 | yes | open |
 | `Osc2OscillatorOutLevel`: out level under 90 (with its boxes): no measured law | 15 | 19 | yes | open |
 | `Osc3OscillatorSelfSyncLFODepth`: sync: out of scope | 15 | 18 | yes | open: oscillator 3's LFO is not built |
 | `Osc2OscillatorPulseWidthEGDepth`: pulse width EG: not built | 14 | 27 | yes | done |
 | `Osc1OscillatorWaveShaperLFODepth`: wave shaper: out of scope | 14 | 20 | yes | open |
 | `Osc3OscillatorSelfSyncEGDepth`: sync: out of scope | 14 | 19 | yes | done (after 0.11.8): measured (va-units-2026-12-14) and played |
-| `Filter2FilterCutoffLFODepth`: filter 2 LFO depth: not measured | 14 | 16 | yes | open |
-| `Osc3OscillatorOutLevel`: out level under 90: no measured law | 14 | 16 | yes | open |
-| `Filter2FilterSaturatorDriveVelocitySensitivity`: saturator velocity sensitivity: not built | 13 | 17 | yes | open |
+| `Filter2FilterCutoffLFODepth`: filter 2 LFO depth: not measured | 14 | 16 | yes | done: shares filter 1's `25.17` cents/step law across 128-384 (verified 2026-12-17) |
+| `Osc3OscillatorOutLevel`: out level under 90: no measured law | 14 | 16 | yes | done: knots 8-90 measured (0/1 silent; 2026-12-17) |
+| `Filter2FilterSaturatorDriveVelocitySensitivity`: saturator velocity sensitivity: not built | 13 | 17 | yes | done: see `Filter1FilterSaturatorDriveVelocitySensitivity` |
 | `KeyOnDelayTimeLength`: key-on delay: not built | 13 | 16 | yes | open |
 | `Filter1FilterType`: band-pass filters: not built | 11 | 16 | yes | open |
 | `Osc1OscillatorWave`: controller box on the wave with a pulse width other than 128 or moving: not built | 11 | 16 | yes | open |
@@ -133,11 +133,11 @@ parameter id.
 | `PartLfoLFODepth2`: part LFO: not built | 10 | 16 | yes | open |
 | `Osc1OscillatorRingLevelVelocitySensitivity`: velocity sensitivity: no measured law | 10 | 13 | yes | open |
 | `Osc1OscillatorSelfSyncPitchVelocitySensitivity`: velocity sensitivity: no measured law | 10 | 12 | yes | open |
-| `Osc3OscillatorPulseWidthEGDepth`: pulse width EG: not built | 10 | 12 | yes | open: oscillator 3's pulse is built at width 128 only |
+| `Osc3OscillatorPulseWidthEGDepth`: pulse width EG: not built | 10 | 12 | yes | done: same `2 * (depth - 128)` law as oscillators 1-2 (verified 2026-12-17) |
 | `Osc2OscillatorPitchEGDepthVelocitySensitivity`: velocity sensitivity: no measured law | 10 | 11 | yes | open |
 | `Filter1FilterCutoffLFODepth`: filter LFO depth (with its boxes): verified up to 128 steps from 256 | 9 | 11 | yes | open |
 | `Filter1FilterCutoffLFODepth`: filter LFO depth: verified up to 128 steps from 256 | 9 | 11 | yes | open |
-| `Osc1OscillatorOutLevel`: a box raising a silent oscillator: not built | 9 | 9 | yes | open |
+| `Osc1OscillatorOutLevel`: a box raising a silent oscillator: not built | 9 | 9 | yes | done: see `Osc2OscillatorOutLevel` |
 | `Osc1OscillatorWaveShaperVelocitySensitivity`: velocity sensitivity: no measured law | 8 | 12 | yes | open |
 | `Osc2OscillatorFMLevelVelocitySensitivity`: velocity sensitivity: no measured law | 8 | 10 | yes | open |
 | `PartAEGAttackTime`: part offset: not built | 7 | 14 | yes | open |
@@ -164,7 +164,7 @@ parameter id.
 | `Osc1OscillatorOutLevel`: out level under 90 (with its boxes): no measured law | 4 | 4 | yes | open |
 | `Osc3OscillatorWaveShaperVelocitySensitivity`: velocity sensitivity: no measured law | 3 | 6 | yes | open |
 | `Filter1FilterCutoffEGDepth`: EG depth (with its boxes) under 96: law measured 96-448 (it stops at 448) | 3 | 5 | yes | open |
-| `Filter2FilterResonanceVelocitySensitivity`: resonance velocity sensitivity: measured at velocities 1 and 127 only | 3 | 5 | yes | open |
+| `Filter2FilterResonanceVelocitySensitivity`: resonance velocity sensitivity: measured at velocities 1 and 127 only | 3 | 5 | yes | done: see `Filter1FilterResonanceVelocitySensitivity` |
 | `Osc2OscillatorRingLevelVelocitySensitivity`: velocity sensitivity: no measured law | 3 | 5 | yes | open |
 | `Osc2OscillatorWaveShaperVelocitySensitivity`: velocity sensitivity: no measured law | 3 | 5 | yes | open |
 | `Osc3OscillatorPulseWidthVelocitySensitivity`: velocity sensitivity: no measured law | 3 | 5 | yes | open |

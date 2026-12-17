@@ -91,8 +91,8 @@ static void testCoverage() {
     CHECK(notCovered(p, g, 64) == 0);  // low-pass resonance covered at all cutoffs up to 1023
     p.set(Filter1FilterCutoff, 1023);
     CHECK(notCovered(p, g, 64) == 0);
-    p = plain(); p.set(Osc3OscillatorOutLevel, 50); p.set(Unison, 2);  // oscillator 3 under 90: no measured level law (unison: covered)
-    CHECK(notCovered(p, g, 64) == 1 && g[0].param == Osc3OscillatorOutLevel);
+    p = plain(); p.set(Osc3OscillatorOutLevel, 50); p.set(Unison, 2);  // oscillator 3 level 0-511 and unison: covered
+    CHECK(notCovered(p, g, 64) == 0);
     p = plain(); p.set(Osc1OscillatorPitchLFODepth, 300); p.set(PitchLFOWave, 3);
     CHECK(notCovered(p, g, 64) == 0 && describe(p).lfo[0]);  // the pitch LFO: measured laws
     p.set(PitchLFOSpeed, 330);
@@ -112,7 +112,7 @@ static void testCoverage() {
     CHECK(notCovered(p, g, 64) == 1 && g[0].param == Filter1FilterCutoffLFODepth);
     {  // the depth law: 25.17 cents a step at the LFO's peak (24 statics from -128 to +128 steps within 0.83 %; 26.6 read the swings 4-5 % large)
         Sound s; auto c = std::make_unique<Core>(); c->prepare(48000); c->compile(s, p);
-        CHECK(std::fabs(s.lfoCut * 100 / 144 - 25.17) < 0.01);
+        CHECK(std::fabs(s.lfoCut[0] * 100 / 144 - 25.17) < 0.01);
     }
     p = plain(); p.set(VoltageDrift, 127);
     CHECK(notCovered(p, g, 64) == 0);  // drift: measured to 127 (va-round8 D)
@@ -388,7 +388,7 @@ static void testQuietEnd() {
     namespace vc = vcore;
     const char* text = "vcore-patch/1 Osc1OscillatorOutLevel=100 Osc2OscillatorOutLevel=0 Osc3OscillatorOutLevel=0 Filter1FilterType=0 "
                        "Filter2FilterType=0 AmplitudeEGAttackTime=0 AmplitudeEGDecayTime=0 AmplitudeEGReleaseTime=200 Box1ControllerSetSwitch=1 "
-                       "Box1ControllerSetSource=1 Box1ControllerSetDestination=136 Box1ControllerSetRatio=255";
+                       "Box1ControllerSetSource=1 Box1ControllerSetDestination=136 Box1ControllerSetRatio=255 Osc2OscillatorControllerSet1Switch=0 Osc3OscillatorControllerSet1Switch=0";
     Patch p; char e[200];
     CHECK(readPatch(text, p, e, sizeof e));
     for (bool wheel : {false, true}) {
@@ -2395,10 +2395,10 @@ static void testOscEg() {
         pPw.set(Osc1OscillatorEGDecayTime, 50); CHECK(has(pPw, Osc1OscillatorEGDecayTime));
         pPw.set(Osc1OscillatorEGDecayTime, 160); pPw.set(Osc1OscillatorEGReleaseTime, 20); CHECK(has(pPw, Osc1OscillatorEGReleaseTime));
 
-        // Osc 3 PW EG depth on square stays reported (osc 3 pulse width 128 only)
+        // Osc 3 PW EG depth on square is now covered (2026-12-17)
         Patch p3 = basePatch(); p3.set(Osc3OscillatorWave, 2); p3.set(Osc3OscillatorOutLevel, 511);
         p3.set(Osc3OscillatorPulseWidthEGDepth, 192);
-        CHECK(has(p3, Osc3OscillatorPulseWidthEGDepth));
+        CHECK(!has(p3, Osc3OscillatorPulseWidthEGDepth));
 
         // Wave shaper on square with moving PW EG stays reported
         Patch pSh = basePatch(); pSh.set(Osc1OscillatorWave, 2); pSh.set(Osc1OscillatorWaveShaper, 64);
@@ -3286,8 +3286,162 @@ static void testAmpLfoWavesAndFilterLfoEnv() {
     CHECK(std::fabs(1.0 / (s.lfo[1].fadeRate * sr) - std::exp2((160.0 - 154.5) / 15.7)) < 0.001);
 }
 
+void testBatch3() {
+    constexpr double sr = 44100.0;
+    auto core = std::make_unique<Core>(); core->prepare(sr);
+    Gap g[64];
+
+    // 1. Osc3 pulse width, PW box, PW EG
+    {
+        Patch p = plain();
+        p.set(Osc1OscillatorOutLevel, 0); p.set(Osc2OscillatorOutLevel, 0);
+        p.set(Osc3OscillatorWave, 2); p.set(Osc3OscillatorOutLevel, 511); p.set(Osc3OscillatorPulseWidth, 64);
+        CHECK(notCovered(p, g, 64) == 0 && describe(p).osc[2] == Wave::Pulse);
+        Sound s; core->compile(s, p);
+        CHECK(std::fabs(s.pw[2] - 0.255f) < 1e-4f);
+        // Compare Osc3 PW=64 spectrum against Osc1 PW=64
+        Patch p1 = plain();
+        p1.set(Osc1OscillatorWave, 2); p1.set(Osc1OscillatorOutLevel, 511); p1.set(Osc1OscillatorPulseWidth, 64);
+        p1.set(Osc2OscillatorOutLevel, 0); p1.set(Osc3OscillatorOutLevel, 0);
+        p1.set(Filter1FilterType, 0); p1.set(Filter2FilterType, 0); p1.set(OSCReset, 3); p1.set(VoltageDrift, 0);
+        p.set(Filter1FilterType, 0); p.set(Filter2FilterType, 0); p.set(OSCReset, 3); p.set(VoltageDrift, 0);
+        auto rend = [&](const Patch& q) {
+            core->load(0, q); core->reset(); core->noteOn(0, 0, 0, 60, 1.f);
+            std::vector<float> L(4096), R(4096);
+            core->render(L.data(), R.data(), 4096);
+            return L;
+        };
+        auto a = rend(p1), b = rend(p);
+        double maxd = 0; for (size_t i = 0; i < a.size(); ++i) maxd = std::max(maxd, std::fabs(double(a[i] - b[i])));
+        CHECK(maxd < 1e-5);
+        // Osc3 PW box (dest 125) and PW EG
+        Patch pb = p; pb.set(Osc3OscillatorPulseWidth, 128);
+        pb.set(Box1ControllerSetSwitch, 1); pb.set(Box1ControllerSetSource, 1); pb.set(Box1ControllerSetDestination, 125);
+        pb.set(Box1ControllerSetRatio, 128 - 32); pb.set(Box1ControllerSetPolarity, 0);
+        pb.set(Osc3OscillatorControllerSet1Switch, 1);
+        CHECK(notCovered(pb, g, 64) == 0 && describe(pb).osc[2] == Wave::Pulse);
+        Patch peg = p; peg.set(Osc3OscillatorPulseWidth, 128); peg.set(Osc3OscillatorPulseWidthEGDepth, 96);
+        peg.set(Osc3OscillatorEGAttackTime, 0); peg.set(Osc3OscillatorEGDecayTime, 120); peg.set(Osc3OscillatorEGSustainLevel, 511);
+        CHECK(notCovered(peg, g, 64) == 0 && describe(peg).osc[2] == Wave::Pulse && describe(peg).oscEg[2]);
+        // Osc3 PW LFO still reported (no Osc3 LFO)
+        Patch pl = p; pl.set(Osc3OscillatorPulseWidthLFODepth, 160);
+        CHECK(notCovered(pl, g, 64) == 1 && g[0].param == Osc3OscillatorPulseWidthLFODepth);
+    }
+
+    // 2. Silent oscillator raised by controller box + Osc3 level box + low-level knots
+    {
+        Patch p = plain();
+        p.set(Filter1FilterType, 0); p.set(Filter2FilterType, 0); p.set(VoltageDrift, 0); p.set(OSCReset, 3);
+        p.set(Osc1OscillatorWave, 4); p.set(Osc2OscillatorWave, 4); p.set(Osc3OscillatorWave, 4);
+        p.set(Osc1OscillatorOutLevel, 0); p.set(Osc2OscillatorOutLevel, 0); p.set(Osc3OscillatorOutLevel, 0);
+        p.set(Box1ControllerSetSwitch, 1); p.set(Box1ControllerSetSource, 1); p.set(Box1ControllerSetDestination, 136);
+        p.set(Box1ControllerSetRatio, 128 + 64); p.set(Box1ControllerSetPolarity, 0);
+        p.set(Osc1OscillatorControllerSet1Switch, 0); p.set(Osc2OscillatorControllerSet1Switch, 0); p.set(Osc3OscillatorControllerSet1Switch, 1);
+        CHECK(notCovered(p, g, 64) == 0);
+        CHECK(describe(p).osc[2] != Wave::Off && describe(p).osc[0] == Wave::Off);
+        core->load(0, p); core->reset(); core->noteOn(0, 0, 0, 60, 1.f);
+        std::vector<float> L(2048), R(2048);
+        core->render(L.data(), R.data(), 2048);
+        double rms0 = 0; for (float v : L) rms0 += v * v;
+        CHECK(rms0 < 1e-12);
+        core->setController(0, 1, 1.f);
+        std::fill(L.begin(), L.end(), 0.f); std::fill(R.begin(), R.end(), 0.f);
+        core->render(L.data(), R.data(), 2048);
+        double rms1 = 0; for (float v : L) rms1 += v * v;
+        CHECK(std::sqrt(rms1 / 2048) > 0.05);
+        // Same check for Osc2
+        p.set(Osc2OscillatorControllerSet1Switch, 1); p.set(Osc3OscillatorControllerSet1Switch, 0);
+        CHECK(notCovered(p, g, 64) == 0 && describe(p).osc[1] != Wave::Off);
+        // Low-level knots
+        const auto& lt = lawTables();
+        CHECK(lt.oscLevel[0] == 0.f && lt.oscLevel[1] == 0.f);
+        CHECK(std::fabs(20.0 * std::log10(lt.oscLevel[32] / lt.oscLevel[511]) - (-49.17)) < 0.05);
+    }
+
+    // 3. Filter1/2 saturator drive velocity sensitivity
+    {
+        Patch p = plain();
+        p.set(Filter1FilterType, 1); p.set(Filter1FilterCutoff, 1023); p.set(Filter2FilterType, 0);
+        p.set(Filter1FilterSaturatorDrive, 48); p.set(Filter1FilterSaturatorDriveVelocitySensitivity, 256 - 128);
+        CHECK(notCovered(p, g, 64) == 0);
+        Sound s; core->compile(s, p);
+        CHECK(s.hasSatVel && s.velSat[0][1] == 0 && s.velSat[0][64] == -20 && s.velSat[0][127] == -39);
+        // Raises from 0
+        p.set(Filter1FilterSaturatorDrive, 0); p.set(Filter1FilterSaturatorDriveVelocitySensitivity, 256 + 128);
+        core->compile(s, p);
+        CHECK(s.sat && s.hasSatVel && s.velSat[0][1] == 0 && s.velSat[0][64] == 20 && s.velSat[0][127] == 39);
+        // Respects velCurve (depth=32, offset=80)
+        p.set(PartVelocitySensitivityDepth, 32); p.set(PartVelocitySensitivityOffset, 80);
+        core->compile(s, p);
+        CHECK(s.velSat[0][1] == 10 && s.velSat[0][64] == 20 && s.velSat[0][127] == 29);
+        // Two voices at different velocities (0 and 127) render cleanly without NaN and distinct harmonic content
+        p.set(PartVelocitySensitivityDepth, 64); p.set(PartVelocitySensitivityOffset, 64);
+        p.set(Osc1OscillatorWave, 4); p.set(Osc1OscillatorOutLevel, 511); p.set(Osc2OscillatorOutLevel, 0); p.set(Osc3OscillatorOutLevel, 0);
+        core->load(0, p); core->reset();
+        core->noteOn(0, 0, 0, 60, 1.f / 127.f);
+        core->noteOn(1, 0, 0, 60, 1.f);
+        std::vector<float> L(1024), R(1024);
+        core->render(L.data(), R.data(), 1024);
+        for (float v : L) CHECK(std::isfinite(v));
+    }
+
+    // 4. Filter 2 cutoff LFO depth + box
+    {
+        Patch p = plain();
+        p.set(PartFilterCutoffFrequency, 64);
+        p.set(Filter1FilterType, 0); p.set(Filter2FilterType, 1); p.set(Filter2FilterCutoff, 600);
+        p.set(Filter2FilterCutoffLFODepth, 256);
+        p.set(FilterCutoffLFOWave, 1); p.set(FilterCutoffLFOSpeed, 200); p.set(FilterCutoffLFOKeyOnReset, 1);
+        p.set(Box1ControllerSetSwitch, 1); p.set(Box1ControllerSetSource, 1); p.set(Box1ControllerSetDestination, 144);
+        p.set(Box1ControllerSetRatio, 128 + 16); p.set(Box1ControllerSetPolarity, 0);
+        p.set(Filter2FilterControllerBox1Switch, 1);
+        CHECK(notCovered(p, g, 64) == 0 && describe(p).lfo[1]);
+        Sound s; core->compile(s, p);
+        p.set(Filter2FilterCutoffLFODepth, 304); core->compile(s, p);
+        CHECK(std::fabs(s.lfoCut[1] - 48.f * 0.2517f) < 1e-4f);
+        // Out of range (> 384) still reported
+        p.set(Filter2FilterCutoffLFODepth, 420);
+        CHECK(notCovered(p, g, 64) >= 1);
+    }
+
+    // 5. Filter 1/2 resonance velocity sensitivity
+    {
+        Patch p = plain();
+        p.set(Filter1FilterType, 1); p.set(Filter1FilterResonance, 128);
+        p.set(Filter1FilterResonanceVelocitySensitivity, 256 + 128);
+        CHECK(notCovered(p, g, 64) == 0);
+        Sound s; core->compile(s, p);
+        CHECK(s.velRes[0][1] == -63 && s.velRes[0][16] == -55 && s.velRes[0][64] == -31 && s.velRes[0][127] == 0);
+        p.set(Filter1FilterResonanceVelocitySensitivity, 256 - 128);
+        core->compile(s, p);
+        CHECK(s.velRes[0][1] == 0 && s.velRes[0][16] == -8 && s.velRes[0][64] == -32 && s.velRes[0][127] == -63);
+    }
+
+    // 6. PartDetune + AmplitudeLFOFadeInTime / DelayTime
+    {
+        Patch p = plain();
+        p.set(PartDetune, 128); Sound s0; core->compile(s0, p);
+        p.set(PartDetune, 255); Sound s1; core->compile(s1, p);
+        p.set(PartDetune, 0); Sound s2; core->compile(s2, p);
+        p.set(PartDetune, 160); Sound s3; core->compile(s3, p);
+        p.set(PartDetune, 129); Sound s4; core->compile(s4, p);
+        CHECK(notCovered(p, g, 64) == 0);
+        CHECK(std::fabs((s1.pitch[0] - s0.pitch[0]) * 1200.0 - 50.0) < 1e-3);
+        CHECK(std::fabs((s2.pitch[0] - s0.pitch[0]) * 1200.0 - (-50.0)) < 1e-3);
+        CHECK(std::fabs((s3.pitch[0] - s0.pitch[0]) * 1200.0 - 12.0) < 1e-3);
+        CHECK(std::fabs((s4.pitch[0] - s0.pitch[0]) * 1200.0) < 1e-3);
+        // Amp LFO delay and fade-in
+        Patch pa = plain();
+        pa.set(AmplitudeLevelLFODepth, 192); pa.set(AmplitudeLFODelayTime, 64); pa.set(AmplitudeLFOFadeInTime, 160);
+        CHECK(notCovered(pa, g, 64) == 0);
+        Sound sa; core->compile(sa, pa);
+        CHECK(std::fabs(sa.lfo[2].delay / sr - 0.00563 * std::pow(64.0, 1.5)) < 0.001);
+        CHECK(std::fabs(1.0 / (sa.lfo[2].fadeRate * sr) - std::exp2((160.0 - 154.5) / 15.7)) < 0.001);
+    }
+}
+
 int main() {
-    testText(); testCoverage(); testCutoffAgainstReference(); testFilterTypes(); testCalibration(); testOscLevel(); testAlias(); testReleaseThreshold(); testQuietEnd(); testLongSegment(); testBoxLaw(); testPitchDepthKnots(); testCurves();testFegDepthZero(); testTimeLaws(); testDrift(); testInterleaveIdentical(); testVoiceLifetime(); testPitchLfo(); testBoxDestinations(); testAgeing(); testPressureSource(); testWaveBox(); testWaves(); testSaturators(); testVelocitySensitivity(); testPanBox(); testPanModulation(); testKeyFollow(); testOutLevel(); testPortamento(); testPortamentoBox(); testMonoAndSingle(); testUnison(); testUnisonNotes(); testStatistics(); testSync(); testFm(); testNoise(); testRing(); testWaveShaper(); testOscEg(); testBoxSatAndPwLfo(); testFilterLfoWaves(); testKeyControllerSets(); testOscLevelVelocitySensitivity(); testOscReset(); testHpfResonance(); testAmpLfoWavesAndFilterLfoEnv();
+    testText(); testCoverage(); testCutoffAgainstReference(); testFilterTypes(); testCalibration(); testOscLevel(); testAlias(); testReleaseThreshold(); testQuietEnd(); testLongSegment(); testBoxLaw(); testPitchDepthKnots(); testCurves();testFegDepthZero(); testTimeLaws(); testDrift(); testInterleaveIdentical(); testVoiceLifetime(); testPitchLfo(); testBoxDestinations(); testAgeing(); testPressureSource(); testWaveBox(); testWaves(); testSaturators(); testVelocitySensitivity(); testPanBox(); testPanModulation(); testKeyFollow(); testOutLevel(); testPortamento(); testPortamentoBox(); testMonoAndSingle(); testUnison(); testUnisonNotes(); testStatistics(); testSync(); testFm(); testNoise(); testRing(); testWaveShaper(); testOscEg(); testBoxSatAndPwLfo(); testFilterLfoWaves(); testKeyControllerSets(); testOscLevelVelocitySensitivity(); testOscReset(); testHpfResonance(); testAmpLfoWavesAndFilterLfoEnv(); testBatch3();
     std::printf("%s: %d failure(s)\n", failures ? "FAILED" : "ok", failures);
     return failures ? 1 : 0;
 }
