@@ -509,7 +509,11 @@ VC_INLINE void controlBody(const Lane& l, const Sound& s, const Ctl& c) {
                 vf v = lfoStep(l, s.oscLfo[o], c.lfoRate[3 + o], c.n, LO1 + o, LOR1 + o, t, m);
                 olfo[o] = v * m;
             }
-        if (s.plan.lfo[1]) { const vf v = lfoStep(l, s.lfo[1], c.lfoRate[1], c.n, LP1, LR1, t, m) * m; lcut0 = v * splat(c.lfoCut[0]); lcut1 = v * splat(c.lfoCut[1]); }
+        if (s.plan.lfo[1]) {
+            vf v = lfoStep(l, s.lfo[1], c.lfoRate[1], c.n, LP1, LR1, t, m);
+            v = v * m;
+            lcut0 = v * splat(c.lfoCut[0]); lcut1 = v * splat(c.lfoCut[1]);
+        }
         // amplitude: dB = -depth (1 - value): the top is the level; delay and fade-in reuse the pitch LFO's laws (verified 2026-12-17)
         if (s.plan.lfo[2]) {
             vf v = lfoStep(l, s.lfo[2], c.lfoRate[2], c.n, LP2, LR2, t, m);
