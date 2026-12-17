@@ -70,7 +70,7 @@ constexpr int kHpN = 182;
 constexpr float kTopSemi = 173.2756f;
 constexpr int kFilterTypes = 9;  // thru, LPF24, LPF18, LPF12, LPF6, HPF24, HPF18, HPF12, HPF6 (the band-passes are not built)
 constexpr int kShaperN = 256;
-constexpr int kSatDrives = 33;      // 0-32 (amplitude saturator)
+constexpr int kSatDrives = 81;      // 0-80 (amplitude saturator)
 constexpr int kSatFiltDrives = 81;  // 0-80 (filter 1-2 saturators)
 struct LawTables { float cutSemi[1024], hpGain[4][kHpN], hpResW[256], pitchSemi[495], oscLevel[512], resGain[256], invTau[kTaus][256], invTauRelBase[256], lfoHz[416], portaRate[128], lfoAmp[256], panFar[65], fmIdx[256], ringMix[256], noiseLevel[512], noiseLow[128], noiseHigh[128], noiseCorner[128], waveShaper[kShaperN + 1], satFiltGain[kSatFiltDrives], satFiltIn[kSatFiltDrives]; };
 const LawTables& lawTables();
@@ -174,10 +174,11 @@ struct Sound {
     float levelBase = 0;    // linear: level without saturator gains (for live filter saturator drive modulation)
     // The saturators (laws.cpp): after the filters, each active filter saturator runs s = z / sqrt(1 + z^2), y = (s + 0.25 s^2 - dc) / k
     // with z = k x (satF1, satF2 in engine units; satF2 includes filter 1's small-signal gain), followed by the amplitude saturator
-    // y = x + (satCa e) x^2 - dc (e the amplitude EG); their small-signal gains sit in `level`; sat: any saturator acts.
+    // with z = clamp(k e x, +-16/3), s = z / sqrt(1 + z^2), y = (s + 0.116133 s^2) / (k e) - dc (e the amplitude EG); their small-signal
+    // gains sit in `level`; sat: any saturator acts.
     bool sat = false;
     float satF1 = 0, satF2 = 0, satCa = 0;
-    float satAmpA2 = 0, satAmpGain = 1;  // the amplitude saturator's own a2/kSatUnit and linear gain (fixed)
+    float satAmpIn = 0, satAmpGain = 1;  // the amplitude saturator's own g_in * filterOut / kSatUnit and linear gain (fixed)
     float satK = 0;  // DC removal one-pole coefficient at 5 Hz (per frame)
     float gain = 1, panL = 0.70710678f, panR = 0.70710678f;  // the caller's level and pan
     // Pan modulation (laws.cpp, core.cpp): per-note random, alternate and key-scaling steps added to box 118 before one +-64 clamp.
