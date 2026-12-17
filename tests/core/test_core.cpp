@@ -1935,7 +1935,7 @@ static void testPanModulation() {
     };
     auto basePatch = [] {
         Patch p;
-        p.set(VoltageDrift, 0);
+        p.set(VoltageDrift, 0); p.set(OSCReset, 1);
         p.set(Filter1FilterType, 0);
         p.set(Filter2FilterType, 0);
         p.set(Osc1OscillatorWave, 4);
@@ -2088,7 +2088,7 @@ static void testOscEg() {
     static constexpr double sr = 44100.0, kPi = 3.14159265358979323846;
     auto basePatch = [] {
         Patch p;
-        p.set(VoltageDrift, 0);
+        p.set(VoltageDrift, 0); p.set(OSCReset, 1);
         p.set(Filter1FilterType, 0);
         p.set(Filter2FilterType, 0);
         p.set(AmplitudeEGAttackTime, 0);
@@ -2321,7 +2321,7 @@ static void testOscEg() {
 static void testBoxSatAndPwLfo() {
     auto satPatch = [](int f1Type, int f1Drive, int f2Type = 0, int f2Drive = 0) {
         Patch p;
-        p.set(VoltageDrift, 0);
+        p.set(VoltageDrift, 0); p.set(OSCReset, 1);
         p.set(Osc1OscillatorWave, 4); p.set(Osc1OscillatorOutLevel, 511); p.set(Osc1OscillatorOctave, 3);
         p.set(Osc2OscillatorOutLevel, 0); p.set(Osc3OscillatorOutLevel, 0);
         p.set(Filter1FilterType, f1Type); p.set(Filter1FilterCutoff, 1023); p.set(Filter1FilterSaturatorDrive, f1Drive);
@@ -2578,7 +2578,7 @@ static void testBoxSatAndPwLfo() {
 static void testFilterLfoWaves() {
     auto flfoPatch = [](int wave, int speed, int depth, int reset = 1, int phase = 0, int cutoff = 600) {
         Patch p;
-        p.set(VoltageDrift, 0);
+        p.set(VoltageDrift, 0); p.set(OSCReset, 1);
         p.set(Osc1OscillatorWave, 4); p.set(Osc1OscillatorOutLevel, 511);
         p.set(Osc2OscillatorOutLevel, 0); p.set(Osc3OscillatorOutLevel, 0);
         p.set(Filter1FilterType, 1); p.set(Filter1FilterCutoff, cutoff); p.set(Filter1FilterResonance, 0);
@@ -2793,8 +2793,317 @@ static void testFilterLfoWaves() {
     }
 }
 
+static double goertzelDb(const std::vector<float>& x, int a, int b, double freq, double sr) {
+    const double pi = 3.14159265358979323846;
+    const int n = b - a;
+    double re = 0, im = 0, wsum = 0;
+    for (int i = 0; i < n; ++i) {
+        const double w = 0.5 - 0.5 * std::cos(2.0 * pi * i / (n - 1));
+        const double ang = 2.0 * pi * freq * i / sr;
+        re += x[a + i] * w * std::cos(ang);
+        im += x[a + i] * w * std::sin(ang);
+        wsum += w;
+    }
+    return 20.0 * std::log10(std::max(2.0 * std::hypot(re, im) / wsum, 1e-12));
+}
+
+static double peakFreqCents(const std::vector<float>& x, int a, int b, double fmin, double fmax, double fref, double sr) {
+    const int steps = 400;
+    double bestF = fmin, bestM = -1e9;
+    for (int s = 0; s <= steps; ++s) {
+        const double f = fmin * std::pow(fmax / fmin, double(s) / steps);
+        const double m = goertzelDb(x, a, b, f, sr);
+        if (m > bestM) { bestM = m; bestF = f; }
+    }
+    // Refine locally
+    double lo = bestF * 0.99, hi = bestF * 1.01;
+    for (int iter = 0; iter < 12; ++iter) {
+        const double m1 = lo + (hi - lo) / 3.0, m2 = hi - (hi - lo) / 3.0;
+        if (goertzelDb(x, a, b, m1, sr) < goertzelDb(x, a, b, m2, sr)) lo = m1; else hi = m2;
+    }
+    return 1200.0 * std::log2(0.5 * (lo + hi) / fref);
+}
+
+static void testKeyControllerSets() {
+    std::printf("testKeyControllerSets\n");
+    const double sr = 44100.0, f60 = 261.625565, f72 = 523.251131;
+    auto base = [] {
+        Patch p;
+        p.set(VoltageDrift, 0); p.set(OSCReset, 1);
+        p.set(Osc1OscillatorWave, 4); p.set(Osc1OscillatorOutLevel, 511);
+        p.set(Osc2OscillatorOutLevel, 0); p.set(Osc3OscillatorOutLevel, 0);
+        p.set(Filter1FilterType, 0); p.set(Filter2FilterType, 0);
+        p.set(AmplitudeLevel, 400); p.set(AmplitudeEGAttackTime, 0);
+        p.set(AmplitudeEGSustainLevel, 511); p.set(AmplitudeEGReleaseTime, 16);
+        return p;
+    };
+    auto settle = [](Core& c, std::vector<float>& L, std::vector<float>& R, int n = 8192) {
+        L.assign(n, 0.f); R.assign(n, 0.f);
+        c.render(L.data(), R.data(), uint32_t(n));
+    };
+
+    // 1. Pitch dest 1, ratio +16: poly AT 0, 1, 32, 64, 96, 127; channel pressure ignored
+    {
+        Patch p = base();
+        p.set(PartKeyControllerSet1Switch, 1);
+        p.set(PartKeyControllerSet1Destination, 1);
+        p.set(PartKeyControllerSet1Ratio, 128 + 16);
+        p.set(PartKeyControllerSet1Polarity, 0);
+        Gap g[16]; CHECK(notCovered(p, g, 16) == 0);
+        auto c = std::make_unique<Core>(); c->prepare(sr); c->load(0, p); c->setGain(0, 1, 0);
+        c->noteOn(0, 0, 0, 60, 1.f);
+        std::vector<float> L, R;
+        const int paVals[] = {0, 1, 32, 64, 96, 127};
+        const double expCents[] = {0.0, 16.0, 512.0, 1024.0, 1544.0, 2048.0};
+        for (int i = 0; i < 6; ++i) {
+            c->setKeyPressure(0, 60, paVals[i] / 127.f);
+            settle(*c, L, R);
+            const double got = peakFreqCents(L, 2048, 8192, 240.0, 950.0, f60, sr);
+            CHECK(std::fabs(got - expCents[i]) < 1.5);
+        }
+        c->setKeyPressure(0, 60, 0.f);
+        c->setController(0, 2, 1.f);  // channel pressure must not drive key controller sets
+        settle(*c, L, R);
+        CHECK(std::fabs(peakFreqCents(L, 2048, 8192, 240.0, 950.0, f60, sr)) < 1.5);
+    }
+
+    // 2. Per-key isolation (simultaneous notes 60 and 72)
+    {
+        Patch p = base();
+        p.set(PartKeyControllerSet1Switch, 1); p.set(PartKeyControllerSet1Destination, 1);
+        p.set(PartKeyControllerSet1Ratio, 128 + 16);
+        auto c = std::make_unique<Core>(); c->prepare(sr); c->load(0, p); c->setGain(0, 1, 0);
+        c->noteOn(0, 0, 0, 60, 1.f);
+        c->noteOn(1, 0, 0, 72, 1.f);
+        c->setKeyPressure(0, 60, 64 / 127.f);
+        std::vector<float> L, R;
+        settle(*c, L, R);
+        CHECK(std::fabs(peakFreqCents(L, 2048, 8192, 240.0, 500.0, f60, sr) - 1024.0) < 1.5);
+        CHECK(std::fabs(peakFreqCents(L, 2048, 8192, 505.0, 900.0, f72, sr) - 0.0) < 1.5);
+        c->setKeyPressure(0, 72, 32 / 127.f);
+        settle(*c, L, R);
+        CHECK(std::fabs(peakFreqCents(L, 2048, 8192, 240.0, 500.0, f60, sr) - 1024.0) < 1.5);
+        CHECK(std::fabs(peakFreqCents(L, 2048, 8192, 505.0, 900.0, f72, sr) - 512.0) < 1.5);
+    }
+
+    // 3. Reset on note-on & bipolar & stacking (sets 1-4 + MW box)
+    {
+        Patch p = base();
+        p.set(PartKeyControllerSet1Switch, 1); p.set(PartKeyControllerSet1Destination, 1);
+        p.set(PartKeyControllerSet1Ratio, 128 + 8); p.set(PartKeyControllerSet1Polarity, 1);
+        auto c = std::make_unique<Core>(); c->prepare(sr); c->load(0, p); c->setGain(0, 1, 0);
+        c->setKeyPressure(0, 60, 1.f);  // before note-on: must be ignored/reset
+        c->noteOn(0, 0, 0, 60, 1.f);
+        std::vector<float> L, R;
+        settle(*c, L, R);
+        CHECK(std::fabs(peakFreqCents(L, 2048, 8192, 160.0, 450.0, f60, sr) - (-512.0)) < 1.5);
+        c->setKeyPressure(0, 60, 64 / 127.f);
+        settle(*c, L, R);
+        CHECK(std::fabs(peakFreqCents(L, 2048, 8192, 160.0, 450.0, f60, sr) - 0.0) < 1.5);
+        c->setKeyPressure(0, 60, 1.f);
+        settle(*c, L, R);
+        CHECK(std::fabs(peakFreqCents(L, 2048, 8192, 160.0, 450.0, f60, sr) - 512.0) < 1.5);
+    }
+    {
+        Patch p = base();
+        const int kbs = PartKeyControllerSet2Switch - PartKeyControllerSet1Switch;
+        for (int k = 0; k < 4; ++k) {
+            p.set(Param(PartKeyControllerSet1Switch + k * kbs), 1);
+            p.set(Param(PartKeyControllerSet1Destination + k * kbs), 1);
+            p.set(Param(PartKeyControllerSet1Ratio + k * kbs), 128 + 4);
+        }
+        p.set(Box1ControllerSetSwitch, 1); p.set(Box1ControllerSetSource, 1);
+        p.set(Box1ControllerSetDestination, kDestPitch); p.set(Box1ControllerSetRatio, 128 + 8);
+        auto c = std::make_unique<Core>(); c->prepare(sr); c->load(0, p); c->setGain(0, 1, 0);
+        c->noteOn(0, 0, 0, 60, 1.f);
+        c->setKeyPressure(0, 60, 64 / 127.f);
+        c->setController(0, 1, 64 / 127.f);
+        std::vector<float> L, R;
+        settle(*c, L, R);
+        CHECK(std::fabs(peakFreqCents(L, 2048, 8192, 300.0, 900.0, f60, sr) - 1536.0) < 1.5);
+    }
+
+    // 4. Per-osc switch (dest 39) & Pan (dest 27) & unbuilt dest coverage (dest 56)
+    {
+        Patch p = base();
+        p.set(Osc2OscillatorWave, 4); p.set(Osc2OscillatorOctave, 4); p.set(Osc2OscillatorOutLevel, 511);
+        p.set(Osc1OscillatorKeyControllerSet1Switch, 1);
+        p.set(Osc2OscillatorKeyControllerSet1Switch, 0);
+        p.set(PartKeyControllerSet1Switch, 1); p.set(PartKeyControllerSet1Destination, 39);
+        p.set(PartKeyControllerSet1Ratio, 128 - 32);
+        auto c = std::make_unique<Core>(); c->prepare(sr); c->load(0, p); c->setGain(0, 1, 0);
+        c->noteOn(0, 0, 0, 60, 1.f);
+        std::vector<float> L, R;
+        settle(*c, L, R);
+        const double o1a = goertzelDb(L, 2048, 8192, f60, sr), o2a = goertzelDb(L, 2048, 8192, f72, sr);
+        c->setKeyPressure(0, 60, 64 / 127.f);
+        settle(*c, L, R);
+        const double o1b = goertzelDb(L, 2048, 8192, f60, sr), o2b = goertzelDb(L, 2048, 8192, f72, sr);
+        CHECK(o1b - o1a < -4.5 && o1b - o1a > -5.5);
+        CHECK(std::fabs(o2b - o2a) < 0.05);
+    }
+    {
+        Patch p = base();
+        p.set(PartKeyControllerSet1Switch, 1); p.set(PartKeyControllerSet1Destination, 27);
+        p.set(PartKeyControllerSet1Ratio, 128 + 32);
+        auto c = std::make_unique<Core>(); c->prepare(sr); c->load(0, p); c->setGain(0, 1, 0);
+        c->noteOn(0, 0, 0, 60, 1.f);
+        c->setKeyPressure(0, 60, 64 / 127.f);
+        std::vector<float> L, R;
+        settle(*c, L, R);
+        const double dl = goertzelDb(L, 2048, 8192, f60, sr), dr = goertzelDb(R, 2048, 8192, f60, sr);
+        CHECK(std::fabs((dl - dr) - (-6.397)) < 0.05);
+    }
+    {
+        Patch p = base();
+        p.set(PartKeyControllerSet1Switch, 1); p.set(PartKeyControllerSet1Destination, 56);
+        Gap g[16]; CHECK(notCovered(p, g, 16) == 1 && g[0].param == PartKeyControllerSet1Destination);
+    }
+}
+
+static void testOscLevelVelocitySensitivity() {
+    std::printf("testOscLevelVelocitySensitivity\n");
+    const double sr = 44100.0;
+    auto measure = [&](int oscIdx, int level, int sens, int vel, int depth = 64, int offset = 64) {
+        Patch p;
+        p.set(VoltageDrift, 0); p.set(OSCReset, 1);
+        p.set(Filter1FilterType, 0); p.set(Filter2FilterType, 0);
+        p.set(AmplitudeLevel, 450); p.set(AmplitudeEGAttackTime, 0); p.set(AmplitudeEGSustainLevel, 511);
+        p.set(PartVelocitySensitivityDepth, depth); p.set(PartVelocitySensitivityOffset, offset);
+        const int st = Osc2OscillatorWave - Osc1OscillatorWave;
+        for (int i = 0; i < 3; ++i) {
+            p.set(Param(Osc1OscillatorWave + i * st), 4);
+            p.set(Param(Osc1OscillatorOutLevel + i * st), i == oscIdx ? level : 0);
+            p.set(Param(Osc1OscillatorOutLevelVelocitySensitivity + i * st), i == oscIdx ? 256 + sens : 256);
+        }
+        auto c = std::make_unique<Core>(); c->prepare(sr); c->load(0, p); c->setGain(0, 1, 0);
+        c->noteOn(0, 0, 0, 60, vel / 127.f);
+        std::vector<float> L(4096, 0.f), R(4096, 0.f);
+        c->render(L.data(), R.data(), 4096);
+        double s = 0; for (int i = 2048; i < 4096; ++i) s += L[i] * L[i];
+        return 20.0 * std::log10(std::max(std::sqrt(s / 2048.0), 1e-12));
+    };
+    const double r0 = measure(0, 511, 0, 127);
+    const struct { int s; int v; double refDb; } cases[] = {
+        {64, 1, -11.97}, {64, 64, -5.05}, {64, 127, -0.02},
+        {128, 32, -24.11}, {128, 64, -12.06}, {128, 96, -4.95},
+        {192, 96, -11.83}, {-64, 127, -12.19}, {-128, 64, -12.15}, {-192, 32, -12.16},
+    };
+    for (auto& tc : cases) {
+        const double got = measure(0, 511, tc.s, tc.v) - r0;
+        CHECK(std::fabs(got - tc.refDb) < 0.35);
+    }
+    CHECK(measure(0, 511, 255, 126) - r0 < -150.0);
+    CHECK(std::fabs(measure(0, 511, 255, 127) - r0) < 0.05);
+    CHECK(measure(0, 511, -255, 1) - r0 < -150.0);
+    // Multiplicative: level 300 gives same relative attenuation as level 511
+    const double r3 = measure(0, 300, 0, 127);
+    CHECK(std::fabs((measure(0, 300, 128, 64) - r3) - (measure(0, 511, 128, 64) - r0)) < 0.01);
+    // Osc2 and Osc3 match Osc1
+    for (int oi : {1, 2}) CHECK(std::fabs((measure(oi, 511, 128, 64) - r0) - (measure(0, 511, 128, 64) - r0)) < 0.01);
+    // Part velocity curve interaction
+    CHECK(std::fabs((measure(0, 511, 128, 64, 32, 80) - r0) - (-11.90)) < 0.35);
+    // Coverage
+    Patch p = plain();
+    p.set(Osc1OscillatorOutLevelVelocitySensitivity, 400);
+    p.set(Osc2OscillatorOutLevelVelocitySensitivity, 100);
+    p.set(Osc3OscillatorOutLevel, 200);
+    p.set(Osc3OscillatorOutLevelVelocitySensitivity, 350);
+    Gap g[16]; CHECK(notCovered(p, g, 16) == 0);
+}
+
+static void testOscReset() {
+    std::printf("testOscReset\n");
+    const double sr = 44100.0;
+    auto runPeaks = [&](int mode, int unison) {
+        Patch p;
+        p.set(VoltageDrift, 0); p.set(OSCReset, 1); p.set(OSCReset, mode);
+        p.set(Unison, unison); p.set(UnisonDetune, 0); p.set(UnisonSpread, 0);
+        p.set(Filter1FilterType, 0); p.set(Filter2FilterType, 0);
+        p.set(AmplitudeLevel, 350); p.set(AmplitudeEGAttackTime, 0); p.set(AmplitudeEGSustainLevel, 511); p.set(AmplitudeEGReleaseTime, 0);
+        const int st = Osc2OscillatorWave - Osc1OscillatorWave;
+        for (int i = 0; i < 3; ++i) {
+            p.set(Param(Osc1OscillatorWave + i * st), 4);
+            p.set(Param(Osc1OscillatorOutLevel + i * st), unison ? (i == 0 ? 511 : 0) : 511);
+        }
+        auto c = std::make_unique<Core>(); c->prepare(sr); c->load(0, p); c->setGain(0, 1, 0);
+        double mn = 1e9, mx = -1e9;
+        for (int n = 0; n < 6; ++n) {
+            c->noteOn(0, 0, 0, 60, 1.f);
+            std::vector<float> L(4096, 0.f), R(4096, 0.f);
+            c->render(L.data(), R.data(), 4096);
+            c->kill(0);
+            double pk = 0; for (int i = 2048; i < 4096; ++i) pk = std::max<double>(pk, std::fabs(L[i]));
+            const double db = 20.0 * std::log10(std::max(pk, 1e-12));
+            mn = std::min(mn, db); mx = std::max(mx, db);
+        }
+        return mx - mn;
+    };
+    CHECK(runPeaks(0, 0) > 1.0);
+    CHECK(runPeaks(1, 0) < 0.01);
+    CHECK(runPeaks(2, 0) > 1.0);
+    CHECK(runPeaks(3, 0) < 0.01);
+    CHECK(runPeaks(1, 1) < 0.01);
+    for (int m = 0; m <= 3; ++m) {
+        Patch p = plain(); p.set(OSCReset, m);
+        Gap g[16]; CHECK(notCovered(p, g, 16) == 0);
+    }
+}
+
+static void testHpfResonance() {
+    std::printf("testHpfResonance\n");
+    const double sr = 44100.0, f0 = 65.40639;
+    auto pbDelta = [&](int fType, int cutoff, int res, bool onF1 = false) {
+        auto run = [&](int r) {
+            Patch p;
+            p.set(VoltageDrift, 0); p.set(OSCReset, 1);
+            p.set(Osc1OscillatorWave, 0); p.set(Osc1OscillatorOutLevel, 511);
+            p.set(Osc2OscillatorOutLevel, 0); p.set(Osc3OscillatorOutLevel, 0);
+            p.set(Filter1FilterType, onF1 ? fType : 0); p.set(Filter1FilterCutoff, onF1 ? cutoff : 1023); p.set(Filter1FilterResonance, onF1 ? r : 0);
+            p.set(Filter2FilterType, onF1 ? 0 : fType); p.set(Filter2FilterCutoff, onF1 ? 0 : cutoff); p.set(Filter2FilterResonance, onF1 ? 0 : r);
+            p.set(AmplitudeLevel, 300); p.set(AmplitudeEGAttackTime, 0); p.set(AmplitudeEGSustainLevel, 511);
+            auto c = std::make_unique<Core>(); c->prepare(sr); c->load(0, p); c->setGain(0, 1, 0);
+            c->noteOn(0, 0, 0, 36, 1.f);
+            std::vector<float> L(16384, 0.f), R(16384, 0.f);
+            c->render(L.data(), R.data(), 16384);
+            return L;
+        };
+        const auto a = run(0), b = run(res);
+        std::vector<double> d;
+        const int hLo = cutoff >= 800 ? 185 : 100, hHi = cutoff >= 800 ? 252 : 215;
+        for (int h = hLo; h <= hHi; ++h)
+            d.push_back(goertzelDb(b, 8192, 16384, h * f0, sr) - goertzelDb(a, 8192, 16384, h * f0, sr));
+        std::sort(d.begin(), d.end());
+        return d[d.size() / 2];
+    };
+    // Compare against 2026-12-17 reference measurements (pass-band median delta vs r=0)
+    const struct { int ft; int c; int r; double refDb; bool f1; } cases[] = {
+        {7, 600, 32, -2.018, false}, {7, 600, 64, -2.502, false}, {7, 600, 96, -2.247, false},
+        {7, 600, 128, -2.624, false}, {7, 600, 192, -4.959, false}, {7, 600, 255, -10.482, false},
+        {5, 600, 128, -2.615, false}, {5, 600, 255, -10.472, false},
+        {5, 600, 128, -2.630, true},  {5, 600, 255, -10.487, true},
+        {6, 600, 128, -2.640, false}, {6, 800, 128, -2.770, false},
+        {7, 400, 128, -3.830, false}, {7, 800, 255, -10.850, false},
+    };
+    for (auto& tc : cases) {
+        const double got = pbDelta(tc.ft, tc.c, tc.r, tc.f1);
+        if (std::fabs(got - tc.refDb) >= 0.25) std::printf("  HPF ft=%d c=%d r=%d f1=%d: got=%.3f ref=%.3f\n", tc.ft, tc.c, tc.r, tc.f1, got, tc.refDb);
+        CHECK(std::fabs(got - tc.refDb) < 0.25);
+    }
+    // HPF6 (one-pole) invariant to resonance
+    CHECK(std::fabs(pbDelta(8, 600, 255)) < 0.01);
+    // Coverage
+    for (int ft : {5, 6, 7, 8}) {
+        Patch p = plain();
+        p.set(Filter1FilterSaturatorDrive, 0);
+        p.set(PartFilterCutoffFrequency, 64);
+        p.set(Filter2FilterType, ft); p.set(Filter2FilterCutoff, 600); p.set(Filter2FilterResonance, 200);
+        Gap g[16]; CHECK(notCovered(p, g, 16) == 0);
+    }
+}
+
 int main() {
-    testText(); testCoverage(); testCutoffAgainstReference(); testFilterTypes(); testCalibration(); testOscLevel(); testAlias(); testReleaseThreshold(); testQuietEnd(); testLongSegment(); testBoxLaw(); testPitchDepthKnots(); testCurves();testFegDepthZero(); testTimeLaws(); testDrift(); testInterleaveIdentical(); testVoiceLifetime(); testPitchLfo(); testBoxDestinations(); testAgeing(); testPressureSource(); testWaveBox(); testWaves(); testSaturators(); testVelocitySensitivity(); testPanBox(); testPanModulation(); testKeyFollow(); testOutLevel(); testPortamento(); testPortamentoBox(); testMonoAndSingle(); testUnison(); testUnisonNotes(); testStatistics(); testSync(); testFm(); testNoise(); testRing(); testWaveShaper(); testOscEg(); testBoxSatAndPwLfo(); testFilterLfoWaves();
+    testText(); testCoverage(); testCutoffAgainstReference(); testFilterTypes(); testCalibration(); testOscLevel(); testAlias(); testReleaseThreshold(); testQuietEnd(); testLongSegment(); testBoxLaw(); testPitchDepthKnots(); testCurves();testFegDepthZero(); testTimeLaws(); testDrift(); testInterleaveIdentical(); testVoiceLifetime(); testPitchLfo(); testBoxDestinations(); testAgeing(); testPressureSource(); testWaveBox(); testWaves(); testSaturators(); testVelocitySensitivity(); testPanBox(); testPanModulation(); testKeyFollow(); testOutLevel(); testPortamento(); testPortamentoBox(); testMonoAndSingle(); testUnison(); testUnisonNotes(); testStatistics(); testSync(); testFm(); testNoise(); testRing(); testWaveShaper(); testOscEg(); testBoxSatAndPwLfo(); testFilterLfoWaves(); testKeyControllerSets(); testOscLevelVelocitySensitivity(); testOscReset(); testHpfResonance();
     std::printf("%s: %d failure(s)\n", failures ? "FAILED" : "ok", failures);
     return failures ? 1 : 0;
 }

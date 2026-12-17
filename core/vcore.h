@@ -114,6 +114,10 @@ public:
     // channel of its latest note. The ribbon (6) and switches 1-2 (16-17) are the sound's own (setPanel), as the knobs. reset() puts every controller at its rest value
     // (the reference's reset: foot controllers and breath at the top, the others at 0, the bend centred).
     void setController(int channel, int source, float value);
+    // Per-key polyphonic aftertouch (MIDI 0xAn), 0..1 (7-bit mapped, reset to 0 on note-on): drives key controller sets 1-4.
+    void setKeyPressure(int channel, int key, float value);
+    // Per-voice pressure (targeted CLAP note expression), 0..1: updates every unison copy of the voice slot.
+    void setVoicePressure(uint32_t voice, float value);
     void resetControllers(int channel);               // the channel's box sources to their rest values
     // A sound's knob k (0..7) now, 0..1 (raw 0..1023): the controller boxes it drives follow at the
     // next control step. install() starts a sound at its patch's own knob values.
