@@ -21,7 +21,7 @@ struct Ctl {  // one sound's constants for one control step of n frames
     float cut[2], feg[2], res[2];             // each filter's cutoff, EG move at level 1 (semitones) and resonance, with the boxes now
     float lfoPitch[3], osc[3];                // pitch LFO depth (semitones), oscillator out level (linear)
     float freq[3], pwRaw[3], pwDepth[2], lfoCut[2];  // the boxes' frequency offsets (semitones), pulse widths & LFO depths (raw), filter LFO depths (semitones)
-    float level, satF1, satF2, satCa; bool sat, oscVel, satVel, fmVel, ampTimeVel, fegTimeVel, pegTimeVel; uint8_t satDrive[2], fmRaw[2], rawAmpA, rawAmpD, rawAmpR, rawFegA, rawFegD, rawFegR;  // live level, saturator scales, velocity-sensitivity flags & base raw times
+    float level, satF1, satF2, satCa; bool sat, oscVel, satVel, fmVel; uint8_t timeVel, satDrive[2], fmRaw[2], rawAmpA, rawAmpD, rawAmpR, rawFegA, rawFegD, rawFegR;  // live level, saturator scales, velocity-sensitivity flags & base raw times
     float lfoRate[5];                         // the pitch, filter, amplitude and oscillators 1-2's LFO speeds (cycles a frame)
     float lfoAmp;                             // the amplitude LFO's depth (Sound::lfoAmp)
     float balL, balR;                         // the pan box's balance (1 at the center)
@@ -507,26 +507,42 @@ VC_NOINLINE vf filterControl(const Lane& l, const Sound& s, const Ctl& c, int f,
 // ---- control step for one lane ------------------------------------------------------------------
 // Hot: inlined into its kernel with the filters' control (the layout's hot kernels); else one call a lane a step, shared by the
 // lane variants.
-VC_NOINLINE void envStepTimeVel(const Lane& l, int LV, int ST, int END, int LOW, int VT, int kD, int kR, uint8_t rawA, uint8_t rawD, uint8_t rawR, float k, float lowRatio, float sus) {
+#if defined(__GNUC__) || defined(__clang__)
+#define VC_UNLIKELY(x) __builtin_expect(!!(x), 0)
+#else
+#define VC_UNLIKELY(x) (x)
+#endif
+VC_NOINLINE void envStepTimeVel(const Lane& l, const Sound& s, const Ctl& c, int which) {
     const LawTables& t = lawTables();
+    const Env& e = which == 0 ? s.amp : which == 1 ? s.feg : s.peg;
+    const int LV = which == 0 ? AENV : which == 1 ? FENV : PENV;
+    const int ST = which == 0 ? ASTG : which == 1 ? FSTG : PSTG;
+    const int END = which == 0 ? AEND : which == 1 ? FEND : PEND;
+    const int LOW = which == 0 ? ALOW : which == 1 ? FLOW : PLOW;
+    const int VT = which == 0 ? VAMPT : which == 1 ? VFEGT : VPEGT;
+    const int kD = which == 0 ? TAmpDecay : TFegDecay, kR = which == 0 ? TAmpRelease : TFegRelease;
+    const int rawA = which == 0 ? c.rawAmpA : which == 1 ? c.rawFegA : s.rawPegA;
+    const int rawD = which == 0 ? c.rawAmpD : which == 1 ? c.rawFegD : s.rawPegD;
+    const int rawR = which == 0 ? c.rawAmpR : which == 1 ? c.rawFegR : s.rawPegR;
+    const float k = -s.invSrLn2 * float(c.n), lowRatio = e.lrLow / e.lr;
     alignas(16) float ka[W], kd[W], kr[W], krl[W];
     for (int i = 0; i < W; ++i) {
         const int dt = int(l.p->f[VT][l.o + i]);
-        const int a = int(rawA) + dt, d = int(rawD) + dt, r = int(rawR) + dt;
+        const int a = rawA + dt, d = rawD + dt, r = rawR + dt;
         const int ac = a < 0 ? 0 : a > 255 ? 255 : a, dc = d < 0 ? 0 : d > 255 ? 255 : d, rc = r < 0 ? 0 : r > 255 ? 255 : r;
         ka[i] = stepCoef(k * t.invTau[TAttack][ac]);
         kd[i] = stepCoef(k * t.invTau[kD][dc]);
         const float lr = k * t.invTau[kR][rc];
         kr[i] = stepCoef(lr); krl[i] = stepCoef(lr * lowRatio);
     }
-    envStepVV(l, LV, ST, END, LOW, load(ka), load(kd), load(kr), load(krl), sus);
+    envStepVV(l, LV, ST, END, LOW, load(ka), load(kd), load(kr), load(krl), e.sustain);
 }
 template <bool LP, bool HP, bool O3, bool Hot, bool Sy = false>  // Sy: the sync kernels' (the others compile without the sync terms)
 VC_INLINE void controlBody(const Lane& l, const Sound& s, const Ctl& c) {
     const vm fresh = splat(0.5f) < l(FRESH);
     const vf rn = splat(c.rn);
-    if (c.ampTimeVel) {
-        envStepTimeVel(l, AENV, ASTG, AEND, ALOW, VAMPT, TAmpDecay, TAmpRelease, c.rawAmpA, c.rawAmpD, c.rawAmpR, -s.invSrLn2 * float(c.n), s.amp.lrLow / s.amp.lr, s.amp.sustain);
+    if (VC_UNLIKELY(c.timeVel & 1)) {
+        envStepTimeVel(l, s, c, 0);
     } else if (c.ampAge) {
         alignas(16) float kr[W], krl[W];
         for (int i = 0; i < W; ++i) { const int a = l.p->age[l.o + i] & 15; kr[i] = c.krv[a]; krl[i] = c.krlv[a]; }
@@ -535,8 +551,8 @@ VC_INLINE void controlBody(const Lane& l, const Sound& s, const Ctl& c) {
         envStep(l, AENV, ASTG, AEND, ALOW, c.ka, c.kd, c.kr, c.krl, s.amp.sustain);
     }
     if constexpr (LP || HP) {
-        if (c.fegTimeVel) {
-            envStepTimeVel(l, FENV, FSTG, FEND, FLOW, VFEGT, TFegDecay, TFegRelease, c.rawFegA, c.rawFegD, c.rawFegR, -s.invSrLn2 * float(c.n), s.feg.lrLow / s.feg.lr, s.feg.sustain);
+        if (VC_UNLIKELY(c.timeVel & 2)) {
+            envStepTimeVel(l, s, c, 1);
         } else if (c.fegAge) {
             alignas(16) float fr[W], frl[W];
             for (int i = 0; i < W; ++i) { const int a = l.p->age[l.o + i] & 15; fr[i] = c.frv[a]; frl[i] = c.frlv[a]; }
@@ -630,8 +646,8 @@ VC_INLINE void controlBody(const Lane& l, const Sound& s, const Ctl& c) {
     }
     vf pe = splat(0.f);
     if (s.plan.pitchEg) {
-        if (c.pegTimeVel) {
-            envStepTimeVel(l, PENV, PSTG, PEND, PLOW, VPEGT, TFegDecay, TFegRelease, s.rawPegA, s.rawPegD, s.rawPegR, -s.invSrLn2 * float(c.n), s.peg.lrLow / s.peg.lr, s.peg.sustain);
+        if (VC_UNLIKELY(c.timeVel & 4)) {
+            envStepTimeVel(l, s, c, 2);
         } else {
             envStep(l, PENV, PSTG, PEND, PLOW, c.pk[0], c.pk[1], c.pk[2], c.pk[3], s.peg.sustain);
         }
@@ -1125,6 +1141,42 @@ static float partLfoPanSteps(int depth) {
     return k >= 7 ? 63.f : float(kKnot[k]) + float(kKnot[k + 1] - kKnot[k]) * float(d & 15) * (1.f / 16.f);
 }
 
+static VC_NOINLINE void applyPartLfo(const Sound& s, Ctl& c, double& phase, float& time, uint32_t si, int n, double sr) {
+    const LawTables& t = lawTables();
+    const float w = partLfoEval(s.partLfo, phase, time, si * 2654435761u + 1u);
+    phase += double(s.partLfo.rate) * double(n);
+    time += float(n) * float(1.0 / sr);
+    auto clampI = [](int x, int lo, int hi) { return x < lo ? lo : x > hi ? hi : x; };
+    for (int j = 0; j < s.partLfo.slots; ++j) {
+        const Sound::PartLfoSlot& sl = s.partLfo.slot[j];
+        const float d = float(sl.depth) * w;
+        switch (sl.dest) {
+        case 79: {
+            const int st = clampI(int(partLfoPanSteps(sl.depth) * w + (w >= 0 ? 0.5f : -0.5f)), -64, 64);
+            c.panBox = st; c.balL = c.balR = 1.f;
+            if (st) { const int a = st < 0 ? -st : st; (st > 0 ? c.balL : c.balR) = t.panFar[a]; }
+            break;
+        }
+        case 80: {
+            const int dl = int(d * (415.f / 128.f));
+            for (int k = 0; k < 5; ++k) {
+                const int u = clampI(int(c.rawLfoSpd[k]) + dl, 0, 415);
+                const float r = t.lfoHz[u] * float(1.0 / sr); c.lfoRate[k] = r < kLfoMaxRate ? r : kLfoMaxRate;
+            }
+            break;
+        }
+        case 81: for (int o = 0; o < 2; ++o) if (sl.oscRatio[o] > 0.f) { const int u = clampI(int(c.fmRaw[o]) + int(d * 2.f * sl.oscRatio[o]), 0, 255); c.fm[o] = t.fmIdx[u]; } break;
+        case 82: for (int o = 0; o < 2; ++o) if (sl.oscRatio[o] > 0.f) { const int u = clampI(int(c.rawRing[o]) + int(d * 2.f * sl.oscRatio[o]), 0, 255); c.ring[o] = t.ringMix[u]; } break;
+        case 83: for (int o = 0; o < 3; ++o) if (s.plan.osc[o] != Wave::Off && sl.oscRatio[o] > 0.f) { const int u = clampI(int(c.rawOsc[o]) + int(d * 4.f * sl.oscRatio[o]), 0, 511); c.osc[o] = t.oscLevel[u]; } break;
+        case 84: { const int u = clampI(int(c.rawNoiseTone) + int(d), 0, 127); c.noiseLow = t.noiseLow[u]; c.noiseHigh = t.noiseHigh[u]; c.noiseC = lane0(omexp(splat(float(6.283185307179586 / sr) * t.noiseCorner[u]))); break; }
+        case 85: { const int u = clampI(int(c.rawNoise) + int(d * 4.f), 0, 511); c.noiseAmp = t.noiseLevel[u] * s.noiseGain; break; }
+        case 87: for (int f = 0; f < 2; ++f) if (s.flt[f].type && sl.fltRatio[f] > 0.f) { const int u = clampI(int(c.rawCut[f]) + int(d * 8.f * sl.fltRatio[f]), 0, 1023); c.cut[f] = t.cutSemi[u]; } break;
+        case 88: for (int f = 0; f < 2; ++f) if (s.flt[f].type && sl.fltRatio[f] > 0.f) { c.res[f] = float(clampI(int(c.rawRes[f]) + int(d * 2.f * sl.fltRatio[f]), 0, 255)); } break;
+        default: break;
+        }
+    }
+}
+
 void Core::noteOn(uint32_t v, uint32_t si, int ch, int key, float vel) {
     if (v >= kMaxVoices || si >= kMaxSounds || !sound_[si].loaded) return;
     if (pending_[v].active) { pending_[v].active = false; --npending_; }
@@ -1501,17 +1553,21 @@ void Core::renderSlice_(float* const* L, float* const* R, uint32_t frames, uint3
         c.portaRate = s.portaRate;
         c.freq[0] = c.freq[1] = c.freq[2] = 0; c.pwRaw[0] = s.pwRaw[0]; c.pwRaw[1] = s.pwRaw[1]; c.pwRaw[2] = s.pwRaw[2]; c.pwDepth[0] = s.pwDepth[0]; c.pwDepth[1] = s.pwDepth[1]; c.lfoCut[0] = s.lfoCut[0]; c.lfoCut[1] = s.lfoCut[1];
         c.level = s.level; c.sat = s.sat; c.oscVel = s.hasOscVel; c.satVel = s.hasSatVel; c.fmVel = s.hasFmVel;
-        c.ampTimeVel = s.hasAmpTimeVel; c.fegTimeVel = s.hasFegTimeVel; c.pegTimeVel = s.hasPegTimeVel;
-        c.rawAmpA = uint8_t(s.stored[DAmpAttack]); c.rawAmpD = uint8_t(s.stored[DAmpDecay]); c.rawAmpR = uint8_t(s.stored[DAmpRelease]);
-        c.rawFegA = uint8_t(s.stored[DFegAttack]); c.rawFegD = uint8_t(s.stored[DFegDecay]); c.rawFegR = uint8_t(s.stored[DFegRelease]);
+        c.timeVel = uint8_t((s.hasAmpTimeVel ? 1 : 0) | (s.hasFegTimeVel ? 2 : 0) | (s.hasPegTimeVel ? 4 : 0));
         c.satDrive[0] = uint8_t(s.stored[DSat1]); c.satDrive[1] = uint8_t(s.stored[DSat2]); c.satF1 = s.satF1; c.satF2 = s.satF2; c.satCa = s.satCa;
-        c.fmRaw[0] = uint8_t(s.stored[DFm1]); c.fmRaw[1] = uint8_t(s.stored[DFm2]);
-        for (int k = 0; k < 3; ++k) c.rawOsc[k] = s.stored[k < 2 ? DOscLevel1 + k : DOscLevel3];
-        c.rawCut[0] = s.stored[DCutoff]; c.rawCut[1] = s.stored[DCutoff2];
-        c.rawRes[0] = s.stored[DReso]; c.rawRes[1] = s.stored[DReso2];
-        c.rawRing[0] = s.stored[DRing1]; c.rawRing[1] = s.stored[DRing2];
-        c.rawNoise = s.stored[DNoise]; c.rawNoiseTone = s.stored[DNoiseTone];
-        c.rawLfoSpd[0] = s.stored[DLfoSpeed]; for (int k = 0; k < 4; ++k) c.rawLfoSpd[k + 1] = s.lfoSpeed[k];
+        if (c.timeVel) {
+            c.rawAmpA = uint8_t(s.stored[DAmpAttack]); c.rawAmpD = uint8_t(s.stored[DAmpDecay]); c.rawAmpR = uint8_t(s.stored[DAmpRelease]);
+            c.rawFegA = uint8_t(s.stored[DFegAttack]); c.rawFegD = uint8_t(s.stored[DFegDecay]); c.rawFegR = uint8_t(s.stored[DFegRelease]);
+        }
+        if (c.fmVel || s.partLfo.slots) { c.fmRaw[0] = uint8_t(s.stored[DFm1]); c.fmRaw[1] = uint8_t(s.stored[DFm2]); }
+        if (s.partLfo.slots) {
+            for (int k = 0; k < 3; ++k) c.rawOsc[k] = s.stored[k < 2 ? DOscLevel1 + k : DOscLevel3];
+            c.rawCut[0] = s.stored[DCutoff]; c.rawCut[1] = s.stored[DCutoff2];
+            c.rawRes[0] = s.stored[DReso]; c.rawRes[1] = s.stored[DReso2];
+            c.rawRing[0] = s.stored[DRing1]; c.rawRing[1] = s.stored[DRing2];
+            c.rawNoise = s.stored[DNoise]; c.rawNoiseTone = s.stored[DNoiseTone];
+            c.rawLfoSpd[0] = s.stored[DLfoSpeed]; for (int k = 0; k < 4; ++k) c.rawLfoSpd[k + 1] = s.lfoSpeed[k];
+        }
         for (int k = 0; k < 3; ++k) c.lfoRate[k] = s.lfo[k].rate;
         c.lfoRate[3] = s.oscLfo[0].rate; c.lfoRate[4] = s.oscLfo[1].rate; c.lfoAmp = s.lfoAmp;
         auto uni = [&](int det, int sp) { for (int k = 0; k < 4; ++k) { c.uniDet[k] = s.uniMul[k] * float(det); c.uniL[k] = s.uniGain[sp][0][k]; c.uniR[k] = s.uniGain[sp][1][k]; } };
@@ -1578,9 +1634,11 @@ void Core::renderSlice_(float* const* L, float* const* R, uint32_t frames, uint3
             if (sy) for (int o = 0; o < 3; ++o) { dst.sync[o] = raw[DSync1 + o]; dst.syncEg[o] = float(raw[DSyncEg1 + o] - 256) * s.syncEgStep; dst.syncLfo[o] = float(raw[DSyncLfo1 + o] - 256) * s.syncLfoStep; }
             if (sh) for (int o = 0; o < 3; ++o) dst.shaper[o] = float(raw[DShaper1 + o]);
             if (s.plan.mod3) for (int o = 0; o < 2; ++o) { dst.fmRaw[o] = uint8_t(raw[DFm1 + o]); dst.fm[o] = t.fmIdx[raw[DFm1 + o]]; dst.ring[o] = t.ringMix[raw[DRing1 + o]]; }
-            for (int o = 0; o < 3; ++o) dst.rawOsc[o] = raw[o < 2 ? DOscLevel1 + o : DOscLevel3];
-            dst.rawCut[0] = raw[DCutoff]; dst.rawCut[1] = raw[DCutoff2]; dst.rawRes[0] = raw[DReso]; dst.rawRes[1] = raw[DReso2];
-            dst.rawRing[0] = raw[DRing1]; dst.rawRing[1] = raw[DRing2]; dst.rawNoise = raw[DNoise]; dst.rawNoiseTone = raw[DNoiseTone];
+            if (s.partLfo.slots) {
+                for (int o = 0; o < 3; ++o) dst.rawOsc[o] = raw[o < 2 ? DOscLevel1 + o : DOscLevel3];
+                dst.rawCut[0] = raw[DCutoff]; dst.rawCut[1] = raw[DCutoff2]; dst.rawRes[0] = raw[DReso]; dst.rawRes[1] = raw[DReso2];
+                dst.rawRing[0] = raw[DRing1]; dst.rawRing[1] = raw[DRing2]; dst.rawNoise = raw[DNoise]; dst.rawNoiseTone = raw[DNoiseTone];
+            }
             if (s.plan.noise && (raw[DNoise] != s.stored[DNoise] || raw[DNoiseTone] != s.stored[DNoiseTone])) {
                 dst.noiseAmp = t.noiseLevel[raw[DNoise]] * s.noiseGain; dst.noiseLow = t.noiseLow[raw[DNoiseTone]]; dst.noiseHigh = t.noiseHigh[raw[DNoiseTone]];
                 dst.noiseC = lane0(omexp(splat(float(6.283185307179586 / sr_) * t.noiseCorner[raw[DNoiseTone]])));
@@ -1600,8 +1658,10 @@ void Core::renderSlice_(float* const* L, float* const* R, uint32_t frames, uint3
                     const float r = t.lfoHz[u] * float(1 / sr_); dst.lfoRate[k] = r < kLfoMaxRate ? r : kLfoMaxRate;
                 }
             }
-            dst.rawAmpA = uint8_t(raw[DAmpAttack]); dst.rawAmpD = uint8_t(raw[DAmpDecay]); dst.rawAmpR = uint8_t(raw[DAmpRelease]);
-            dst.rawFegA = uint8_t(raw[DFegAttack]); dst.rawFegD = uint8_t(raw[DFegDecay]); dst.rawFegR = uint8_t(raw[DFegRelease]);
+            if (dst.timeVel) {
+                dst.rawAmpA = uint8_t(raw[DAmpAttack]); dst.rawAmpD = uint8_t(raw[DAmpDecay]); dst.rawAmpR = uint8_t(raw[DAmpRelease]);
+                dst.rawFegA = uint8_t(raw[DFegAttack]); dst.rawFegD = uint8_t(raw[DFegDecay]); dst.rawFegR = uint8_t(raw[DFegRelease]);
+            }
             const float k = -s.invSrLn2;
             auto tau = [&](int kind, int d, float stored) { return raw[d] == s.stored[d] ? stored : k * t.invTau[kind][raw[d]]; };
             rla = tau(TAttack, DAmpAttack, rla); rld = tau(TAmpDecay, DAmpDecay, rld);
@@ -1674,41 +1734,7 @@ void Core::renderSlice_(float* const* L, float* const* R, uint32_t frames, uint3
                     c.pk[0] = stepCoef(e.la * fn); c.pk[1] = stepCoef(e.ld * fn); c.pk[2] = stepCoef(e.lr * fn); c.pk[3] = stepCoef(e.lrLow * fn);
                 }
             }
-            if (s.partLfo.slots) {
-                const LawTables& t = lawTables();
-                const float w = partLfoEval(s.partLfo, plfoPhase_[si], plfoTime_[si], si * 2654435761u + 1u);
-                plfoPhase_[si] += double(s.partLfo.rate) * double(n);
-                plfoTime_[si] += float(n) * float(1.0 / sr_);
-                auto clampI = [](int x, int lo, int hi) { return x < lo ? lo : x > hi ? hi : x; };
-                for (int j = 0; j < s.partLfo.slots; ++j) {
-                    const Sound::PartLfoSlot& sl = s.partLfo.slot[j];
-                    const float d = float(sl.depth) * w;
-                    switch (sl.dest) {
-                    case 79: {  // Pan (+1 pans right: positive panBox attenuates left)
-                        const int st = clampI(int(partLfoPanSteps(sl.depth) * w + (w >= 0 ? 0.5f : -0.5f)), -64, 64);
-                        c.panBox = st; c.balL = c.balR = 1.f;
-                        if (st) { const int a = st < 0 ? -st : st; (st > 0 ? c.balL : c.balR) = t.panFar[a]; }
-                        break;
-                    }
-                    case 80: {  // LFO Speed (Common)
-                        const int dl = int(d * (415.f / 128.f));
-                        for (int k = 0; k < 5; ++k) {
-                            const int u = clampI(int(c.rawLfoSpd[k]) + dl, 0, 415);
-                            const float r = t.lfoHz[u] * float(1.0 / sr_); c.lfoRate[k] = r < kLfoMaxRate ? r : kLfoMaxRate;
-                        }
-                        break;
-                    }
-                    case 81: for (int o = 0; o < 2; ++o) if (sl.oscRatio[o] > 0.f) { const int u = clampI(int(c.fmRaw[o]) + int(d * 2.f * sl.oscRatio[o]), 0, 255); c.fm[o] = t.fmIdx[u]; } break;
-                    case 82: for (int o = 0; o < 2; ++o) if (sl.oscRatio[o] > 0.f) { const int u = clampI(int(c.rawRing[o]) + int(d * 2.f * sl.oscRatio[o]), 0, 255); c.ring[o] = t.ringMix[u]; } break;
-                    case 83: for (int o = 0; o < 3; ++o) if (s.plan.osc[o] != Wave::Off && sl.oscRatio[o] > 0.f) { const int u = clampI(int(c.rawOsc[o]) + int(d * 4.f * sl.oscRatio[o]), 0, 511); c.osc[o] = t.oscLevel[u]; } break;
-                    case 84: { const int u = clampI(int(c.rawNoiseTone) + int(d), 0, 127); c.noiseLow = t.noiseLow[u]; c.noiseHigh = t.noiseHigh[u]; c.noiseC = lane0(omexp(splat(float(6.283185307179586 / sr_) * t.noiseCorner[u]))); break; }
-                    case 85: { const int u = clampI(int(c.rawNoise) + int(d * 4.f), 0, 511); c.noiseAmp = t.noiseLevel[u] * s.noiseGain; break; }
-                    case 87: for (int f = 0; f < 2; ++f) if (s.flt[f].type && sl.fltRatio[f] > 0.f) { const int u = clampI(int(c.rawCut[f]) + int(d * 8.f * sl.fltRatio[f]), 0, 1023); c.cut[f] = t.cutSemi[u]; } break;
-                    case 88: for (int f = 0; f < 2; ++f) if (s.flt[f].type && sl.fltRatio[f] > 0.f) { c.res[f] = float(clampI(int(c.rawRes[f]) + int(d * 2.f * sl.fltRatio[f]), 0, 255)); } break;
-                    default: break;
-                    }
-                }
-            }
+            if (VC_UNLIKELY(s.partLfo.slots)) applyPartLfo(s, c, plfoPhase_[si], plfoTime_[si], si, n, sr_);
             vf accL[kSub], accR[kSub];
             for (int k = 0; k < n; ++k) accL[k] = accR[k] = splat(0.f);
             if (!splitKey[si]) {
