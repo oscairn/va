@@ -130,6 +130,36 @@ Tables a voice reads: two adjacent levels of each oscillator's set (16 KB an osc
 default. One lane at a time is now cheaper than two interleaved in layout 0 (88,569 against 94,633 a block;
 layout 2: 81,913 against 82,889): the interleaved filter loop of two lanes no longer pays in instructions.
 
+## Cortex-A53 cache gate and hot-path trims (#17)
+
+On the device (Cortex-A53: 32 KB 2-way L1I, 32 KB 4-way L1D, 512 KB shared L2), instruction count (`Ir`) alone missed two
+effects that showed up on multi-sound performances:
+
+1. **0.11.4 -> 0.11.6**: `Ir` rose ~1 % (`held8` 89,801 -> 90,702, `hosted-held8-s5` 225,739 -> 228,741), while `controlBody`
+   replaced three NEON loads (`UDET`/`UGL`/`UGR`) with an unconditional scalar `UC` gather loop and three 128-bit stack loads
+   (store-forwarding stalls on Cortex-A53 even when `unison == 1`), `sizeof(Sound)` grew from 1,872 to 3,400 bytes (cold
+   note-on tables inserted between hot render fields), and multi-sound `I1mr` nearly tripled (167 -> 492 on `hosted-held8-s5`).
+2. **0.11.6 -> 0.15.x**: `core.o` text grew to 636 KB (2.4x), `renderSlice_` reached 25 KB (inlined `applyRaw`, `splitKey`,
+   and `quietEnds`), `modelIn`/`modelOut` were inlined into all 112 `Plan::run` kernels, and `filterRun<2>` overflowed the 32
+   NEON registers after adding `kz`/`dkz`/`hpz` (spilling inside the 16-sample loop: `Dw` +28 %, `I1mr` 12x).
+
+`cg.sh check` now also runs callgrind with `--cache-sim=yes --I1=32768,2,64 --D1=32768,4,64 --LL=524288,16,64` on
+`hosted-held8` and `hosted-held8-s5` (`CACHE GATE`: `hosted-held8` `I1mr <= 400`, `D1mr <= 2400`; `hosted-held8-s5`
+`I1mr <= 1000`, `D1mr <= 4000`).
+
+What was trimmed (bit-identical output): guard the `UC` unison gather and `bend` gather in `controlBody` on `s.unison > 1`
+and `c.hasBend`; run `filterStage<2>` via two `filterStage<1>` calls (eliminating NEON spills and 15 KB of duplicate code);
+track `Pool::modelFlags` and outline `modelInSlow`/`modelOutSlow`; outline `applyBoxRaw`, `renderSplitKey`, `quietEnds`,
+`controlSatVel`, and `controlPanMod`; move cold note-on tables to the end of `Sound`; skip the HPF24 resonance-fade gather
+when `c.res[f] <= 16` (`velRes <= 0`).
+
+| case (aarch64, Cortex-A53 cache sim) | 0.11.4 | 0.11.6 | before | after |
+|---|---|---|---|---|
+| `held8` Ir / Dw / I1mr | 89,801 / 6,938 / 77 | 90,702 / 7,047 / 66 | 98,014 / 9,033 / 787 | **89,832 / 5,736 / 114** |
+| `hosted-held8` Ir / I1mr / D1mr | 91,892 / 150 / 1,778 | 92,807 / 118 / 1,776 | 100,190 / 885 / 2,002 | **92,009 / 143 / 1,825** |
+| `hosted-held8-s5` Ir / I1mr / D1mr | 225,739 / 167 / 2,979 | 228,741 / 492 / 2,918 | 248,223 / 2,151 / 3,525 | **242,038 / 608 / 3,290** |
+| `core.cpp` text | 261,964 B | 264,892 B | 635,987 B | **523,576 B** |
+
 ## Instructions per block (aarch64, NEON, two lanes interleaved)
 
 **Self sync** (after 0.11.8; va-units-2026-12-14; the same container measured origin/main alongside): rest 211, 1 held 45,167 (main
