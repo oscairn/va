@@ -130,22 +130,13 @@ struct Sound {
     // depth factor x 128, resonance steps at each velocity 0..127). The cutoff, EG depth and resonance are box destinations.
     struct Filter { uint8_t type = 0; float cut = 0, feg = 0, res = 0, keyFollow = 0; };
     Filter flt[2];
-    int16_t velCut[2][128] = {};
-    float velAmp[128] = {};  // the amplitude's gain at each velocity (laws.cpp ampVelocityLaw)
-    float velOsc[3][128] = {};  // each oscillator's output level velocity gain (same law as ampVelocityLaw)
     bool hasOscVel = false;  // true if any oscillator has non-neutral out level velocity sensitivity
     uint8_t oscReset = 0;    // OSCReset: bit 0 resets oscillator phase to 0 on note-on; bit 1 (Tune) clears driftMean
-    float keyAmp[128] = {};  // and at each key, uncapped (ampKeyLaw; velAmp * keyAmp capped at ampHeadroom)
     float ampHeadroom = 1;   // headroom from AmplitudeLevel to 511 (linear gain ceiling for velocity + key follow)
-    int8_t velRes[2][128] = {};
-    int8_t velSat[2][128] = {};  // saturator drive delta (raw steps, trunc(sens * 80 * ve / 32768))
     bool hasSatVel = false;      // true if either active filter has non-neutral saturator drive velocity sensitivity
-    int16_t velFm[2][128] = {};  // FM level delta (raw steps, round(sens * ve / 128))
     bool hasFmVel = false;       // true if osc 1 or 2 has non-neutral FM level velocity sensitivity
-    int8_t velAmpTime[128] = {}, velFegTime[128] = {}, velPegTime[128] = {};  // EG time delta (raw steps, -round(sens * ve / 256))
     bool hasAmpTimeVel = false, hasFegTimeVel = false, hasPegTimeVel = false;
     uint8_t rawPegA = 0, rawPegD = 255, rawPegR = 0;  // stored pitch EG raw times (for velocity time scaling)
-    uint8_t velFeg[2][128] = {};  // the EG depth factor x 128
     float rateRatio = 1;    // 44100 / the prepared rate: the filters' poles are the reference's at 44.1 kHz (1: no mapping)
     int16_t cutOffset = 0;  // the part's cutoff offset in raw steps (a destination value set from outside gets it too)
     float fegOffSteps = 0;  // the part's FEG Depth offset in depth steps (added before the depth's stop, also under the boxes)
@@ -156,10 +147,6 @@ struct Sound {
     Box box[16] = {};
     Target target[32] = {};
     uint8_t boxes = 0, targets = 0;
-    // Key controller sets 1-4 (driven by per-key polyphonic aftertouch, 0xAn; same curve/ratio/polarity law as boxes).
-    struct KeyBox { uint8_t curve; float ratio, off; };
-    KeyBox kbox[4] = {};
-    Target ktarget[16] = {};
     uint8_t kboxes = 0, ktargets = 0;
     int16_t stored[kDests] = {};  // each destination's raw value before the boxes
     float knob[8] = {};      // the patch's own knob values, 0..1
@@ -168,7 +155,6 @@ struct Sound {
     // Ageing (0-200, default 100; laws.cpp releaseAgeRates): per-voice release-time spread across the 16 voice slots.
     uint8_t ageing = 100;
     bool ampAge = false, fegAge = false;
-    float ampRelAge[16] = {}, fegRelAge[16] = {};
     float pitchEg[3] = {};   // semitones at Pitch EG level 1, per oscillator
     Lfo lfo[3];              // pitch, filter cutoff, amplitude
     Lfo oscLfo[2];           // oscillators 1-2's own LFOs (the pulse width's)
@@ -198,8 +184,6 @@ struct Sound {
     // drift; copy c is detuned by uniMul[c] semitones a step of the detune and weighed by uniGain[spread][0 left, 1 right][c] (its level and
     // its place in the spread). The detune and the spread are box destinations: a voice keeps its copy's number (UC).
     uint8_t unison = 1;
-    float uniMul[4] = {};
-    float uniGain[16][2][4];
     // Self sync (laws.cpp syncLaws; plan.sync[n]): the slave runs at 2^(S / 48) times the oscillator's frequency and restarts at each of
     // its periods, windowed by the master's phase (core.cpp); S = (the sync pitch + (EG depth - 256) x the oscillator's EG + (LFO depth -
     // 256) / 2 x its LFO, within 0-192) x the key scale (1 up to the oscillator's frequency syncF0, falling by 1 / 4 an octave above it);
@@ -219,6 +203,9 @@ struct Sound {
     uint32_t delayFrames = 0;
     bool delaySync = false;
     uint8_t delayNote = 14;
+    uint8_t oscModVelMask = 0;   // bit 0: pitchEg, 1: sync, 2: shaper, 3: pw, 4: ring
+    uint8_t wave[3] = {};        // each oscillator's base wave (0-4)
+    int16_t partEgOff[6] = {};   // part AEG/FEG time offsets (ampA, ampD, ampR, fegA, fegD, fegR)
     // Part LFO (measured 2026-12-17): one oscillator per sound with up to 3 destination slots (79-88, except 86).
     struct PartLfoSlot { uint8_t dest; uint8_t depth; float oscRatio[3]; float fltRatio[2]; };
     struct PartLfo {
@@ -229,10 +216,23 @@ struct Sound {
         int8_t step[16] = {};
         PartLfoSlot slot[3] = {};
     } partLfo;
-    // Cold fields (kept at end so hot Sound offsets stay compact):
-    uint8_t oscModVelMask = 0;   // bit 0: pitchEg, 1: sync, 2: shaper, 3: pw, 4: ring
-    uint8_t wave[3] = {};        // each oscillator's base wave (0-4)
-    int16_t partEgOff[6] = {};   // part AEG/FEG time offsets (ampA, ampD, ampR, fegA, fegD, fegR)
+    // Cold fields (kept at end so hot render/controlBody Sound offsets stay compact in L1D):
+    float uniMul[4] = {};
+    float uniGain[16][2][4];
+    float ampRelAge[16] = {}, fegRelAge[16] = {};
+    // Key controller sets 1-4 (driven by per-key polyphonic aftertouch, 0xAn; same curve/ratio/polarity law as boxes).
+    struct KeyBox { uint8_t curve; float ratio, off; };
+    KeyBox kbox[4] = {};
+    Target ktarget[16] = {};
+    int16_t velCut[2][128] = {};
+    float velAmp[128] = {};  // the amplitude's gain at each velocity (laws.cpp ampVelocityLaw)
+    float velOsc[3][128] = {};  // each oscillator's output level velocity gain (same law as ampVelocityLaw)
+    float keyAmp[128] = {};  // and at each key, uncapped (ampKeyLaw; velAmp * keyAmp capped at ampHeadroom)
+    int8_t velRes[2][128] = {};
+    int8_t velSat[2][128] = {};  // saturator drive delta (raw steps, trunc(sens * 80 * ve / 32768))
+    int16_t velFm[2][128] = {};  // FM level delta (raw steps, round(sens * ve / 128))
+    int8_t velAmpTime[128] = {}, velFegTime[128] = {}, velPegTime[128] = {};  // EG time delta (raw steps, -round(sens * ve / 256))
+    uint8_t velFeg[2][128] = {};  // the EG depth factor x 128
     uint8_t velPeg[3][128] = {};
     int16_t velSync[3][128] = {}, velShaper[3][128] = {}, velRing[2][128] = {};
     int8_t velPw[3][128] = {};
@@ -290,6 +290,7 @@ struct Pool {
     uint32_t rng[kMaxVoices];    // each voice's random source (drift knots)
     alignas(16) uint32_t nrng[kMaxVoices];  // and its noise generator's (xorshift, never 0)
     uint32_t n = 0;              // voices 0..n-1 are live
+    uint8_t modelFlags = 0;      // bit 0: any voice has MHPK != 0; bit 1: any voice has MINV != 0
 };
 
 }  // namespace vcore

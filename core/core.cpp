@@ -21,7 +21,7 @@ struct Ctl {  // one sound's constants for one control step of n frames
     float cut[2], feg[2], res[2];             // each filter's cutoff, EG move at level 1 (semitones) and resonance, with the boxes now
     float lfoPitch[3], osc[3];                // pitch LFO depth (semitones), oscillator out level (linear)
     float freq[3], pwRaw[3], pwDepth[2], lfoCut[2];  // the boxes' frequency offsets (semitones), pulse widths & LFO depths (raw), filter LFO depths (semitones)
-    float level, satF1, satF2, satCa; bool sat, oscVel, satVel, fmVel; uint8_t timeVel, satDrive[2], fmRaw[2], rawAmpA, rawAmpD, rawAmpR, rawFegA, rawFegD, rawFegR;  // live level, saturator scales, velocity-sensitivity flags & base raw times
+    float level, satF1, satF2, satCa; bool sat, oscVel, satVel, fmVel, hasBend; uint8_t timeVel, satDrive[2], fmRaw[2], rawAmpA, rawAmpD, rawAmpR, rawFegA, rawFegD, rawFegR;  // live level, saturator scales, velocity-sensitivity flags & base raw times
     float lfoRate[5];                         // the pitch, filter, amplitude and oscillators 1-2's LFO speeds (cycles a frame)
     float lfoAmp;                             // the amplitude LFO's depth (Sound::lfoAmp)
     float balL, balR;                         // the pan box's balance (1 at the center)
@@ -450,6 +450,13 @@ VC_INLINE void filterSwitch(int type, const Lane* l, int S, int n, vf (*buf)[kSu
 }
 template <int N>
 VC_NOINLINE void filterStage(int type, const Lane* l, int S, int n, vf (*buf)[kSub]) { filterSwitch<N>(type, l, S, n, buf); }
+// Two interleaved lanes overflow the 32 NEON registers in filterRun<2> (spilling inside the 16-sample loop and doubling
+// filterStage's code size); running one lane at a time keeps all state in registers and reuses filterStage<1>.
+template <>
+VC_INLINE void filterStage<2>(int type, const Lane* l, int S, int n, vf (*buf)[kSub]) {
+    filterStage<1>(type, l, S, n, buf);
+    filterStage<1>(type, l + 1, S, n, buf + 1);
+}
 
 // asin(x), 0 <= x <= 1: its series under 0.5 (relative 1e-4 there), pi/2 - acos above. Control rate.
 VC_INLINE vf asinv(vf x) {
@@ -581,7 +588,7 @@ VC_INLINE vf filterControlBody(const Lane& l, const Sound& s, const Ctl& c, int 
         const vf u = vmax(vmin(semi, splat(float(kHpN - 2))), splat(0.f)), ui = vfloor(u);
         vf h0, h1; gather2(t.hpGain[type - 5], ui, h0, h1);
         g = g * fma(u - ui, h1 - h0, h0);
-        if (k.a == SHigh) {  // resonant HPF section A fades its cutoff-dependent attenuation from hpGain[2] (r<=16) to 1 (r>=112)
+        if (k.a == SHigh && c.res[f] > 16.f) {  // resonant HPF section A fades its cutoff-dependent attenuation from hpGain[2] (r<=16) to 1 (r>=112); velRes <= 0 so r <= c.res[f]
             const vf ri = vmin(vfloor(r), splat(254.f));
             vf w0, w1, g0, g1; gather2(t.hpResW, ri, w0, w1); gather2(t.hpGain[2], ui, g0, g1);
             const vf w = fma(r - ri, w1 - w0, w0), g12 = fma(u - ui, g1 - g0, g0);
@@ -634,6 +641,41 @@ VC_NOINLINE void envStepTimeVel(const Lane& l, const Sound& s, const Ctl& c, int
     }
     envStepVV(l, LV, ST, END, LOW, load(ka), load(kd), load(kr), load(krl), e.sustain);
 }
+VC_NOINLINE vf controlSatVel(const Lane& l, const Sound& s, const Ctl& c, vf fg1, vf fg) {
+    const LawTables& t = lawTables();
+    alignas(16) float sv1[W], sv2[W], sg[W];
+    for (int i = 0; i < W; ++i) {
+        int d1 = s.flt[0].type ? int(c.satDrive[0]) + int(l.p->f[VSAT1][l.o + i]) : 0;
+        int d2 = s.flt[1].type ? int(c.satDrive[1]) + int(l.p->f[VSAT2][l.o + i]) : 0;
+        d1 = d1 < 0 ? 0 : d1 >= kSatFiltDrives ? kSatFiltDrives - 1 : d1;
+        d2 = d2 < 0 ? 0 : d2 >= kSatFiltDrives ? kSatFiltDrives - 1 : d2;
+        const float g1 = d1 > 0 ? t.satFiltGain[d1] : 1.f;
+        const float g2 = d2 > 0 ? t.satFiltGain[d2] : 1.f;
+        sv1[i] = d1 > 0 ? t.satFiltIn[d1] : 0.f;
+        sv2[i] = d2 > 0 ? t.satFiltIn[d2] * g1 * s.f1OutGain : 0.f;
+        sg[i] = g1 * g2;
+    }
+    const vf vsg = load(sg);
+    l.set(SAT1, load(sv1) * fg1);
+    l.set(SAT2, load(sv2) * fg);
+    if (c.satCa != 0.f) l.set(SATC, splat(s.satAmpIn) * vsg * l(AENV) * fg);
+    return splat(s.levelBase * s.satAmpGain) * vsg;
+}
+VC_NOINLINE void controlPanMod(const Lane& l, const Sound& s, const Ctl& c, vf g, const float* ul, const float* ur, vf rn) {
+    alignas(16) float bl[W], br[W];
+    const float* pf = c.panFar;
+    for (int i = 0; i < W; ++i) {
+        int st = int(l.p->f[PANM][l.o + i]) + c.panBox;
+        st = st < -64 ? -64 : st > 64 ? 64 : st;
+        const int a = st < 0 ? -st : st;
+        bl[i] = st > 0 ? pf[a] : 1.f;
+        br[i] = st < 0 ? pf[a] : 1.f;
+    }
+    vf gl = g * splat(s.panL) * load(bl), gr = g * splat(s.panR) * load(br);
+    if (VC_UNLIKELY(s.unison > 1)) { gl = gl * load(ul); gr = gr * load(ur); }
+    l.ramp(GL, DGL, gl, vm{}, rn);
+    l.ramp(GR, DGR, gr, vm{}, rn);
+}
 template <bool LP, bool HP, bool O3, bool Hot, bool Sy = false>  // Sy: the sync kernels' (the others compile without the sync terms)
 VC_INLINE void controlBody(const Lane& l, const Sound& s, const Ctl& c) {
     const vm fresh = splat(0.5f) < l(FRESH);
@@ -658,12 +700,19 @@ VC_INLINE void controlBody(const Lane& l, const Sound& s, const Ctl& c) {
             envStep(l, FENV, FSTG, FEND, FLOW, c.fa, c.fd, c.fr, c.frl, s.feg.sustain);
         }
     }
-    // pitch: key (with the sound's offsets) + drift + the channel's bend
-    alignas(16) float bend[W];
-    for (int i = 0; i < W; ++i) bend[i] = c.bend[l.p->channel[l.o + i] & 15];
-    alignas(16) float udet[W], ul[W], ur[W];  // each voice's unison copy: its detune and its place in the spread (one voice: 0, 1, 1)
-    for (int i = 0; i < W; ++i) { const int u = int(l.p->f[UC][l.o + i]) & 3; udet[i] = c.uniDet[u]; ul[i] = c.uniL[u]; ur[i] = c.uniR[u]; }
-    vf semis = l(KEY) + load(bend) + load(udet);
+    // pitch: key (with the sound's offsets) + drift + the channel's bend + unison copy detune
+    vf semis = l(KEY);
+    if (VC_UNLIKELY(c.hasBend)) {
+        alignas(16) float bend[W];
+        for (int i = 0; i < W; ++i) bend[i] = c.bend[l.p->channel[l.o + i] & 15];
+        semis = semis + load(bend);
+    }
+    alignas(16) float ul[W], ur[W];  // each voice's unison copy: its place in the spread (unused when unison == 1)
+    if (VC_UNLIKELY(s.unison > 1)) {
+        alignas(16) float udet[W];
+        for (int i = 0; i < W; ++i) { const int u = int(l.p->f[UC][l.o + i]) & 3; udet[i] = c.uniDet[u]; ul[i] = c.uniL[u]; ur[i] = c.uniR[u]; }
+        semis = semis + load(udet);
+    }
     if (s.porta) {  // the glide's offset toward 0, linearly
         const vf rate = s.portaTimeMode & 1 ? l(GRATE) : splat(c.portaRate);  // a box on the time moves a glide under way (va-round7 A2)
         const vf g = l(GOFF), a = vmax(vabs(g) - rate * splat(float(c.n)), splat(0.f));
@@ -813,25 +862,8 @@ VC_INLINE void controlBody(const Lane& l, const Sound& s, const Ctl& c) {
     vf fade = vmax(l(FADE) - l(DFADE) * splat(float(c.n)), splat(0.f));
     l.set(FADE, fade);
     vf lvl = splat(c.level);
-    if (c.satVel) {
-        const LawTables& t = lawTables();
-        alignas(16) float sv1[W], sv2[W], sg[W];
-        for (int i = 0; i < W; ++i) {
-            int d1 = s.flt[0].type ? int(c.satDrive[0]) + int(l.p->f[VSAT1][l.o + i]) : 0;
-            int d2 = s.flt[1].type ? int(c.satDrive[1]) + int(l.p->f[VSAT2][l.o + i]) : 0;
-            d1 = d1 < 0 ? 0 : d1 >= kSatFiltDrives ? kSatFiltDrives - 1 : d1;
-            d2 = d2 < 0 ? 0 : d2 >= kSatFiltDrives ? kSatFiltDrives - 1 : d2;
-            float g1 = d1 > 0 ? t.satFiltGain[d1] : 1.f;
-            float g2 = d2 > 0 ? t.satFiltGain[d2] : 1.f;
-            sv1[i] = d1 > 0 ? t.satFiltIn[d1] : 0.f;
-            sv2[i] = d2 > 0 ? t.satFiltIn[d2] * g1 * s.f1OutGain : 0.f;
-            sg[i] = g1 * g2;
-        }
-        const vf vsg = load(sg);
-        lvl = splat(s.levelBase * s.satAmpGain) * vsg;
-        l.set(SAT1, load(sv1) * fg1);
-        l.set(SAT2, load(sv2) * fg);
-        if (c.satCa != 0.f) l.set(SATC, splat(s.satAmpIn) * vsg * l(AENV) * fg);
+    if (VC_UNLIKELY(c.satVel)) {
+        lvl = controlSatVel(l, s, c, fg1, fg);
     } else if (c.sat) {  // saturator input scales on the buffer (filters' gain and amplitude EG come later)
         if (c.satF1 != 0.f) l.set(SAT1, splat(c.satF1) * fg1);
         if (c.satF2 != 0.f) l.set(SAT2, splat(c.satF2) * fg);
@@ -839,21 +871,14 @@ VC_INLINE void controlBody(const Lane& l, const Sound& s, const Ctl& c) {
     }
     vf g = l(AENV) * l(VOL) * l(VELG) * fade * lvl * splat(s.gain) * fg;
     if (s.plan.lfo[2]) g = g * exp2v(lamp);
-    if (s.panMod) {
-        alignas(16) float bl[W], br[W];
-        const float* pf = c.panFar;
-        for (int i = 0; i < W; ++i) {
-            int st = int(l.p->f[PANM][l.o + i]) + c.panBox;
-            st = st < -64 ? -64 : st > 64 ? 64 : st;
-            const int a = st < 0 ? -st : st;
-            bl[i] = st > 0 ? pf[a] : 1.f;
-            br[i] = st < 0 ? pf[a] : 1.f;
-        }
-        l.ramp(GL, DGL, g * splat(s.panL) * load(bl) * load(ul), vm{}, rn);
-        l.ramp(GR, DGR, g * splat(s.panR) * load(br) * load(ur), vm{}, rn);
-    } else {
-        l.ramp(GL, DGL, g * splat(s.panL * c.balL) * load(ul), vm{}, rn);  // a unison copy's level and place in the spread (1: one voice)
+    if (VC_UNLIKELY(s.panMod)) {
+        controlPanMod(l, s, c, g, ul, ur, rn);
+    } else if (VC_UNLIKELY(s.unison > 1)) {
+        l.ramp(GL, DGL, g * splat(s.panL * c.balL) * load(ul), vm{}, rn);  // a unison copy's level and place in the spread
         l.ramp(GR, DGR, g * splat(s.panR * c.balR) * load(ur), vm{}, rn);
+    } else {
+        l.ramp(GL, DGL, g * splat(s.panL * c.balL), vm{}, rn);
+        l.ramp(GR, DGR, g * splat(s.panR * c.balR), vm{}, rn);
     }
     l.set(FRESH, splat(0.f));
 }
@@ -926,18 +951,22 @@ VC_INLINE void filterHot(int type, const Lane* l, int S, int n, vf (*buf)[kSub])
     else filterStage<N>(type, l, S, n, buf);
 }
 // The models (docs/models.md). A voice latches its model's oscillator high-pass coefficient (MHPK, 0 when off) and output
-// polarity inversion (MINV, 0 or 1) at note-on. Per lane, once a step: a lane of Neutral voices only tests four floats and leaves buf as it is.
-VC_INLINE bool anyModelHp(const Lane& l) { for (int i = 0; i < W; ++i) if (l.p->f[MHPK][l.o + i] != 0.f) return true; return false; }
-VC_INLINE void modelIn(const Lane& l, int n, vf* buf) {
-    if (!anyModelHp(l)) return;
+// polarity inversion (MINV, 0 or 1) at note-on. Pool::modelFlags tracks whether any live voice has a non-zero MHPK (bit 0)
+// or MINV (bit 1), so Neutral pools skip both calls and never touch MHPK/MINV in L1D; the slow bodies stay out-of-line so
+// they are not duplicated into every Plan::run instantiation.
+VC_NOINLINE void modelInSlow(const Lane& l, int n, vf* buf) {
+    bool any = false;
+    for (int i = 0; i < W; ++i) if (l.p->f[MHPK][l.o + i] != 0.f) { any = true; break; }
+    if (!any) return;
     const vf k = l(MHPK);
     vf lp = l(HPL);
     for (int j = 0; j < n; ++j) { lp = fma(k, buf[j] - lp, lp); buf[j] = buf[j] - lp; }
     l.set(HPL, lp);
 }
-VC_INLINE bool anyModelInv(const Lane& l) { for (int i = 0; i < W; ++i) if (l.p->f[MINV][l.o + i] != 0.f) return true; return false; }
-VC_INLINE void modelOut(const Lane& l, int n, vf* buf) {
-    if (!anyModelInv(l)) return;
+VC_NOINLINE void modelOutSlow(const Lane& l, int n, vf* buf) {
+    bool any = false;
+    for (int i = 0; i < W; ++i) if (l.p->f[MINV][l.o + i] != 0.f) { any = true; break; }
+    if (!any) return;
     const vf sg = splat(1.f) - splat(2.f) * l(MINV);
     for (int j = 0; j < n; ++j) buf[j] = buf[j] * sg;
 }
@@ -959,10 +988,11 @@ struct Plan {
             if (c.sat && (c.satF1 != 0.f || c.satVel)) for (int m = 0; m < N; ++m) saturateFilt(l[m], SAT1, SDC, s.satK, c.n, buf[m]);
         }
         if constexpr (HP) { if constexpr (kHot) filterHot<N, 5>(s.flt[1].type, l, H1, c.n, buf); else filterStage<N>(s.flt[1].type, l, H1, c.n, buf); }
-        if constexpr (!X) for (int m = 0; m < N; ++m) modelIn(l[m], c.n, buf[m]);
+        if constexpr (!X) if (VC_UNLIKELY(p.modelFlags & 1)) for (int m = 0; m < N; ++m) modelInSlow(l[m], c.n, buf[m]);
         if constexpr (X) if (s.plan.noise && s.noiseSel) for (int m = 0; m < N; ++m) noiseRun(l[m], c, c.n, buf[m]);  // to the amplifier
         if (c.sat) for (int m = 0; m < N; ++m) saturate(l[m], c, s.satK, c.n, buf[m]);
-        for (int m = 0; m < N; ++m) { modelOut(l[m], c.n, buf[m]); amp(l[m], buf[m], c.n, aL, aR); }
+        if (VC_UNLIKELY(p.modelFlags & 2)) for (int m = 0; m < N; ++m) modelOutSlow(l[m], c.n, buf[m]);
+        for (int m = 0; m < N; ++m) amp(l[m], buf[m], c.n, aL, aR);
     }
     static void run(Pool& p, const Sound& s, const Ctl& c, vf* aL, vf* aR, int interleave) {
         const int lanes_ = int(p.n + W - 1) / W;
@@ -1003,7 +1033,7 @@ struct FtzScope {  // flush denormals to zero while rendering (speed only: no re
 // host may take them there) and the filters' resonant peaks at the highest cutoff the voice can still reach (its filter EG only
 // falls in the release). The note ends as a whole: the sum over its voices. Once per render call after a change, never per step.
 VC_INLINE float lane0(vf x) { alignas(16) float r[W]; store(r, x); return r[0]; }
-void quietEnds(Pool& p, const Sound& s, const Ctl& c) {
+VC_NOINLINE void quietEnds(Pool& p, const Sound& s, const Ctl& c) {
     if (s.kboxes || s.partLfo.slots) { for (uint32_t i = 0; i < p.n; ++i) p.f[QEND][i] = 0.f; return; }  // poly pressure or part LFO may raise cutoff/level during release
     const LawTables& t = lawTables();
     float osc = 0;  // the oscillators' loudest sum: a pulse is two table reads
@@ -1383,7 +1413,7 @@ void Core::noteOn_(uint32_t v, uint32_t si, int ch, int key, float vel) {
             p.voice[i] = uint8_t(v); p.channel[i] = uint8_t(ch & 15); p.midiKey[i] = uint8_t(kc); p.kpres[i] = 0.f;
             p.age[i] = kAgeRank[ageIdx_[si]++ & 15];
             p.f[KEY][i] = k; p.f[GOFF][i] = 0; p.f[PANM][i] = float(panSteps);
-            if (!(monoNow && s.porta && keyHeld)) { retrigger_(si, i); const float g = s.velAmp[vi] * s.keyAmp[kc]; p.f[VELG][i] = g < s.ampHeadroom ? g : s.ampHeadroom; for (int n = 0; n < 3; ++n) p.f[VO1 + n][i] = s.velOsc[n][vi]; for (int f = 0; f < 2; ++f) { p.f[VSAT1 + f][i] = float(s.velSat[f][vi]); p.f[VFM1 + f][i] = float(s.velFm[f][vi]); } p.f[VAMPT][i] = float(s.velAmpTime[vi]); p.f[VFEGT][i] = float(s.velFegTime[vi]); p.f[VPEGT][i] = float(s.velPegTime[vi]); if (VC_UNLIKELY(s.oscModVelMask)) { for (int n = 0; n < 3; ++n) { p.f[VPEG1 + n][i] = float(s.velPeg[n][vi]) * (1.f / 128); p.f[VSYNC1 + n][i] = float(s.velSync[n][vi]); p.f[VSH1 + n][i] = float(s.velShaper[n][vi]); p.f[VPW1 + n][i] = float(s.velPw[n][vi]); } for (int n = 0; n < 2; ++n) p.f[VRING1 + n][i] = float(s.velRing[n][vi]); } if (VC_UNLIKELY(s.plan.folder)) { p.f[VFOLD][i] = float(s.folder.vel[vi]); } p.f[MHPK][i] = s.modelHpK; p.f[MINV][i] = s.modelInvert; }  // legato only in mono with portamento, a key held (it keeps its level)
+            if (!(monoNow && s.porta && keyHeld)) { retrigger_(si, i); const float g = s.velAmp[vi] * s.keyAmp[kc]; p.f[VELG][i] = g < s.ampHeadroom ? g : s.ampHeadroom; for (int n = 0; n < 3; ++n) p.f[VO1 + n][i] = s.velOsc[n][vi]; for (int f = 0; f < 2; ++f) { p.f[VSAT1 + f][i] = float(s.velSat[f][vi]); p.f[VFM1 + f][i] = float(s.velFm[f][vi]); } p.f[VAMPT][i] = float(s.velAmpTime[vi]); p.f[VFEGT][i] = float(s.velFegTime[vi]); p.f[VPEGT][i] = float(s.velPegTime[vi]); if (VC_UNLIKELY(s.oscModVelMask)) { for (int n = 0; n < 3; ++n) { p.f[VPEG1 + n][i] = float(s.velPeg[n][vi]) * (1.f / 128); p.f[VSYNC1 + n][i] = float(s.velSync[n][vi]); p.f[VSH1 + n][i] = float(s.velShaper[n][vi]); p.f[VPW1 + n][i] = float(s.velPw[n][vi]); } for (int n = 0; n < 2; ++n) p.f[VRING1 + n][i] = float(s.velRing[n][vi]); } if (VC_UNLIKELY(s.plan.folder)) { p.f[VFOLD][i] = float(s.folder.vel[vi]); } p.f[MHPK][i] = s.modelHpK; p.f[MINV][i] = s.modelInvert; if (s.modelHpK != 0.f) p.modelFlags |= 1; if (s.modelInvert != 0.f) p.modelFlags |= 2; }  // legato only in mono with portamento, a key held (it keeps its level)
             if (s.porta && (s.portaFull || keyHeld)) glide_(si, i, from);
         }
         slot_[v] = {int8_t(si), uint8_t(take), false, 0, 0};
@@ -1402,6 +1432,8 @@ void Core::noteOn_(uint32_t v, uint32_t si, int ch, int key, float vel) {
             clearPos(p, i);
             p.f[MHPK][i] = s.modelHpK;
             p.f[MINV][i] = s.modelInvert;
+            if (s.modelHpK != 0.f) p.modelFlags |= 1;
+            if (s.modelInvert != 0.f) p.modelFlags |= 2;
             p.f[PANM][i] = float(panSteps);
             p.voice[i] = uint8_t(v); p.channel[i] = uint8_t(ch & 15); p.midiKey[i] = uint8_t(kc); p.kpres[i] = 0.f;
             p.age[i] = kAgeRank[ageIdx_[si]++ & 15];
@@ -1550,6 +1582,14 @@ void Core::free_(uint32_t si, uint32_t owner) {
         clearPos(p, last);
     }
     for (uint32_t i = 0; i < p.n; ++i) slot_[p.voice[i]].pos = uint8_t(i);
+    if (VC_UNLIKELY(p.modelFlags)) {
+        uint8_t mf = 0;
+        for (uint32_t i = 0; i < p.n; ++i) {
+            if (p.f[MHPK][i] != 0.f) mf |= 1;
+            if (p.f[MINV][i] != 0.f) mf |= 2;
+        }
+        p.modelFlags = mf;
+    }
 }
 
 void Core::kill(uint32_t v) {
@@ -1604,7 +1644,7 @@ void Core::setVoicePressure(uint32_t v, float x) {
 
 void Core::reset() {
     ++changes_;
-    for (uint32_t si = 0; si < kMaxSounds; ++si) { pool_[si].n = 0; for (uint32_t i = 0; i < kMaxVoices; ++i) clearPos(pool_[si], i); }
+    for (uint32_t si = 0; si < kMaxSounds; ++si) { pool_[si].n = 0; pool_[si].modelFlags = 0; for (uint32_t i = 0; i < kMaxVoices; ++i) clearPos(pool_[si], i); }
     for (auto& s : slot_) s = Slot{};
     for (auto& b : bend_) b = 0;
     for (uint32_t si = 0; si < kMaxSounds; ++si) { nheld_[si] = 0; lastVoice_[si] = -1; lastKey_[si] = 0; altPan_[si] = 1; plfoPhase_[si] = sound_[si].partLfo.phase0; plfoTime_[si] = 0.f; }
@@ -1669,6 +1709,142 @@ void Core::render(float* const* L, float* const* R, uint32_t frames, uint32_t on
     }
 }
 
+namespace {
+VC_NOINLINE void applyBoxRaw(const Sound& s, Ctl& dst, const int16_t* raw, double sr, bool updateEg,
+                             float& rla, float& rld, float& rlr, float& rlrl, float& rfla, float& rfld, float& rflr, float& rflrl) {
+    const LawTables& t = lawTables();
+    const bool sy = s.plan.sync[0] || s.plan.sync[1] || s.plan.sync[2];
+    const bool sh = s.plan.shaper[0] || s.plan.shaper[1] || s.plan.shaper[2];
+    auto egIdx = [](int r, int off) { const int x = r + off; return x < 0 ? 0 : x > 255 ? 255 : x; };
+    dst.lfoPitch[0] = t.pitchSemi[raw[DPitchDepth1]]; dst.lfoPitch[1] = t.pitchSemi[raw[DPitchDepth2]]; dst.lfoPitch[2] = t.pitchSemi[raw[DPitchDepth3]];
+    if (s.plan.osc[0] != Wave::Off) dst.osc[0] = t.oscLevel[raw[DOscLevel1]];
+    if (s.plan.osc[1] != Wave::Off) dst.osc[1] = t.oscLevel[raw[DOscLevel2]];
+    if (s.plan.osc[2] != Wave::Off) dst.osc[2] = t.oscLevel[raw[DOscLevel3]];
+    for (int f = 0; f < 2; ++f) {
+        const Dest dc = f ? DCutoff2 : DCutoff, dd = f ? DFegDepth2 : DFegDepth, dr = f ? DReso2 : DReso;
+        dst.cut[f] = t.cutSemi[raw[dc]];
+        const float steps = float(raw[dd]) + (f ? 0.f : s.fegOffSteps);  // the part's offset (filter 1), then the depth's stop (+-192)
+        dst.feg[f] = kFegSemisPerStep * (steps < -192.f ? -192.f : steps > 192.f ? 192.f : steps);
+        dst.res[f] = float(raw[dr]);
+    }
+    for (int n = 0; n < 3; ++n) dst.freq[n] = float(raw[DFreq1 + n] + raw[DPitch]) * 0.01f;  // each oscillator's offset and the part's pitch
+    dst.pwRaw[0] = float(raw[DPw1]); dst.pwRaw[1] = float(raw[DPw2]); dst.pwRaw[2] = float(raw[DPw3]);
+    dst.pwDepth[0] = float(raw[DPwLfo1] - 128); dst.pwDepth[1] = float(raw[DPwLfo2] - 128);
+    if (raw[DSat1] != s.stored[DSat1] || raw[DSat2] != s.stored[DSat2]) {
+        float g = 1.f, f1 = 0.f, f2 = 0.f;
+        for (int f = 0; f < 2; ++f) {
+            if (!s.flt[f].type) continue;
+            int d = raw[DSat1 + f];
+            if (d > kSatFiltDrives - 1) d = kSatFiltDrives - 1;
+            if (d > 0) { (f ? f2 : f1) = t.satFiltIn[d] * g * (f ? s.f1OutGain : 1.f); g *= t.satFiltGain[d]; }
+        }
+        dst.satDrive[0] = uint8_t(raw[DSat1]); dst.satDrive[1] = uint8_t(raw[DSat2]);
+        dst.satF1 = f1; dst.satF2 = f2; dst.satCa = s.satAmpIn * g;
+        dst.sat = dst.satF1 != 0.f || dst.satF2 != 0.f || dst.satCa != 0.f || s.hasSatVel;
+        dst.level = s.levelBase * g * s.satAmpGain;
+    }
+    if (raw[DLfoCutDepth] != s.stored[DLfoCutDepth]) dst.lfoCut[0] = float(raw[DLfoCutDepth] - 256) * s.lfoCutPerStep;
+    if (raw[DLfoCutDepth2] != s.stored[DLfoCutDepth2]) dst.lfoCut[1] = float(raw[DLfoCutDepth2] - 256) * s.lfoCutPerStep;
+    for (int o = 0; o < 3; ++o)
+        if (raw[DWave1 + o] != s.stored[DWave1 + o]) { const int w = raw[DWave1 + o]; dst.wave[o] = uint8_t(w); dst.tab[o] = waveTable(w, w != 2 || s.plan.osc[o] != Wave::Pulse); dst.stride[o] = w == 4 ? 0.f : float(kTabN + 1); }
+    if (raw[DAmpLfo] != s.stored[DAmpLfo]) dst.lfoAmp = t.lfoAmp[raw[DAmpLfo]];
+    if (sy) for (int o = 0; o < 3; ++o) { dst.sync[o] = raw[DSync1 + o]; dst.syncEg[o] = float(raw[DSyncEg1 + o] - 256) * s.syncEgStep; dst.syncLfo[o] = float(raw[DSyncLfo1 + o] - 256) * s.syncLfoStep; }
+    if (sh) for (int o = 0; o < 3; ++o) dst.shaper[o] = float(raw[DShaper1 + o]);
+    if (s.plan.mod3) for (int o = 0; o < 2; ++o) { dst.fmRaw[o] = uint8_t(raw[DFm1 + o]); dst.ringRaw[o] = uint8_t(raw[DRing1 + o]); dst.fm[o] = t.fmIdx[raw[DFm1 + o]]; dst.ring[o] = t.ringMix[raw[DRing1 + o]]; }
+    if (s.partLfo.slots) {
+        for (int o = 0; o < 3; ++o) dst.rawOsc[o] = raw[o < 2 ? DOscLevel1 + o : DOscLevel3];
+        dst.rawCut[0] = raw[DCutoff]; dst.rawCut[1] = raw[DCutoff2]; dst.rawRes[0] = raw[DReso]; dst.rawRes[1] = raw[DReso2];
+        dst.rawRing[0] = raw[DRing1]; dst.rawRing[1] = raw[DRing2]; dst.rawNoise = raw[DNoise]; dst.rawNoiseTone = raw[DNoiseTone];
+    }
+    if (s.plan.noise && (raw[DNoise] != s.stored[DNoise] || raw[DNoiseTone] != s.stored[DNoiseTone])) {
+        dst.noiseAmp = t.noiseLevel[raw[DNoise]] * s.noiseGain; dst.noiseLow = t.noiseLow[raw[DNoiseTone]]; dst.noiseHigh = t.noiseHigh[raw[DNoiseTone]];
+        dst.noiseC = lane0(omexp(splat(float(6.283185307179586 / sr) * t.noiseCorner[raw[DNoiseTone]])));
+    }
+    dst.panBox = raw[DPan];
+    dst.balL = dst.balR = 1.f;
+    if (raw[DPan]) { const int a = raw[DPan] < 0 ? -raw[DPan] : raw[DPan]; (raw[DPan] > 0 ? dst.balL : dst.balR) = t.panFar[a]; }
+    if (s.unison > 1 && (raw[DUniDet] != s.stored[DUniDet] || raw[DUniSpread] != s.stored[DUniSpread]))
+        for (int k = 0; k < 4; ++k) { dst.uniDet[k] = s.uniMul[k] * float(raw[DUniDet]); dst.uniL[k] = s.uniGain[raw[DUniSpread]][0][k]; dst.uniR[k] = s.uniGain[raw[DUniSpread]][1][k]; }
+    if (raw[DLfoSpeed] != s.stored[DLfoSpeed] || raw[DLfoAll]) {
+        const int st[5] = {raw[DLfoSpeed], s.lfoSpeed[0], s.lfoSpeed[1], s.lfoSpeed[2], s.lfoSpeed[3]};
+        for (int k = 0; k < 5; ++k) {
+            if (k && !raw[DLfoAll]) break;
+            const int v = st[k] + raw[DLfoAll], u = v < 0 ? 0 : v > 415 ? 415 : v;
+            dst.rawLfoSpd[k] = int16_t(u);
+            const float r = t.lfoHz[u] * float(1 / sr); dst.lfoRate[k] = r < kLfoMaxRate ? r : kLfoMaxRate;
+        }
+    }
+    if (!updateEg) return;
+    if (raw[DPorta] != s.stored[DPorta]) dst.portaRate = t.portaRate[raw[DPorta]] * float(1 / sr);
+    if (dst.timeVel) {
+        dst.rawAmpA = uint8_t(egIdx(raw[DAmpAttack], s.partEgOff[0])); dst.rawAmpD = uint8_t(egIdx(raw[DAmpDecay], s.partEgOff[1])); dst.rawAmpR = uint8_t(egIdx(raw[DAmpRelease], s.partEgOff[2]));
+        dst.rawFegA = uint8_t(egIdx(raw[DFegAttack], s.partEgOff[3])); dst.rawFegD = uint8_t(egIdx(raw[DFegDecay], s.partEgOff[4])); dst.rawFegR = uint8_t(egIdx(raw[DFegRelease], s.partEgOff[5]));
+    }
+    const float k = -s.invSrLn2;
+    auto tau = [&](int kind, int d, int oi, float stored) { return raw[d] == s.stored[d] ? stored : k * t.invTau[kind][egIdx(raw[d], s.partEgOff[oi])]; };
+    rla = tau(TAttack, DAmpAttack, 0, rla); rld = tau(TAmpDecay, DAmpDecay, 1, rld);
+    if (raw[DAmpRelease] != s.stored[DAmpRelease]) {
+        const int ar = egIdx(raw[DAmpRelease], s.partEgOff[2]);
+        rlr = k * t.invTau[TAmpRelease][ar]; rlrl = rlr * (s.amp.lrLow / s.amp.lr);
+        dst.ampAge = releaseAgeRates(ar, s.ageing, s.invSrLn2, dst.ampLr);
+    }
+    rfla = tau(TAttack, DFegAttack, 3, rfla); rfld = tau(TFegDecay, DFegDecay, 4, rfld);
+    if (raw[DFegRelease] != s.stored[DFegRelease]) {
+        const int fr = egIdx(raw[DFegRelease], s.partEgOff[5]);
+        rflr = k * t.invTau[TFegRelease][fr]; rflrl = rflr * (s.feg.lrLow / s.feg.lr);
+        dst.fegAge = releaseAgeRates(fr, s.ageing, s.invSrLn2, dst.fegLr);
+    }
+}
+
+VC_NOINLINE void renderSplitKey(Pool& p, const Sound& s, const Ctl& c, const float* baseSrc, const float* knob,
+                                const int16_t* dest, const float* mod, double sr, vf* accL, vf* accR) {
+    // Voices hold distinct polyphonic aftertouch values: step each voice independently in slot 0 with its own Ctl.
+    const uint32_t savedN = p.n;
+    float savedF[NFIELDS][W];
+    uint8_t savedV[W], savedCh[W], savedMk[W], savedAge[W];
+    float savedKp[W]; uint32_t savedRng[W], savedNrng[W];
+    for (int w = 0; w < W; ++w) {
+        for (int f = 0; f < NFIELDS; ++f) savedF[f][w] = p.f[f][w];
+        savedV[w] = p.voice[w]; savedCh[w] = p.channel[w]; savedMk[w] = p.midiKey[w];
+        savedAge[w] = p.age[w]; savedKp[w] = p.kpres[w]; savedRng[w] = p.rng[w]; savedNrng[w] = p.nrng[w];
+    }
+    float dummy = 0.f;
+    for (uint32_t vi = 0; vi < savedN; ++vi) {
+        const float kp = vi < uint32_t(W) ? savedKp[vi] : p.kpres[vi];
+        Ctl vc = c;
+        int16_t raw[kDests];
+        boxRaw(s, baseSrc, knob, raw, dest, mod, kp);
+        applyBoxRaw(s, vc, raw, sr, false, dummy, dummy, dummy, dummy, dummy, dummy, dummy, dummy);
+        // Load voice vi into slot 0, clear 1..W-1, run 1-voice lane, write updated slot 0 back.
+        if (vi < uint32_t(W)) {
+            for (int f = 0; f < NFIELDS; ++f) p.f[f][0] = savedF[f][vi];
+            p.voice[0] = savedV[vi]; p.channel[0] = savedCh[vi]; p.midiKey[0] = savedMk[vi];
+            p.age[0] = savedAge[vi]; p.kpres[0] = savedKp[vi]; p.rng[0] = savedRng[vi]; p.nrng[0] = savedNrng[vi];
+        } else {
+            for (int f = 0; f < NFIELDS; ++f) p.f[f][0] = p.f[f][vi];
+            p.voice[0] = p.voice[vi]; p.channel[0] = p.channel[vi]; p.midiKey[0] = p.midiKey[vi];
+            p.age[0] = p.age[vi]; p.kpres[0] = p.kpres[vi]; p.rng[0] = p.rng[vi]; p.nrng[0] = p.nrng[vi];
+        }
+        for (int w = 1; w < W; ++w) clearPos(p, uint32_t(w));
+        p.n = 1;
+        s.kernel->run(p, s, vc, accL, accR, 1);
+        if (vi < uint32_t(W)) {
+            for (int f = 0; f < NFIELDS; ++f) savedF[f][vi] = p.f[f][0];
+            savedRng[vi] = p.rng[0]; savedNrng[vi] = p.nrng[0];
+        } else {
+            for (int f = 0; f < NFIELDS; ++f) p.f[f][vi] = p.f[f][0];
+            p.rng[vi] = p.rng[0]; p.nrng[vi] = p.nrng[0];
+        }
+    }
+    for (int w = 0; w < W; ++w) {
+        for (int f = 0; f < NFIELDS; ++f) p.f[f][w] = savedF[f][w];
+        p.voice[w] = savedV[w]; p.channel[w] = savedCh[w]; p.midiKey[w] = savedMk[w];
+        p.age[w] = savedAge[w]; p.kpres[w] = savedKp[w]; p.rng[w] = savedRng[w]; p.nrng[w] = savedNrng[w];
+    }
+    p.n = savedN;
+}
+}  // namespace
+
 void Core::renderSlice_(float* const* L, float* const* R, uint32_t frames, uint32_t only) {
     uint8_t busy[kMaxSounds]; uint32_t nb = 0;  // the sounds with voices: no voice starts or ends within a call
     for (uint32_t si = 0; si < kMaxSounds; ++si) if (pool_[si].n && (only >> si & 1)) busy[nb++] = uint8_t(si);
@@ -1684,7 +1860,9 @@ void Core::renderSlice_(float* const* L, float* const* R, uint32_t frames, uint3
         const Sound& s = sound_[si];
         Ctl& c = ctl[si];
         c.n = 0; c.piOverSr = float(3.14159265358979 / sr_);
-        for (int ch = 0; ch < 16; ++ch) c.bend[ch] = bend_[ch] * (bend_[ch] >= 0 ? s.bendUp : -s.bendDown);
+        bool hasBend = false;
+        for (int ch = 0; ch < 16; ++ch) { const float bval = bend_[ch] * (bend_[ch] >= 0 ? s.bendUp : -s.bendDown); c.bend[ch] = bval; if (bval != 0.f) hasBend = true; }
+        c.hasBend = hasBend;
         float la = s.amp.la, ld = s.amp.ld, lr = s.amp.lr, lrl = s.amp.lrLow, fla = s.feg.la, fld = s.feg.ld, flr = s.feg.lr, flrl = s.feg.lrLow;
         c.ampAge = s.ampAge; c.fegAge = s.fegAge;
         if (c.ampAge) std::memcpy(c.ampLr, s.ampRelAge, sizeof c.ampLr);
@@ -1720,8 +1898,10 @@ void Core::renderSlice_(float* const* L, float* const* R, uint32_t frames, uint3
             for (int k = 0; k < 3; ++k) c.lfoRate[k] = s.lfo[k].rate;
             c.lfoRate[3] = s.oscLfo[0].rate; c.lfoRate[4] = s.oscLfo[1].rate; c.lfoAmp = s.lfoAmp;
         }
-        auto uni = [&](int det, int sp) { for (int k = 0; k < 4; ++k) { c.uniDet[k] = s.uniMul[k] * float(det); c.uniL[k] = s.uniGain[sp][0][k]; c.uniR[k] = s.uniGain[sp][1][k]; } };
-        uni(s.stored[DUniDet], s.stored[DUniSpread]);
+        if (VC_UNLIKELY(s.unison > 1)) {
+            const int det = s.stored[DUniDet], sp = s.stored[DUniSpread];
+            for (int k = 0; k < 4; ++k) { c.uniDet[k] = s.uniMul[k] * float(det); c.uniL[k] = s.uniGain[sp][0][k]; c.uniR[k] = s.uniGain[sp][1][k]; }
+        }
         c.balL = c.balR = 1;
         c.panBox = 0;
         const LawTables& lt = lawTables();
@@ -1747,92 +1927,12 @@ void Core::renderSlice_(float* const* L, float* const* R, uint32_t frames, uint3
             if (same) commonKpres = p.kpres[0];
             else splitKey[si] = true;
         }
-        auto applyRaw = [&](Ctl& dst, const int16_t* raw, float& rla, float& rld, float& rlr, float& rlrl, float& rfla, float& rfld, float& rflr, float& rflrl) {
-            const LawTables& t = lawTables();
-            dst.lfoPitch[0] = t.pitchSemi[raw[DPitchDepth1]]; dst.lfoPitch[1] = t.pitchSemi[raw[DPitchDepth2]]; dst.lfoPitch[2] = t.pitchSemi[raw[DPitchDepth3]];
-            if (s.plan.osc[0] != Wave::Off) dst.osc[0] = t.oscLevel[raw[DOscLevel1]];
-            if (s.plan.osc[1] != Wave::Off) dst.osc[1] = t.oscLevel[raw[DOscLevel2]];
-            if (s.plan.osc[2] != Wave::Off) dst.osc[2] = t.oscLevel[raw[DOscLevel3]];
-            for (int f = 0; f < 2; ++f) {
-                const Dest dc = f ? DCutoff2 : DCutoff, dd = f ? DFegDepth2 : DFegDepth, dr = f ? DReso2 : DReso;
-                dst.cut[f] = t.cutSemi[raw[dc]];
-                const float steps = float(raw[dd]) + (f ? 0.f : s.fegOffSteps);  // the part's offset (filter 1), then the depth's stop (+-192)
-                dst.feg[f] = kFegSemisPerStep * (steps < -192.f ? -192.f : steps > 192.f ? 192.f : steps);
-                dst.res[f] = float(raw[dr]);
-            }
-            for (int n = 0; n < 3; ++n) dst.freq[n] = float(raw[DFreq1 + n] + raw[DPitch]) * 0.01f;  // each oscillator's offset and the part's pitch
-            dst.pwRaw[0] = float(raw[DPw1]); dst.pwRaw[1] = float(raw[DPw2]); dst.pwRaw[2] = float(raw[DPw3]);
-            dst.pwDepth[0] = float(raw[DPwLfo1] - 128); dst.pwDepth[1] = float(raw[DPwLfo2] - 128);
-            if (raw[DSat1] != s.stored[DSat1] || raw[DSat2] != s.stored[DSat2]) {
-                float g = 1.f, f1 = 0.f, f2 = 0.f;
-                for (int f = 0; f < 2; ++f) {
-                    if (!s.flt[f].type) continue;
-                    int d = raw[DSat1 + f];
-                    if (d > kSatFiltDrives - 1) d = kSatFiltDrives - 1;
-                    if (d > 0) { (f ? f2 : f1) = t.satFiltIn[d] * g * (f ? s.f1OutGain : 1.f); g *= t.satFiltGain[d]; }
-                }
-                dst.satDrive[0] = uint8_t(raw[DSat1]); dst.satDrive[1] = uint8_t(raw[DSat2]);
-                dst.satF1 = f1; dst.satF2 = f2; dst.satCa = s.satAmpIn * g;
-                dst.sat = dst.satF1 != 0.f || dst.satF2 != 0.f || dst.satCa != 0.f || s.hasSatVel;
-                dst.level = s.levelBase * g * s.satAmpGain;
-            }
-            if (raw[DLfoCutDepth] != s.stored[DLfoCutDepth]) dst.lfoCut[0] = float(raw[DLfoCutDepth] - 256) * s.lfoCutPerStep;
-            if (raw[DLfoCutDepth2] != s.stored[DLfoCutDepth2]) dst.lfoCut[1] = float(raw[DLfoCutDepth2] - 256) * s.lfoCutPerStep;
-            for (int o = 0; o < 3; ++o)
-                if (raw[DWave1 + o] != s.stored[DWave1 + o]) { const int w = raw[DWave1 + o]; dst.wave[o] = uint8_t(w); dst.tab[o] = waveTable(w, w != 2 || s.plan.osc[o] != Wave::Pulse); dst.stride[o] = w == 4 ? 0.f : float(kTabN + 1); }
-            if (raw[DAmpLfo] != s.stored[DAmpLfo]) dst.lfoAmp = t.lfoAmp[raw[DAmpLfo]];
-            if (sy) for (int o = 0; o < 3; ++o) { dst.sync[o] = raw[DSync1 + o]; dst.syncEg[o] = float(raw[DSyncEg1 + o] - 256) * s.syncEgStep; dst.syncLfo[o] = float(raw[DSyncLfo1 + o] - 256) * s.syncLfoStep; }
-            if (sh) for (int o = 0; o < 3; ++o) dst.shaper[o] = float(raw[DShaper1 + o]);
-            if (s.plan.mod3) for (int o = 0; o < 2; ++o) { dst.fmRaw[o] = uint8_t(raw[DFm1 + o]); dst.ringRaw[o] = uint8_t(raw[DRing1 + o]); dst.fm[o] = t.fmIdx[raw[DFm1 + o]]; dst.ring[o] = t.ringMix[raw[DRing1 + o]]; }
-            if (s.partLfo.slots) {
-                for (int o = 0; o < 3; ++o) dst.rawOsc[o] = raw[o < 2 ? DOscLevel1 + o : DOscLevel3];
-                dst.rawCut[0] = raw[DCutoff]; dst.rawCut[1] = raw[DCutoff2]; dst.rawRes[0] = raw[DReso]; dst.rawRes[1] = raw[DReso2];
-                dst.rawRing[0] = raw[DRing1]; dst.rawRing[1] = raw[DRing2]; dst.rawNoise = raw[DNoise]; dst.rawNoiseTone = raw[DNoiseTone];
-            }
-            if (s.plan.noise && (raw[DNoise] != s.stored[DNoise] || raw[DNoiseTone] != s.stored[DNoiseTone])) {
-                dst.noiseAmp = t.noiseLevel[raw[DNoise]] * s.noiseGain; dst.noiseLow = t.noiseLow[raw[DNoiseTone]]; dst.noiseHigh = t.noiseHigh[raw[DNoiseTone]];
-                dst.noiseC = lane0(omexp(splat(float(6.283185307179586 / sr_) * t.noiseCorner[raw[DNoiseTone]])));
-            }
-            dst.panBox = raw[DPan];
-            dst.balL = dst.balR = 1.f;
-            if (raw[DPan]) { const int a = raw[DPan] < 0 ? -raw[DPan] : raw[DPan]; (raw[DPan] > 0 ? dst.balL : dst.balR) = t.panFar[a]; }
-            if (raw[DUniDet] != s.stored[DUniDet] || raw[DUniSpread] != s.stored[DUniSpread])
-                for (int k = 0; k < 4; ++k) { dst.uniDet[k] = s.uniMul[k] * float(raw[DUniDet]); dst.uniL[k] = s.uniGain[raw[DUniSpread]][0][k]; dst.uniR[k] = s.uniGain[raw[DUniSpread]][1][k]; }
-            if (raw[DPorta] != s.stored[DPorta]) dst.portaRate = t.portaRate[raw[DPorta]] * float(1 / sr_);
-            if (raw[DLfoSpeed] != s.stored[DLfoSpeed] || raw[DLfoAll]) {
-                const int st[5] = {raw[DLfoSpeed], s.lfoSpeed[0], s.lfoSpeed[1], s.lfoSpeed[2], s.lfoSpeed[3]};
-                for (int k = 0; k < 5; ++k) {
-                    if (k && !raw[DLfoAll]) break;
-                    const int v = st[k] + raw[DLfoAll], u = v < 0 ? 0 : v > 415 ? 415 : v;
-                    dst.rawLfoSpd[k] = int16_t(u);
-                    const float r = t.lfoHz[u] * float(1 / sr_); dst.lfoRate[k] = r < kLfoMaxRate ? r : kLfoMaxRate;
-                }
-            }
-            if (dst.timeVel) {
-                dst.rawAmpA = uint8_t(egIdx(raw[DAmpAttack], s.partEgOff[0])); dst.rawAmpD = uint8_t(egIdx(raw[DAmpDecay], s.partEgOff[1])); dst.rawAmpR = uint8_t(egIdx(raw[DAmpRelease], s.partEgOff[2]));
-                dst.rawFegA = uint8_t(egIdx(raw[DFegAttack], s.partEgOff[3])); dst.rawFegD = uint8_t(egIdx(raw[DFegDecay], s.partEgOff[4])); dst.rawFegR = uint8_t(egIdx(raw[DFegRelease], s.partEgOff[5]));
-            }
-            const float k = -s.invSrLn2;
-            auto tau = [&](int kind, int d, int oi, float stored) { return raw[d] == s.stored[d] ? stored : k * t.invTau[kind][egIdx(raw[d], s.partEgOff[oi])]; };
-            rla = tau(TAttack, DAmpAttack, 0, rla); rld = tau(TAmpDecay, DAmpDecay, 1, rld);
-            if (raw[DAmpRelease] != s.stored[DAmpRelease]) {
-                const int ar = egIdx(raw[DAmpRelease], s.partEgOff[2]);
-                rlr = k * t.invTau[TAmpRelease][ar]; rlrl = rlr * (s.amp.lrLow / s.amp.lr);
-                dst.ampAge = releaseAgeRates(ar, s.ageing, s.invSrLn2, dst.ampLr);
-            }
-            rfla = tau(TAttack, DFegAttack, 3, rfla); rfld = tau(TFegDecay, DFegDecay, 4, rfld);
-            if (raw[DFegRelease] != s.stored[DFegRelease]) {
-                const int fr = egIdx(raw[DFegRelease], s.partEgOff[5]);
-                rflr = k * t.invTau[TFegRelease][fr]; rflrl = rflr * (s.feg.lrLow / s.feg.lr);
-                dst.fegAge = releaseAgeRates(fr, s.ageing, s.invSrLn2, dst.fegLr);
-            }
-        };
         if (s.boxes || live_[si] || s.kboxes) {  // the destinations the boxes (or the host) move, at the sources' values now (tables: no libm)
             int16_t raw[kDests];
             sources_(si, chan_[si], baseSrc[si]);
             if (!splitKey[si]) {
                 boxRaw(s, baseSrc[si], knob_[si], raw, dest_[si], mod_[si], commonKpres);
-                applyRaw(c, raw, la, ld, lr, lrl, fla, fld, flr, flrl);
+                applyBoxRaw(s, c, raw, sr_, true, la, ld, lr, lrl, fla, fld, flr, flrl);
             } else if (s.boxes || live_[si]) {
                 // Keep c at its un-modulated base for per-voice key-box destinations, while applying regular-box EG times & portamento.
                 boxRaw(s, baseSrc[si], knob_[si], raw, dest_[si], mod_[si], -1.f);
@@ -1896,101 +1996,7 @@ void Core::renderSlice_(float* const* L, float* const* R, uint32_t frames, uint3
             if (!splitKey[si]) {
                 s.kernel->run(p, s, c, accL, accR, interleave_);
             } else {
-                // Voices hold distinct polyphonic aftertouch values: step each voice independently in slot 0 with its own Ctl.
-                const LawTables& t = lawTables();
-                const bool sy = s.plan.sync[0] || s.plan.sync[1] || s.plan.sync[2];
-                const bool sh = s.plan.shaper[0] || s.plan.shaper[1] || s.plan.shaper[2];
-                const uint32_t savedN = p.n;
-                float savedF[NFIELDS][W];
-                uint8_t savedV[W], savedCh[W], savedMk[W], savedAge[W];
-                float savedKp[W]; uint32_t savedRng[W], savedNrng[W];
-                for (int w = 0; w < W; ++w) {
-                    for (int f = 0; f < NFIELDS; ++f) savedF[f][w] = p.f[f][w];
-                    savedV[w] = p.voice[w]; savedCh[w] = p.channel[w]; savedMk[w] = p.midiKey[w];
-                    savedAge[w] = p.age[w]; savedKp[w] = p.kpres[w]; savedRng[w] = p.rng[w]; savedNrng[w] = p.nrng[w];
-                }
-                for (uint32_t vi = 0; vi < savedN; ++vi) {
-                    const float kp = vi < uint32_t(W) ? savedKp[vi] : p.kpres[vi];
-                    Ctl vc = c;
-                    int16_t raw[kDests];
-                    boxRaw(s, baseSrc[si], knob_[si], raw, dest_[si], mod_[si], kp);
-                    vc.lfoPitch[0] = t.pitchSemi[raw[DPitchDepth1]]; vc.lfoPitch[1] = t.pitchSemi[raw[DPitchDepth2]]; vc.lfoPitch[2] = t.pitchSemi[raw[DPitchDepth3]];
-                    if (s.plan.osc[0] != Wave::Off) vc.osc[0] = t.oscLevel[raw[DOscLevel1]];
-                    if (s.plan.osc[1] != Wave::Off) vc.osc[1] = t.oscLevel[raw[DOscLevel2]];
-                    if (s.plan.osc[2] != Wave::Off) vc.osc[2] = t.oscLevel[raw[DOscLevel3]];
-                    for (int f = 0; f < 2; ++f) {
-                        const Dest dc = f ? DCutoff2 : DCutoff, dd = f ? DFegDepth2 : DFegDepth, dr = f ? DReso2 : DReso;
-                        vc.cut[f] = t.cutSemi[raw[dc]];
-                        const float steps = float(raw[dd]) + (f ? 0.f : s.fegOffSteps);
-                        vc.feg[f] = kFegSemisPerStep * (steps < -192.f ? -192.f : steps > 192.f ? 192.f : steps);
-                        vc.res[f] = float(raw[dr]);
-                    }
-                    for (int o = 0; o < 3; ++o) vc.freq[o] = float(raw[DFreq1 + o] + raw[DPitch]) * 0.01f;
-                    vc.pwRaw[0] = float(raw[DPw1]); vc.pwRaw[1] = float(raw[DPw2]); vc.pwRaw[2] = float(raw[DPw3]);
-                    vc.pwDepth[0] = float(raw[DPwLfo1] - 128); vc.pwDepth[1] = float(raw[DPwLfo2] - 128);
-                    if (raw[DSat1] != s.stored[DSat1] || raw[DSat2] != s.stored[DSat2]) {
-                        float g = 1.f, f1 = 0.f, f2 = 0.f;
-                        for (int f = 0; f < 2; ++f) {
-                            if (!s.flt[f].type) continue;
-                            int d = raw[DSat1 + f]; if (d > kSatFiltDrives - 1) d = kSatFiltDrives - 1;
-                            if (d > 0) { (f ? f2 : f1) = t.satFiltIn[d] * g * (f ? s.f1OutGain : 1.f); g *= t.satFiltGain[d]; }
-                        }
-                        vc.satDrive[0] = uint8_t(raw[DSat1]); vc.satDrive[1] = uint8_t(raw[DSat2]);
-                        vc.satF1 = f1; vc.satF2 = f2; vc.satCa = s.satAmpIn * g;
-                        vc.sat = vc.satF1 != 0.f || vc.satF2 != 0.f || vc.satCa != 0.f || s.hasSatVel;
-                        vc.level = s.levelBase * g * s.satAmpGain;
-                    }
-                    if (raw[DLfoCutDepth] != s.stored[DLfoCutDepth]) vc.lfoCut[0] = float(raw[DLfoCutDepth] - 256) * s.lfoCutPerStep;
-                    if (raw[DLfoCutDepth2] != s.stored[DLfoCutDepth2]) vc.lfoCut[1] = float(raw[DLfoCutDepth2] - 256) * s.lfoCutPerStep;
-                    for (int o = 0; o < 3; ++o)
-                        if (raw[DWave1 + o] != s.stored[DWave1 + o]) { const int w = raw[DWave1 + o]; vc.wave[o] = uint8_t(w); vc.tab[o] = waveTable(w, w != 2 || s.plan.osc[o] != Wave::Pulse); vc.stride[o] = w == 4 ? 0.f : float(kTabN + 1); }
-                    if (raw[DAmpLfo] != s.stored[DAmpLfo]) vc.lfoAmp = t.lfoAmp[raw[DAmpLfo]];
-                    if (sy) for (int o = 0; o < 3; ++o) { vc.sync[o] = raw[DSync1 + o]; vc.syncEg[o] = float(raw[DSyncEg1 + o] - 256) * s.syncEgStep; vc.syncLfo[o] = float(raw[DSyncLfo1 + o] - 256) * s.syncLfoStep; }
-                    if (sh) for (int o = 0; o < 3; ++o) vc.shaper[o] = float(raw[DShaper1 + o]);
-                    if (s.plan.mod3) for (int o = 0; o < 2; ++o) { vc.fmRaw[o] = uint8_t(raw[DFm1 + o]); vc.ringRaw[o] = uint8_t(raw[DRing1 + o]); vc.fm[o] = t.fmIdx[raw[DFm1 + o]]; vc.ring[o] = t.ringMix[raw[DRing1 + o]]; }
-                    if (s.plan.noise && (raw[DNoise] != s.stored[DNoise] || raw[DNoiseTone] != s.stored[DNoiseTone])) {
-                        vc.noiseAmp = t.noiseLevel[raw[DNoise]] * s.noiseGain; vc.noiseLow = t.noiseLow[raw[DNoiseTone]]; vc.noiseHigh = t.noiseHigh[raw[DNoiseTone]];
-                        vc.noiseC = lane0(omexp(splat(float(6.283185307179586 / sr_) * t.noiseCorner[raw[DNoiseTone]])));
-                    }
-                    vc.panBox = raw[DPan]; vc.balL = vc.balR = 1.f;
-                    if (raw[DPan]) { const int a = raw[DPan] < 0 ? -raw[DPan] : raw[DPan]; (raw[DPan] > 0 ? vc.balL : vc.balR) = t.panFar[a]; }
-                    if (raw[DUniDet] != s.stored[DUniDet] || raw[DUniSpread] != s.stored[DUniSpread])
-                        for (int k = 0; k < 4; ++k) { vc.uniDet[k] = s.uniMul[k] * float(raw[DUniDet]); vc.uniL[k] = s.uniGain[raw[DUniSpread]][0][k]; vc.uniR[k] = s.uniGain[raw[DUniSpread]][1][k]; }
-                    if (raw[DLfoSpeed] != s.stored[DLfoSpeed] || raw[DLfoAll]) {
-                        const int st[5] = {raw[DLfoSpeed], s.lfoSpeed[0], s.lfoSpeed[1], s.lfoSpeed[2], s.lfoSpeed[3]};
-                        for (int k = 0; k < 5; ++k) {
-                            if (k && !raw[DLfoAll]) break;
-                            const int v = st[k] + raw[DLfoAll], u = v < 0 ? 0 : v > 415 ? 415 : v;
-                            const float r = t.lfoHz[u] * float(1 / sr_); vc.lfoRate[k] = r < kLfoMaxRate ? r : kLfoMaxRate;
-                        }
-                    }
-                    // Load voice vi into slot 0, clear 1..W-1, run 1-voice lane, write updated slot 0 back.
-                    if (vi < uint32_t(W)) {
-                        for (int f = 0; f < NFIELDS; ++f) p.f[f][0] = savedF[f][vi];
-                        p.voice[0] = savedV[vi]; p.channel[0] = savedCh[vi]; p.midiKey[0] = savedMk[vi];
-                        p.age[0] = savedAge[vi]; p.kpres[0] = savedKp[vi]; p.rng[0] = savedRng[vi]; p.nrng[0] = savedNrng[vi];
-                    } else {
-                        for (int f = 0; f < NFIELDS; ++f) p.f[f][0] = p.f[f][vi];
-                        p.voice[0] = p.voice[vi]; p.channel[0] = p.channel[vi]; p.midiKey[0] = p.midiKey[vi];
-                        p.age[0] = p.age[vi]; p.kpres[0] = p.kpres[vi]; p.rng[0] = p.rng[vi]; p.nrng[0] = p.nrng[vi];
-                    }
-                    for (int w = 1; w < W; ++w) clearPos(p, uint32_t(w));
-                    p.n = 1;
-                    s.kernel->run(p, s, vc, accL, accR, 1);
-                    if (vi < uint32_t(W)) {
-                        for (int f = 0; f < NFIELDS; ++f) savedF[f][vi] = p.f[f][0];
-                        savedRng[vi] = p.rng[0]; savedNrng[vi] = p.nrng[0];
-                    } else {
-                        for (int f = 0; f < NFIELDS; ++f) p.f[f][vi] = p.f[f][0];
-                        p.rng[vi] = p.rng[0]; p.nrng[vi] = p.nrng[0];
-                    }
-                }
-                for (int w = 0; w < W; ++w) {
-                    for (int f = 0; f < NFIELDS; ++f) p.f[f][w] = savedF[f][w];
-                    p.voice[w] = savedV[w]; p.channel[w] = savedCh[w]; p.midiKey[w] = savedMk[w];
-                    p.age[w] = savedAge[w]; p.kpres[w] = savedKp[w]; p.rng[w] = savedRng[w]; p.nrng[w] = savedNrng[w];
-                }
-                p.n = savedN;
+                renderSplitKey(p, s, c, baseSrc[si], knob_[si], dest_[si], mod_[si], sr_, accL, accR);
             }
             float* const l = L[si] + done; float* const r = R[si] + done;
             for (int k = 0; k < n; ++k) { l[k] += hsum(accL[k]); r[k] += hsum(accR[k]); }
