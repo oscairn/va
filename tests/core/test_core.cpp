@@ -670,8 +670,19 @@ static void testCurves() {
         {9, 0, 0, 66393}, {10, 0, 0, 65116}, {10, 12, 0, -65184}, {11, 1, 0, 11264}, {11, 8, 0, 10240}, {14, 0, 0, -44930},
         {15, 0, 0, 67285}, {16, 2, 0, -108110}, {16, 3, 0, -106815}, {16, 4, 0, -99736}, {16, 6, 0, -91252}, {16, 7, 0, -86389},
         {16, 8, 0, -79372}, {16, 9, 0, -72416}, {16, 10, 0, -68537}, {17, 0, 0, 0}, {18, 4, 0, 83552}, {18, 7, 0, 43916},
-        {18, 8, 0, 27333}, {19, 0, 0, 65024}, {19, 1, 0, 65024}, {19, 2, 0, 65152}};
-    CHECK(sizeof published / sizeof published[0] == kCurveCount - 1);
+        {18, 8, 0, 27333}, {19, 0, 0, 65024}, {19, 1, 0, 65024}, {19, 2, 0, 65152}, {5, 0, 0, 65860},
+        {1, 1, 0, 79181}, {1, 5, 0, 65249}, {1, 9, 0, 51501}, {1, 10, 0, 48731}, {2, 0, 0, 130048}, {2, 0, 1, 121820},
+        {2, 1, 0, 116736}, {2, 1, 1, 115387}, {2, 1, 3, 98931}, {2, 1, 4, 90702}, {2, 2, 4, 84280}, {2, 3, 0, 91136},
+        {2, 3, 2, 90992}, {2, 3, 3, 86062}, {2, 4, 0, 78848}, {2, 4, 2, 78193}, {2, 5, 0, 65536}, {2, 5, 3, 65321},
+        {2, 7, 0, 39936}, {2, 7, 1, 39860}, {2, 7, 4, 52774}, {2, 8, 0, 27648}, {2, 9, 0, 14336}, {2, 10, 0, 2045},
+        {3, 0, 0, 7772}, {3, 3, 0, 22291}, {3, 8, 0, 34739}, {3, 9, 0, 34528}, {3, 10, 0, 34432}, {4, 10, 0, 119761},
+        {5, 1, 0, 52052}, {5, 3, 0, 48046}, {5, 6, 0, 51795}, {5, 7, 0, 59826}, {6, 1, 0, 52529}, {6, 10, 0, 78770},
+        {8, 0, 0, 67802}, {8, 4, 0, 66609}, {11, 0, 0, 11264}, {11, 2, 0, 10240}, {11, 3, 0, 11264}, {11, 4, 0, 11264},
+        {11, 5, 0, 10240}, {11, 6, 0, 11264}, {11, 7, 0, 11264}, {11, 9, 0, 11264}, {12, 1, 0, 124011}, {12, 2, 0, 118084},
+        {12, 4, 0, 105837}, {13, 0, 0, 67762}, {13, 2, 0, 67694}, {13, 3, 0, 67592}, {13, 7, 0, 67445}, {13, 8, 0, 67458},
+        {13, 9, 0, 67358}, {14, 1, 0, 85943}, {15, 1, 0, 69997}, {15, 4, 0, 70179}, {16, 0, 0, 13181}, {16, 5, 0, 33449},
+        {18, 1, 0, 112254}, {18, 5, 0, 69191}, {19, 3, 0, 65230}};
+    CHECK(kCurveCount == 146 && sizeof published / sizeof published[0] == kCurveCount - 1);
     for (const auto& c : published) {
         const int id = findCurve(0, c.type, c.p1, c.p2);
         long sum = 0; bool onValues = id > 0;
@@ -696,7 +707,11 @@ static void testCurves() {
     const int i = findCurve(0, 0, 8, 0);  // halfway between the wheel's 64 and 65
     CHECK(std::fabs(curveAt(i, (curveKnot(64) + curveKnot(65)) / 2) - (curveAt(i, curveKnot(64)) + curveAt(i, curveKnot(65))) / 2) < 1e-3f);
     CHECK(curveAt(0, 0) == 0 && curveAt(0, 516.5f) == 516.5f && curveAt(0, 1022) == 1022 && curveAt(0, 1023) == 1024);  // linear
-    CHECK(findCurve(0, 5, 0, 0) < 0 && findCurve(0, 2, 1, 1) < 0 && findCurve(1, 0, 8, 0) < 0);  // not measured
+    CHECK(at(5, 0, 0, 0) == 512 && at(5, 0, 0, 32) == 1024 && at(5, 0, 0, 96) == 0 && at(5, 0, 0, 127) == 512);
+    CHECK(at(3, 8, 0, 0) == 1024 && at(3, 8, 0, 32) == 588 && at(3, 8, 0, 127) == 0);
+    CHECK(at(19, 3, 0, 0) == 0 && at(19, 3, 0, 64) == 512 && at(19, 3, 0, 127) == 1024);
+    CHECK(findCurve(0, 19, 3, 0) == 145);  // >127: must not sign-overflow in Sound::Box::curve / Sound::KeyBox::curve
+    CHECK(findCurve(0, 5, 2, 0) < 0 && findCurve(0, 2, 0, 5) < 0 && findCurve(1, 0, 8, 0) < 0);  // not measured
     Gap g[64];
     Patch p = plain(); p.set(Box3ControllerSetSwitch, 1); p.set(Box3ControllerSetSource, 1); p.set(Box3ControllerSetPolarity, 0); p.set(Box3ControllerSetRatio, 136);
     p.set(Filter2FilterControllerBox3Switch, 0); p.set(Filter1FilterResonance, 0);
@@ -709,6 +724,19 @@ static void testCurves() {
     p.set(PartAssignableKnob1Value, 516);
     CHECK(notCovered(p, g, 64) == 1 && g[0].param == Box3ControllerSetCurveType);
     p.set(Box3ControllerSetSource, 1); p.set(Box3ControllerSetCurveType, 5); p.set(Box3ControllerSetCurveParameter1, 0);
+    CHECK(notCovered(p, g, 64) == 0);
+    p.set(Box3ControllerSetCurveType, 19); p.set(Box3ControllerSetCurveParameter1, 3);
+    CHECK(notCovered(p, g, 64) == 0);
+    // Verify compiled Box & KeyBox preserve curve ID > 127 without sign-overflow
+    p.set(Box3ControllerSetDestination, 54);
+    p.set(PartKeyControllerSet1Switch, 1); p.set(PartKeyControllerSet1Destination, 1); p.set(PartKeyControllerSet1Ratio, 136);
+    p.set(PartKeyControllerSet1CurveType, 19); p.set(PartKeyControllerSet1CurveParameter1, 3);
+    auto core = std::make_unique<Core>(); core->prepare(48000);
+    Sound s; core->compile(s, p);
+    CHECK(s.boxes > 0 && s.box[s.boxes - 1].curve == 145 && curveAt(s.box[s.boxes - 1].curve, curveKnot(64)) == 512.f);
+    CHECK(s.kboxes > 0 && s.kbox[0].curve == 145 && curveAt(s.kbox[0].curve, curveKnot(64)) == 512.f);
+    p.set(PartKeyControllerSet1Switch, 0);
+    p.set(Box3ControllerSetCurveType, 5); p.set(Box3ControllerSetCurveParameter1, 2);
     CHECK(notCovered(p, g, 64) == 1 && g[0].param == Box3ControllerSetCurveType);
 }
 
