@@ -1,12 +1,15 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Collect every licence/notice file the binary needs into <outdir>/licenses/<name>
+# Collect every licence/notice file the package needs into <outdir>/licenses/<name>
 # and bundle them as <outdir>/licenses.tar.gz (the layout the manifest's licenseFiles use).
 set -eu
 cd "$(dirname "$0")/../.."
-. tools/release/release.conf
 
-out=${1:?usage: licenses.sh <outdir>}
+out=${1:?usage: licenses.sh <outdir> [conf]}
+conf=${2:-tools/release/release.conf}
+. "$conf"
+
+rm -rf "$out/licenses"
 mkdir -p "$out/licenses"
 for pair in $LICENSE_FILES; do
     src=${pair%%=*}

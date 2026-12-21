@@ -128,6 +128,9 @@ struct Patch {
     Cell p[kParamCount];
     vcore::Patch raw;
     Traits traits;
+    std::string modelId;      // empty for built-in Oscairn; main thread only
+    std::string modelSha256;  // 64 lowercase hex digits (or empty); main thread only
+    vcore::ModelParams modelParams{};  // main thread only
     Patch() { for (uint32_t i = 0; i < kParamCount; ++i) p[i].set(float(kParams[i].def)); publish(*this); }
 };
 // Whether a note sounds at all in this patch (its key and velocity limits); velocity 0..1. Audio thread: from its traits.
@@ -151,12 +154,14 @@ class Engine {
 public:
     virtual ~Engine() = default;
     // Main thread, before processing. May allocate; may drop every loaded patch and voice.
-    virtual void setModels(const std::vector<Model>& models) = 0;
     virtual void prepare(double sampleRate, uint32_t maxBlock) = 0;
     virtual EngineMemory memory(double sampleRate, uint32_t maxBlock) const = 0;
     // Main thread, also while processing: the sound for `context` (kContexts slots), which the
     // audio thread will not use before the shell publishes it. May allocate.
     virtual void loadPatch(uint32_t context, const Patch&) = 0;
+    // Main thread, lock-free to the audio thread: update per-note model parameters (osc_highpass_hz,
+    // output_invert) for `context` without recompiling or disturbing sounding voices.
+    virtual void setModelParams(uint32_t context, const vcore::ModelParams& model) = 0;
 
     // Audio thread from here on.
     virtual void noteOn(uint32_t voice, uint32_t context, int16_t channel, int16_t key, double velocity) = 0;

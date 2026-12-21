@@ -4,6 +4,7 @@
 // or starts a note: no lock and no data race between the two threads.
 #include <atomic>
 #include <cmath>
+#include <cstring>
 #include <mutex>
 
 #include "engine.h"
@@ -39,27 +40,15 @@ constexpr double kNanosPerInstruction = 1.15;
 
 class CoreEngine final : public Engine {
 public:
-    CoreEngine() {
-        models_[0] = vcore::ModelParams{};
-        recomputeHpK();
-    }
-    void setModels(const std::vector<Model>& models) override {
-        std::lock_guard<std::mutex> g(write_);
-        modelCount_ = 0;
-        for (const auto& m : models) {
-            if (modelCount_ >= kMaxModels) break;
-            models_[modelCount_++] = m.params;
-        }
-        if (modelCount_ == 0) { models_[0] = vcore::ModelParams{}; modelCount_ = 1; }
-        recomputeHpK();
-    }
+    CoreEngine() = default;
     void prepare(double sr, uint32_t maxBlock) override {
         std::lock_guard<std::mutex> g(write_);
-        sr_ = sr > 0 ? sr : 48000;
-        core_.prepare(sr_);
-        recomputeHpK();
+        const double rate = sr > 0 ? sr : 48000;
+        sr_.store(rate, std::memory_order_relaxed);
+        core_.prepare(rate);
         maxBlock_ = maxBlock ? maxBlock : 128;
         for (auto& s : staged_) s.middle.store(1, std::memory_order_relaxed), s.back = 0, s.front = 2;
+        for (auto& pm : pendingModel_) pm.store(0, std::memory_order_relaxed);
     }
     // everything is preallocated with the instance; a context is declared at the size of its patch (over, not under)
     EngineMemory memory(double, uint32_t) const override { return {sizeof(CoreEngine), sizeof(Patch)}; }
@@ -71,14 +60,23 @@ public:
         vcore::Patch raw = p.raw;  // the knobs as the shell holds them (they start the sound's boxes)
         for (int k = 0; k < 8; ++k) raw.set(vcore::Param(vcore::PartAssignableKnob1Value + k), int(std::lround(p.p[kKnob1 + k].get() * 1023)));
         for (int d = 0; d < vcore::kDests; ++d) if (hasRaw(d)) raw.set(kDestRaw[d], int(std::lround(p.p[paramOf(d)].get())));  // as the shell holds them
-        const long mRaw = std::lround(p.p[kModel].get());
-        const uint32_t mi = mRaw >= 0 && uint32_t(mRaw) < modelCount_ ? uint32_t(mRaw) : 0;
-        core_.compile(e.sound, raw, models_[mi]);
+        core_.compile(e.sound, raw, p.modelParams);
         e.level = p.p[kLevel].get(); e.pan = p.p[kPan].get();
         const auto est = vcore::estimateCost(e.sound.plan);
         cost_[c].voice.store(est.voiceBlock * kNanosPerInstruction * 1e-3 * maxBlock_ / 128, std::memory_order_relaxed);
         cost_[c].rest.store(est.rest * kNanosPerInstruction * 1e-3 * maxBlock_ / 128, std::memory_order_relaxed);
+        pendingModel_[c].store(0, std::memory_order_release);
         s.back = s.middle.exchange(s.back | kDirty, std::memory_order_acq_rel) & 3;
+    }
+    void setModelParams(uint32_t c, const vcore::ModelParams& m) override {
+        if (c >= kContexts) return;
+        constexpr double kPi = 3.14159265358979323846;
+        const double rate = sr_.load(std::memory_order_relaxed);
+        const float hpK = m.oscHighpassHz > 0.f ? float(1.0 - std::exp(-2.0 * kPi * double(m.oscHighpassHz) / rate)) : 0.f;
+        uint32_t hpBits = 0;
+        std::memcpy(&hpBits, &hpK, sizeof hpBits);
+        const uint64_t word = uint64_t(hpBits) | (m.outputInvert ? (uint64_t(1) << 32) : 0) | kModelDirty;
+        pendingModel_[c].store(word, std::memory_order_release);
     }
     void noteOn(uint32_t v, uint32_t c, int16_t ch, int16_t key, double vel) override {
         sync();
@@ -97,12 +95,6 @@ public:
             return;
         }
         if (destOf(p) >= 0) { core_.setDestination(c, destOf(p), int(std::lround(x))); return; }
-        if (p == kModel) {
-            const long mRaw = std::lround(x);
-            const uint32_t mi = mRaw >= 0 && uint32_t(mRaw) < modelCount_ ? uint32_t(mRaw) : 0;
-            core_.setModel(c, modelHpK_[mi], models_[mi].outputInvert);
-            return;
-        }  // new notes only
         if (p == kLevel) level_[c] = float(x);
         else if (p == kPan) pan_[c] = float(x);
         else return;
@@ -137,37 +129,40 @@ public:
 
 private:
     static constexpr uint32_t kDirty = 4;
+    static constexpr uint64_t kModelDirty = uint64_t(1) << 33;
     struct Entry { vcore::Sound sound; float level = 1, pan = 0; };
     struct Staged {  // triple buffer: the writer owns `back`, the reader `front`, `middle` is exchanged
         Entry buf[3];
         std::atomic<uint32_t> middle{1};
         uint32_t back = 0, front = 2;
     };
-    // audio thread: install every sound the main thread published since the last call
+    // audio thread: install every sound or per-note model update the main thread published since the last call
     void sync() {
         for (uint32_t c = 0; c < kContexts; ++c) {
             Staged& s = staged_[c];
-            if (!(s.middle.load(std::memory_order_acquire) & kDirty)) continue;
-            s.front = s.middle.exchange(s.front, std::memory_order_acq_rel) & 3;
-            const Entry& e = s.buf[s.front];
-            core_.install(c, e.sound);
-            level_[c] = e.level; pan_[c] = e.pan;
-            core_.setGain(c, level_[c], pan_[c]);
-        }
-    }
-    void recomputeHpK() {
-        constexpr double kPi = 3.14159265358979323846;
-        for (uint32_t i = 0; i < modelCount_; ++i) {
-            const float hz = models_[i].oscHighpassHz;
-            modelHpK_[i] = hz > 0.f ? float(1.0 - std::exp(-2.0 * kPi * double(hz) / sr_)) : 0.f;
+            if (s.middle.load(std::memory_order_acquire) & kDirty) {
+                s.front = s.middle.exchange(s.front, std::memory_order_acq_rel) & 3;
+                const Entry& e = s.buf[s.front];
+                core_.install(c, e.sound);
+                level_[c] = e.level; pan_[c] = e.pan;
+                core_.setGain(c, level_[c], pan_[c]);
+            }
+            const uint64_t pm = pendingModel_[c].load(std::memory_order_acquire);
+            if (pm & kModelDirty) {
+                const uint64_t taken = pendingModel_[c].exchange(pm & ~kModelDirty, std::memory_order_acq_rel);
+                if (taken & kModelDirty) {
+                    const uint32_t hpBits = uint32_t(taken & 0xFFFFFFFFu);
+                    float hpK = 0.f;
+                    std::memcpy(&hpK, &hpBits, sizeof hpK);
+                    core_.setModel(c, hpK, ((taken >> 32) & 1u) != 0);
+                }
+            }
         }
     }
     vcore::Core core_;
-    vcore::ModelParams models_[kMaxModels]{};
-    float modelHpK_[kMaxModels]{};
-    uint32_t modelCount_ = 1;
-    double sr_ = 48000;
+    std::atomic<double> sr_{48000};
     Staged staged_[kContexts];
+    std::atomic<uint64_t> pendingModel_[kContexts]{};
     struct { std::atomic<double> voice{0}, rest{0}; } cost_[kContexts];
     float level_[kContexts] = {}, pan_[kContexts] = {};
     uint32_t maxBlock_ = 128;

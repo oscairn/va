@@ -1,0 +1,16 @@
+{
+  "format": "oscairn.type",
+  "version": 1,
+  "id": "org.oscairn.va.model",
+  "name": "VA Model",
+  "plural": "VA Models",
+  "recognize": {
+    "folder": ".ova-model",
+    "document": "model.json",
+    "format": "org.oscairn.va.model"
+  },
+  "storage": "managed",
+  "folder": "Models",
+  "identity": "id",
+  "fields": []
+}

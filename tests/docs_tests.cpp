@@ -226,32 +226,40 @@ void layoutNamesRealParameters() {
     const std::string text = readFile(std::string(VA_SOURCE_DIR) + "/Layouts/va.json");
     std::istringstream in(text);
     std::string line;
-    int named = 0, pages = 0;
+    int named = 0, pages = 0, pickers = 0;
     while (std::getline(in, line)) {
         line = trim(line);
         if (line == "\"format\": \"oscairn.layout\",") ++named;
         if (line == "\"version\": 1,") ++named;
-        if (line.rfind("\"id\": \"", 0) == 0) ++pages;
-        else if (line.rfind("\"id\": ", 0) == 0) {
+        if (line == "\"element\": \"item-picker\",") ++pickers;
+        if (line.rfind("\"title\": \"", 0) == 0) ++pages;
+        else if (line.rfind("\"id\": ", 0) == 0 && line.rfind("\"id\": \"", 0) != 0) {
             const long id = std::strtol(line.c_str() + 6, nullptr, 10);
             check(id >= 0 && id < long(kParamCount), "Layouts/va.json names parameter " + std::to_string(id) + ", which is not a parameter");
         }
     }
     check(named == 2, "Layouts/va.json: format oscairn.layout, version 1");
     check(pages == 8, "Layouts/va.json has " + std::to_string(pages) + " pages, expected 8");
+    check(pickers == 1, "Layouts/va.json has " + std::to_string(pickers) + " item-picker, expected 1");
+    check(text.find("\"type\": \"org.oscairn.va.model\"") != std::string::npos, "Layouts/va.json item-picker names org.oscairn.va.model");
 }
 
-// Models/*.json and docs/model.schema.json: every shipped model parses cleanly and bad JSON is refused.
+// Types/org.oscairn.va/model.json, Models-Yamaha/*.ova-model/model.json, and docs/model.schema.json:
+// every shipped model parses cleanly and bad JSON is refused.
 void shippedModelsAndParser() {
     const std::string dir = VA_SOURCE_DIR;
+    const std::string typeDoc = readFile(dir + "/Types/org.oscairn.va/model.json");
+    check(typeDoc.find("\"org.oscairn.va.model\"") != std::string::npos, "Types/org.oscairn.va/model.json declares org.oscairn.va.model");
+    check(typeDoc.find("\".ova-model\"") != std::string::npos, "Types/org.oscairn.va/model.json declares .ova-model folder suffix");
+
     const std::string schema = readFile(dir + "/docs/model.schema.json");
-    check(schema.find("\"org.oscairn.va/model\"") != std::string::npos, "docs/model.schema.json names org.oscairn.va/model");
+    check(schema.find("\"org.oscairn.va.model\"") != std::string::npos, "docs/model.schema.json names org.oscairn.va.model");
 
     std::vector<std::string> refused;
-    const auto models = va::listModels({dir + "/Models"}, refused);
-    check(refused.empty(), "Models/ has refused files" + (refused.empty() ? std::string() : ": " + refused[0]));
-    check(models.size() >= 2, "Models/ must ship at least Yamaha AN-X after Neutral");
-    check(models[0].id == va::kBuiltInModelId && models[0].name == va::kBuiltInModelName, "index 0 is built-in Neutral");
+    const auto models = va::listModels({dir + "/Models-Yamaha"}, refused);
+    check(refused.empty(), "Models-Yamaha/ has refused files" + (refused.empty() ? std::string() : ": " + refused[0]));
+    check(models.size() >= 2, "Models-Yamaha/ must ship Yamaha AN-X after Oscairn");
+    check(models[0].id == va::kBuiltInModelId && models[0].name == va::kBuiltInModelName, "index 0 is built-in Oscairn");
     bool foundAnx = false;
     for (const auto& m : models) {
         if (m.id == "org.oscairn.va.yamaha-an-x") {
@@ -260,26 +268,26 @@ void shippedModelsAndParser() {
             check(m.params.oscHighpassHz == 17.f && m.params.outputInvert, "Yamaha AN-X sets 17 Hz HP and output_invert");
         }
     }
-    check(foundAnx, "Models/yamaha-an-x.json loaded with id org.oscairn.va.yamaha-an-x");
+    check(foundAnx, "Models-Yamaha/Yamaha AN-X.ova-model/model.json loaded with id org.oscairn.va.yamaha-an-x");
 
     va::Model parsed;
     std::string err;
-    const std::string minimal = R"({"kind":"org.oscairn.va/model","version":1,"id":"com.example.va.min","name":"Minimal"})";
+    const std::string minimal = R"({"format":"org.oscairn.va.model","version":1,"info":{"id":"com.example.va.min","name":"Minimal"}})";
     check(va::parseModel(minimal, parsed, err), "minimal model parses: " + err);
-    check(parsed.params.oscHighpassHz == 0.f && !parsed.params.outputInvert, "minimal model takes Neutral defaults");
+    check(parsed.params.oscHighpassHz == 0.f && !parsed.params.outputInvert, "minimal model takes Oscairn defaults");
 
     const char* bad[] = {
         "[]",
         "{",
-        R"({"kind":"org.oscairn.organ/voicing","version":1,"id":"x.y","name":"X"})",
-        R"({"kind":"org.oscairn.va/model","version":2,"id":"x.y","name":"X"})",
-        R"({"kind":"org.oscairn.va/model","version":1,"id":"x/y","name":"X"})",
-        R"({"kind":"org.oscairn.va/model","version":1,"id":"x.y","name":"X","unknown_field":1})",
-        R"({"kind":"org.oscairn.va/model","version":1,"id":"x.y","name":"X","osc_highpass_hz":501})",
-        R"({"kind":"org.oscairn.va/model","version":1,"id":"x.y","name":"X","osc_highpass_hz":-1})",
-        R"({"kind":"org.oscairn.va/model","version":1,"id":"x.y","name":"X","output_invert":1})",
-        R"({"kind":"org.oscairn.va/model","version":1,"id":"x.y","name":"X","calibration_db":99})",
-        R"({"kind":"org.oscairn.va/model","version":1,"id":"x.y","name":"X","key_follow_semis":[0,1,2]})",
+        R"({"format":"org.oscairn.organ.voicing","version":1,"info":{"id":"x.y","name":"X"}})",
+        R"({"format":"org.oscairn.va.model","version":2,"info":{"id":"x.y","name":"X"}})",
+        R"({"format":"org.oscairn.va.model","version":1,"info":{"id":"x/y","name":"X"}})",
+        R"({"format":"org.oscairn.va.model","version":1,"info":{"id":"x.y","name":"X"},"unknown_field":1})",
+        R"({"format":"org.oscairn.va.model","version":1,"info":{"id":"x.y","name":"X"},"osc_highpass_hz":501})",
+        R"({"format":"org.oscairn.va.model","version":1,"info":{"id":"x.y","name":"X"},"osc_highpass_hz":-1})",
+        R"({"format":"org.oscairn.va.model","version":1,"info":{"id":"x.y","name":"X"},"output_invert":1})",
+        R"({"format":"org.oscairn.va.model","version":1,"info":{"id":"x.y","name":"X"},"calibration_db":99})",
+        R"({"format":"org.oscairn.va.model","version":1,"info":{"id":"x.y","name":"X"},"key_follow_semis":[0,1,2]})",
     };
     for (const char* b : bad) {
         check(!va::parseModel(b, parsed, err), std::string("bad model must be refused: ") + b);

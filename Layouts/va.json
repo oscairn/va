@@ -754,6 +754,20 @@
       "w": 6,
       "h": 1
      }
+    },
+    {
+     "element": "item-picker",
+     "id": "model",
+     "type": "org.oscairn.va.model",
+     "label": "Model",
+     "none": "Oscairn",
+     "maxVersion": 1,
+     "place": {
+      "x": 6,
+      "y": 4,
+      "w": 6,
+      "h": 1
+     }
     }
    ]
   },

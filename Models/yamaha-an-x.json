@@ -1,9 +1,0 @@
-{
-  "kind": "org.oscairn.va/model",
-  "version": 1,
-  "id": "org.oscairn.va.yamaha-an-x",
-  "name": "Yamaha AN-X",
-  "notes": "Neutral's laws with a 17 Hz first-order high-pass on the oscillators of every sound and inverted output polarity after the saturators, before amplitude.",
-  "osc_highpass_hz": 17,
-  "output_invert": true
-}
