@@ -1,69 +1,77 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "oscairn:org.oscairn.va/model:1",
+  "$id": "oscairn:org.oscairn.va.model:1",
   "title": "An Oscairn VA model",
-  "description": "One instrument model of Oscairn VA (docs/models.md): kind org.oscairn.va/model, version 1. The schema is strict: any field it does not define is refused. Any omitted field takes the built-in Neutral model's value. The plugin's reader (src/model.cpp) applies the same rules.",
+  "description": "One managed library item of type org.oscairn.va.model, version 1 (RFC 0052, docs/models.md). The schema is strict: any field it does not define is refused. Any omitted field takes the built-in Oscairn model's value. The plugin's reader (src/model.cpp) applies the same rules.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["kind", "version", "id", "name"],
+  "required": ["format", "version", "info"],
   "properties": {
-    "kind": { "const": "org.oscairn.va/model" },
+    "format": { "const": "org.oscairn.va.model" },
     "version": { "const": 1 },
-    "id": {
-      "description": "Unique, reverse-DNS style: letters, digits, '.', '-' and '_'. Saved states name the model by it.",
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 128,
-      "pattern": "^[A-Za-z0-9._-]+$"
-    },
-    "name": {
-      "description": "What the Model parameter shows. No control characters.",
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 64
-    },
-    "notes": {
-      "description": "Free text for provenance and notes. The engine does not read it.",
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 4096
+    "info": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name"],
+      "properties": {
+        "id": {
+          "description": "Unique, reverse-DNS style: letters, digits, '.', '-' and '_'. Saved states name the model by it.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9._-]+$"
+        },
+        "name": {
+          "description": "Display name shown by the host's model picker. No control characters.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "description": { "type": "string" },
+        "tags": { "type": "array", "items": { "type": "string" } },
+        "color": { "type": "string" },
+        "revision": { "type": "string" },
+        "parent": { "type": "string" },
+        "hash": { "type": "string" },
+        "origin": {}
+      }
     },
     "osc_highpass_hz": {
-      "description": "First-order high-pass corner (Hz) on the oscillators of every sound; 0 disables it (Neutral: 0; Yamaha AN-X: 17).",
+      "description": "First-order high-pass corner (Hz) on the oscillators of every sound; 0 disables it (Oscairn: 0; Yamaha AN-X: 17).",
       "type": "number",
       "minimum": 0,
       "maximum": 500
     },
     "output_invert": {
-      "description": "Whether the output polarity is inverted after the saturators, before amplitude (Neutral: false; Yamaha AN-X: true).",
+      "description": "Whether the output polarity is inverted after the saturators, before amplitude (Oscairn: false; Yamaha AN-X: true).",
       "type": "boolean"
     },
     "calibration_db": {
-      "description": "Output level calibration in dB (Neutral: -11.4).",
+      "description": "Output level calibration in dB (Oscairn: -11.4).",
       "type": "number",
       "minimum": -24,
       "maximum": 12
     },
     "noise_gain": {
-      "description": "Noise generator linear gain calibration (Neutral: 1.1375).",
+      "description": "Noise generator linear gain calibration (Oscairn: 1.1375).",
       "type": "number",
       "minimum": 0,
       "maximum": 4
     },
     "drift_period_s": {
-      "description": "Voltage drift random-walk knot spacing in seconds (Neutral: 2.85).",
+      "description": "Voltage drift random-walk knot spacing in seconds (Oscairn: 2.85).",
       "type": "number",
       "minimum": 0.1,
       "maximum": 30
     },
     "release_threshold": {
-      "description": "Envelope level at note-off separating the high and low release laws (Neutral: 0.443).",
+      "description": "Envelope level at note-off separating the high and low release laws (Oscairn: 0.443).",
       "type": "number",
       "minimum": 0,
       "maximum": 1
     },
     "low_release_rate": {
-      "description": "Release speed multiplier below release_threshold (Neutral: 0.912).",
+      "description": "Release speed multiplier below release_threshold (Oscairn: 0.912).",
       "type": "number",
       "minimum": 0.1,
       "maximum": 2

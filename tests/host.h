@@ -21,6 +21,7 @@
 #include <vector>
 
 #include <clap/ext/audio-ports-activation.h>
+#include <clap/ext/state.h>
 
 #include "check.h"
 
@@ -138,33 +139,57 @@ inline const clap_host_t* testHost() {
 }
 
 struct AssetsHost {
-    std::string modelsRoot;
-    std::string userModelsRoot;
+    std::vector<oscairn_item_t> items;
+    std::vector<oscairn_item_t> snapshot;
+    int dirtyCount = 0;
     bool callbackRequested = false;
     clap_host_t host{};
     oscairn_host_assets_t assets{};
+    clap_host_state_t hostState{};
 
-    AssetsHost(std::string models, std::string userModels = {})
-        : modelsRoot(std::move(models)), userModelsRoot(std::move(userModels)) {
+    static oscairn_item_t makeItem(const char* id, const char* name, const char* sha256, const char* path,
+                                   uint32_t version = 1, const char* type = "org.oscairn.va.model",
+                                   const char* library = "org.oscairn.va.yamaha") {
+        oscairn_item_t it{};
+        std::snprintf(it.type, sizeof it.type, "%s", type);
+        std::snprintf(it.id, sizeof it.id, "%s", id);
+        std::snprintf(it.name, sizeof it.name, "%s", name);
+        std::snprintf(it.sha256, sizeof it.sha256, "%s", sha256);
+        std::snprintf(it.library, sizeof it.library, "%s", library);
+        std::snprintf(it.path, sizeof it.path, "%s", path);
+        it.version = version;
+        return it;
+    }
+
+    explicit AssetsHost(std::vector<oscairn_item_t> initialItems = {}) : items(std::move(initialItems)) {
         assets.resolve = nullptr;
-        assets.library_root = [](const void* owner, const char* library_id, const char*, char* path, uint32_t cap) -> bool {
-            const auto* h = static_cast<const clap_host_t*>(owner);
-            const auto* self = static_cast<const AssetsHost*>(h->host_data);
-            const std::string* root = nullptr;
-            if (!std::strcmp(library_id, "org.oscairn.va.models") && !self->modelsRoot.empty()) root = &self->modelsRoot;
-            else if (!std::strcmp(library_id, "org.oscairn.va.user-models") && !self->userModelsRoot.empty()) root = &self->userModelsRoot;
-            if (!root || root->size() + 1 > cap) return false;
-            std::memcpy(path, root->c_str(), root->size() + 1);
-            return true;
-        };
+        assets.library_root = nullptr;
         assets.create = nullptr;
         assets.resolve_sample = nullptr;
+        assets.item_count = [](const clap_host_t* h, const char* type, uint32_t max_version) -> uint32_t {
+            auto* self = static_cast<AssetsHost*>(h->host_data);
+            self->snapshot.clear();
+            if (!type) return 0;
+            for (const auto& it : self->items) {
+                if (!std::strcmp(it.type, type) && (max_version == 0 || it.version <= max_version))
+                    self->snapshot.push_back(it);
+            }
+            return uint32_t(self->snapshot.size());
+        };
+        assets.item_get = [](const clap_host_t* h, uint32_t index, oscairn_item_t* out) -> bool {
+            auto* self = static_cast<AssetsHost*>(h->host_data);
+            if (!out || index >= self->snapshot.size()) return false;
+            *out = self->snapshot[index];
+            return true;
+        };
+        hostState.mark_dirty = [](const clap_host_t* h) {
+            ++static_cast<AssetsHost*>(h->host_data)->dirtyCount;
+        };
         host = {CLAP_VERSION, this, "va-tests", "oscairn", "", "1",
                 [](const clap_host_t* h, const char* ext) -> const void* {
                     auto* self = static_cast<const AssetsHost*>(h->host_data);
-                    if (!std::strcmp(ext, OSCAIRN_EXT_ASSETS) || !std::strcmp(ext, OSCAIRN_EXT_ASSETS_DRAFT_3) ||
-                        !std::strcmp(ext, OSCAIRN_EXT_ASSETS_DRAFT_2))
-                        return &self->assets;
+                    if (!std::strcmp(ext, OSCAIRN_EXT_ASSETS)) return &self->assets;
+                    if (!std::strcmp(ext, CLAP_EXT_STATE)) return &self->hostState;
                     return nullptr;
                 },
                 [](const clap_host_t*) {},
@@ -181,6 +206,7 @@ struct Inst {
     const oscairn_plugin_voice_budget_t* budget = nullptr;
     const oscairn_plugin_voice_budget_t* budget2 = nullptr;  // the table under draft 2's ID (with importance)
     const oscairn_plugin_memory_t* memory = nullptr;
+    const oscairn_plugin_item_choice_t* itemChoice = nullptr;
     std::vector<Rec> log;       // every event the plugin pushed
     std::vector<float> L, R;    // every sample rendered (the main port)
     uint32_t outputs = 1;       // audio output ports the test host gives (1 to 9)
@@ -212,6 +238,7 @@ struct Inst {
         budget2 = static_cast<const oscairn_plugin_voice_budget_t*>(p->get_extension(p, OSCAIRN_EXT_VOICE_BUDGET_DRAFT_2));
         memory = static_cast<const oscairn_plugin_memory_t*>(p->get_extension(p, OSCAIRN_EXT_MEMORY));
         snapshots = static_cast<const oscairn_plugin_sound_snapshots_t*>(p->get_extension(p, OSCAIRN_EXT_SOUND_SNAPSHOTS));
+        itemChoice = static_cast<const oscairn_plugin_item_choice_t*>(p->get_extension(p, OSCAIRN_EXT_ITEM_CHOICE));
         if (start) { p->activate(p, kRate, 1, 4096); p->start_processing(p); }
         // The default sound for these tests: the model's defaults with a short release (raw 112: from
         // full sustain the voice ends about 90 ms after the note-off), loaded through the CLAP state.

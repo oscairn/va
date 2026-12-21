@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Strict JSON parser, validator and folder scanner for org.oscairn.va/model v1 files.
+// Strict JSON parser, validator and folder scanner for org.oscairn.va.model v1 items (RFC 0052).
 #include "model.h"
 
 #include <algorithm>
@@ -240,11 +240,9 @@ private:
 };
 
 const char* const kAllowedFields[] = {
-    "kind",
+    "format",
     "version",
-    "id",
-    "name",
-    "notes",
+    "info",
     "osc_highpass_hz",
     "output_invert",
     "calibration_db",
@@ -259,9 +257,32 @@ const char* const kAllowedFields[] = {
     "drift_cut_semis",
 };
 
+const char* const kAllowedInfoFields[] = {
+    "id",
+    "name",
+    "description",
+    "tags",
+    "color",
+    "revision",
+    "parent",
+    "hash",
+    "origin",
+};
+
 bool isAllowedField(const std::string& k) {
     for (const char* f : kAllowedFields) if (k == f) return true;
     return false;
+}
+
+bool isAllowedInfoField(const std::string& k) {
+    for (const char* f : kAllowedInfoFields) if (k == f) return true;
+    return false;
+}
+
+std::string toLowerAscii(const std::string& s) {
+    std::string out = s;
+    for (char& c : out) c = char(std::tolower(static_cast<unsigned char>(c)));
+    return out;
 }
 
 std::string fmtNum(double v) {
@@ -313,13 +334,27 @@ bool checkTextField(const std::map<std::string, Json>& obj, const char* key, siz
 }  // namespace
 
 Model builtInModel() {
-    return Model{kBuiltInModelId, kBuiltInModelName, "", vcore::ModelParams{}};
+    return Model{kBuiltInModelId, kBuiltInModelName, "", "", vcore::ModelParams{}};
+}
+
+bool isBuiltInModelToken(const std::string& token) {
+    if (token.empty() || token == "0") return true;
+    const std::string low = toLowerAscii(token);
+    return low == "oscairn" || low == kBuiltInModelId || low == "neutral" || low == "org.oscairn.va.neutral";
 }
 
 std::string canonicalModelId(const std::string& token) {
-    if (token == "neutral") return kBuiltInModelId;
-    if (token == "yamaha-an-x") return "org.oscairn.va.yamaha-an-x";
+    if (isBuiltInModelToken(token)) return kBuiltInModelId;
+    if (token == "1" || token == "yamaha-an-x") return "org.oscairn.va.yamaha-an-x";
     return token;
+}
+
+bool isSha256Hex(const std::string& s) {
+    if (s.size() != 64) return false;
+    for (unsigned char c : s) {
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+    }
+    return true;
 }
 
 bool parseModel(const std::string& text, Model& out, std::string& err) {
@@ -339,13 +374,13 @@ bool parseModel(const std::string& text, Model& out, std::string& err) {
         }
     }
 
-    auto itKind = root.obj.find("kind");
-    if (itKind == root.obj.end()) {
-        err = std::string("no `kind`: a VA model says \"kind\": \"") + kModelKind + "\"";
+    auto itFormat = root.obj.find("format");
+    if (itFormat == root.obj.end()) {
+        err = std::string("no `format`: a VA model says \"format\": \"") + kModelFormat + "\"";
         return false;
     }
-    if (itKind->second.type != Json::String || itKind->second.str != kModelKind) {
-        err = std::string("kind is not \"") + kModelKind + "\": not a VA model";
+    if (itFormat->second.type != Json::String || itFormat->second.str != kModelFormat) {
+        err = std::string("format is not \"") + kModelFormat + "\": not a VA model";
         return false;
     }
 
@@ -356,16 +391,28 @@ bool parseModel(const std::string& text, Model& out, std::string& err) {
         return false;
     }
 
-    std::string id, name, notes;
-    if (!checkTextField(root.obj, "id", 128, false, true, id, err)) return false;
-    for (unsigned char c : id) {
-        if (!(std::isalnum(c) || c == '.' || c == '-' || c == '_')) {
-            err = "`id` \"" + id + "\" has a character other than A-Z, a-z, 0-9, '.', '-' and '_'";
+    auto itInfo = root.obj.find("info");
+    if (itInfo == root.obj.end() || itInfo->second.type != Json::Object) {
+        err = "no `info` object";
+        return false;
+    }
+    const auto& info = itInfo->second.obj;
+    for (const auto& kv : info) {
+        if (!isAllowedInfoField(kv.first)) {
+            err = "unknown field `info." + kv.first + "`";
             return false;
         }
     }
-    if (!checkTextField(root.obj, "name", 64, false, true, name, err)) return false;
-    if (!checkTextField(root.obj, "notes", 4096, true, false, notes, err)) return false;
+
+    std::string id, name;
+    if (!checkTextField(info, "id", 64, false, true, id, err)) return false;
+    for (unsigned char c : id) {
+        if (!(std::isalnum(c) || c == '.' || c == '-' || c == '_')) {
+            err = "`info.id` \"" + id + "\" has a character other than A-Z, a-z, 0-9, '.', '-' and '_'";
+            return false;
+        }
+    }
+    if (!checkTextField(info, "name", 256, false, true, name, err)) return false;
 
     vcore::ModelParams m{};
     double d = 0;
@@ -414,7 +461,7 @@ bool parseModel(const std::string& text, Model& out, std::string& err) {
         if (!readArray6(it->second, "drift_cut_semis", 0.0, 24.0, m.driftCut, err)) return false;
     }
 
-    out = Model{std::move(id), std::move(name), "", m};
+    out = Model{std::move(id), std::move(name), "", "", m};
     return true;
 }
 
@@ -443,26 +490,30 @@ std::vector<Model> listModels(const std::vector<std::string>& folders, std::vect
     std::vector<Model> out;
     out.push_back(builtInModel());
     namespace fs = std::filesystem;
+    const std::string suffix = kModelFolderSuffix;
 
     std::vector<Model> discovered;
     for (const auto& folder : folders) {
         std::error_code ec;
         if (folder.empty() || !fs::is_directory(folder, ec)) continue;
-        std::vector<fs::path> files;
+        std::vector<fs::path> itemDocs;
         for (const auto& entry : fs::directory_iterator(folder, ec)) {
             if (ec) break;
-            if (!entry.is_regular_file(ec)) continue;
-            if (entry.path().extension() == ".json") files.push_back(entry.path());
+            if (!entry.is_directory(ec)) continue;
+            const std::string name = entry.path().filename().string();
+            if (name.size() <= suffix.size() || name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0) continue;
+            const fs::path doc = entry.path() / kModelDocName;
+            if (fs::is_regular_file(doc, ec)) itemDocs.push_back(doc);
         }
-        std::sort(files.begin(), files.end());
-        for (const auto& file : files) {
+        std::sort(itemDocs.begin(), itemDocs.end());
+        for (const auto& file : itemDocs) {
             Model m;
             std::string err;
             if (!readModelFile(file.string(), m, err)) {
                 refused.push_back(err);
                 continue;
             }
-            bool dup = (m.id == kBuiltInModelId);
+            bool dup = isBuiltInModelToken(m.id);
             for (const auto& prev : discovered) if (prev.id == m.id) { dup = true; break; }
             if (dup) {
                 refused.push_back(file.string() + ": id " + m.id + " is already another model's; the first one is kept");

@@ -6,25 +6,28 @@ things act over time (its behavior, code). The parameters are in [parameters.md]
 
 ## What exists today
 
-- **Asset-based models** (`src/model.h`, `src/model.cpp`): a model is a JSON data file of kind
-  `org.oscairn.va/model`, format version 1 (`docs/model.schema.json`). Every omitted model field falls back to the
-  built-in **Neutral** model's value; unknown fields and out-of-range values are strictly refused.
-- **Built-in model (index 0)**: **Neutral** (id `org.oscairn.va.neutral`, name `Neutral`) is always available with zero
-  files installed. It is the engine as it was before models (0.12.1) and the default for a new sound and for every sound
-  saved without a model id.
-- **Shipped model asset**: `Models/yamaha-an-x.json` (id `org.oscairn.va.yamaha-an-x`, name `Yamaha AN-X`) sets
-  `osc_highpass_hz: 17` (a first-order high-pass at 17 Hz on the oscillators of every sound) and `output_invert: true`
-  (output polarity inverted after the saturators, before amplitude). It is bundled as the Format 4 asset library
-  `org.oscairn.va.models` (`ASSET_PARTS` in `tools/release/release.conf`).
-- **Dynamic discovery**: at `plugin.init`, the plugin queries the host's `oscairn.assets` extension (`library_root`,
-  draft 2 or later) for `org.oscairn.va.models` (version `1.0.0` or later) and `org.oscairn.va.user-models` (any version)
-  and reads `Models/*.json` from each. Under a host without `oscairn.assets`, it falls back to `Oscairn VA/Models` and
-  `Models` beside the `.clap` bundle. Valid asset models are sorted by `id` after Neutral (at most 64 models total).
-  Refused files and duplicate ids are skipped and logged.
-- **Selector & state**: the CLAP parameter **Model** (id 67, stepped `0..N-1`, `docs/parameters.md`) selects among the
-  loaded models and is not on `Layouts/va.json`'s pages. Saved states write the stable model **id** string after the
-  output bus only when it is not Neutral (omitted for Neutral, preserving 0.12.1 bytes); legacy `yamaha-an-x` and `1`
-  tokens still load as `org.oscairn.va.yamaha-an-x`, and an unknown or missing model id falls back safely to Neutral.
+- **Library-item models (RFC 0052)** (`src/model.h`, `src/model.cpp`): a model is a managed library item folder
+  (`<Name>.ova-model/model.json`) of type and format `org.oscairn.va.model`, version 1 (`docs/model.schema.json`),
+  declared by `Types/org.oscairn.va/model.json`. Every omitted model field falls back to the built-in **Oscairn**
+  model's value; unknown fields and out-of-range values are strictly refused.
+- **Built-in model (index 0)**: **Oscairn** (id `org.oscairn.va.oscairn`, name `Oscairn`; legacy aliases `neutral` and
+  `org.oscairn.va.neutral`) is always available with zero files installed. It is the engine as it was before models
+  (0.12.1) and the default for a new sound and for every sound saved without a model id.
+- **Separate Yamaha model package (`org.oscairn.va.yamaha`)**: `Models-Yamaha/Yamaha AN-X.ova-model/model.json` (id
+  `org.oscairn.va.yamaha-an-x`, name `Yamaha AN-X`) sets `osc_highpass_hz: 17` (a first-order high-pass at 17 Hz on the
+  oscillators of every sound) and `output_invert: true` (output polarity inverted after the saturators, before
+  amplitude). It ships as a separate model package (`tools/release/models/yamaha.conf`, `kind: models`, tag
+  `yamaha-v*`), rather than inside `org.oscairn.va`.
+- **Dynamic discovery & host picker**: at `plugin.init`, the plugin queries the host's `oscairn.assets/draft-5`
+  extension (`item_count`/`item_get`) for `org.oscairn.va.model` (max version 1). Under a host without draft 5, it falls
+  back to scanning `<Name>.ova-model/model.json` under `Oscairn VA/Models` and `Models` beside the `.clap` bundle.
+  The host selects models through `oscairn.item-choice/draft-1` (`set_item`/`get_item`) for picker `"model"` (declared
+  as an `"item-picker"` element in `Layouts/va.json`).
+- **Legacy parameter & state**: the CLAP parameter **Model** (id 67, `docs/parameters.md`) is kept as a hidden,
+  read-only stepped parameter (`CLAP_PARAM_IS_HIDDEN | CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_READONLY`) for backward
+  compatibility with older saved states. Saved states write the stable model **id** (and optional **sha256**) after the
+  output bus only when it is not Oscairn (omitted for Oscairn, preserving 0.12.1 bytes); legacy `yamaha-an-x` and `1`
+  tokens still load as `org.oscairn.va.yamaha-an-x`, and an unknown or missing model id falls back safely to Oscairn.
 - **Per-note latching**: a note latches its model's oscillator high-pass coefficient and output polarity when it starts
   (`MHPK` and `MINV` in `core/voices.h`): a sounding note keeps its own (no click on model switch), and the next note
   plays the new one. The per-sample cost for a lane of Neutral voices is a test of four floats once a step.
@@ -41,11 +44,11 @@ things act over time (its behavior, code). The parameters are in [parameters.md]
 
 | Member | Type | Required | Range | Meaning |
 |---|---|---|---|---|
-| `kind` | const | yes | `"org.oscairn.va/model"` | What the file is. |
+| `format` | const | yes | `"org.oscairn.va.model"` | What the file is (matches `Types/org.oscairn.va/model.json`). |
 | `version` | const | yes | `1` | The format version. |
-| `id` | string | yes | 1 to 128 characters: `A-Z`, `a-z`, `0-9`, `.`, `-`, `_` | Stable reverse-DNS identity saved in states. |
-| `name` | string | yes | 1 to 64 characters, no control characters | Display name shown by the Model parameter. |
-| `notes` | string | no | 1 to 4096 characters | Free text for provenance and notes; not read by the engine. |
+| `info.id` | string | yes | 1 to 64 characters: `A-Z`, `a-z`, `0-9`, `.`, `-`, `_` | Stable reverse-DNS identity saved in states. |
+| `info.name` | string | yes | 1 to 256 characters, no control characters | Display name shown by the host's model picker. |
+| `info.description` | string | no | any string | Free text for provenance and notes; not read by the engine. |
 | `osc_highpass_hz` | number | no | 0 to 500 | First-order high-pass corner (Hz) on the oscillators of every sound; 0 disables it (Neutral: 0; Yamaha AN-X: 17). |
 | `output_invert` | boolean | no | true or false | Output polarity inversion after saturators, before amplitude (Neutral: false; Yamaha AN-X: true). |
 | `calibration_db` | number | no | -24 to 12 | Output level calibration in dB (Neutral: -11.4). |
