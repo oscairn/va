@@ -195,6 +195,15 @@ def check_examples(dist, manifest, bad):
             type_path = f"Types/{c['PACKAGE_ID']}/model.json"
             if type_path not in names:
                 bad(f'examples: missing {type_path}')
+            else:
+                try:
+                    tdoc = json.loads(z.read(type_path).decode('utf-8'))
+                    tid = tdoc.get('id', '')
+                    expected_folder = f'Items/{tid}'
+                    if tdoc.get('folder') != expected_folder:
+                        bad(f"examples: {type_path} folder is {tdoc.get('folder')!r}, expected {expected_folder!r}")
+                except Exception as e:
+                    bad(f'examples: {type_path} invalid JSON: {e}')
     except zipfile.BadZipFile as e:
         bad(f"examples: {row.get('file')} is not a zip archive: {e}")
 
@@ -322,7 +331,8 @@ def check_model_manifest(dist, manifest, model_conf, bad):
                     bad(f"manifest.library: {lib['file']}: sha256 mismatch")
                 if os.path.getsize(lpath) != lib.get('size'):
                     bad(f"manifest.library: {lib['file']}: size mismatch")
-                type_folder = c['TYPE_FOLDER'].strip('/') if c else 'Models'
+                type_folder = c['TYPE_FOLDER'].strip('/') if c else 'Items/org.oscairn.va.model'
+                prefix = type_folder + '/'
                 try:
                     with zipfile.ZipFile(lpath) as z:
                         names = z.namelist()
@@ -331,6 +341,7 @@ def check_model_manifest(dist, manifest, model_conf, bad):
                         if len(names) != len(set(names)) or len({n.lower() for n in names}) != len(names):
                             bad('manifest.library: duplicate or case-colliding entries')
                         items = set()
+                        item_jsons = {}
                         for n in names:
                             if n.endswith('/'):
                                 continue
@@ -338,16 +349,26 @@ def check_model_manifest(dist, manifest, model_conf, bad):
                             if n.startswith('/') or '..' in parts or '\\' in n or any(s.startswith('.') for s in parts):
                                 bad(f'manifest.library: unsafe entry {n!r}')
                                 continue
-                            if len(parts) < 3 or parts[0] != type_folder or not parts[1].endswith(MODEL_SUFFIX):
+                            if not n.startswith(prefix):
                                 bad(f'manifest.library: {n!r} is not under {type_folder}/<Name>{MODEL_SUFFIX}/')
                                 continue
-                            items.add(f'{parts[0]}/{parts[1]}')
+                            rel_parts = n[len(prefix):].split('/')
+                            if len(rel_parts) < 2 or not rel_parts[0].endswith(MODEL_SUFFIX) or len(rel_parts[0]) <= len(MODEL_SUFFIX):
+                                bad(f'manifest.library: {n!r} is not under {type_folder}/<Name>{MODEL_SUFFIX}/')
+                                continue
+                            folder = f'{type_folder}/{rel_parts[0]}'
+                            items.add(folder)
+                            if len(rel_parts) == 2 and rel_parts[1].lower().endswith('.json'):
+                                item_jsons.setdefault(folder, []).append(n)
                         if not items:
                             bad('manifest.library: holds no model items')
                         for folder in sorted(items):
                             doc_name = f'{folder}/{MODEL_DOC}'
                             if doc_name not in names:
                                 bad(f'manifest.library: {folder} has no {MODEL_DOC}')
+                                continue
+                            if len(item_jsons.get(folder, [])) != 1:
+                                bad(f'manifest.library: {folder} must contain exactly one JSON document, found {item_jsons.get(folder, [])!r}')
                                 continue
                             err = check_model_bytes(z.read(doc_name), doc_name)
                             if err:

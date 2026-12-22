@@ -20,7 +20,8 @@ things act over time (its behavior, code). The parameters are in [parameters.md]
   `yamaha-v*`), rather than inside `org.oscairn.va`.
 - **Dynamic discovery & host picker**: at `plugin.init`, the plugin queries the host's `oscairn.assets/draft-5`
   extension (`item_count`/`item_get`) for `org.oscairn.va.model` (max version 1). Under a host without draft 5, it falls
-  back to scanning `<Name>.ova-model/model.json` under `Oscairn VA/Models` and `Models` beside the `.clap` bundle.
+  back to scanning `<Name>.ova-model/model.json` under `Oscairn VA/Items/org.oscairn.va.model`,
+  `Items/org.oscairn.va.model`, `Oscairn VA/Models`, and `Models` beside the `.clap` bundle.
   The host selects models through `oscairn.item-choice/draft-1` (`set_item`/`get_item`) for picker `"model"` (declared
   as an `"item-picker"` element in `Layouts/va.json`).
 - **Legacy parameter & state**: the CLAP parameter **Model** (id 67, `docs/parameters.md`) is kept as a hidden,
@@ -127,10 +128,12 @@ The shell exposes 54 of them as controller box destinations (60 destinations, id
 
 ## How to make your own
 
-1. **Create a model JSON file**: copy `Models/yamaha-an-x.json`, give it your own reverse-DNS `id` (e.g.
-   `com.example.va.warm`) and `name`, and set any fields from the table above. Omitted fields keep Neutral's defaults.
-2. **Install it**: under Oscairn, package it into the `org.oscairn.va.user-models` asset library under `Models/`.
-   Under any other CLAP host, copy the `.json` file into `Oscairn VA/Models/` (or `Models/`) beside the `.clap` bundle.
+1. **Create a model item**: copy `Models-Yamaha/Yamaha AN-X.ova-model/model.json` into `<Name>.ova-model/model.json`,
+   give it your own reverse-DNS `info.id` (e.g. `com.example.va.warm`) and `info.name`, and set any fields from the
+   table above. Omitted fields keep Neutral's defaults.
+2. **Install it**: under Oscairn, package `<Name>.ova-model/model.json` under `Items/org.oscairn.va.model/` in a model
+   library. Under any other CLAP host, copy `<Name>.ova-model/model.json` into `Oscairn VA/Items/org.oscairn.va.model/`
+   (or `Items/org.oscairn.va.model/`) beside the `.clap` bundle.
    No recompilation is required.
 3. **Change a compiled law or add a raw parameter**: edit its table in `core/laws.inc` or `core/filters.inc`, or its
    formula in `core/laws.cpp`, and record it in [coverage.md](coverage.md). `tests/docs_tests.cpp` checks the tables
