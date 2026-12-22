@@ -50,6 +50,28 @@ compiler otherwise orders by hash: with the control step in several copies and n
 1,144 misses a block (5 sounds); with both changes, five builds with other hashes had 601-903. One more, with debug information, had
 2,377: the gate can still fail on a change that only moves code.
 
+### The branches no voice needs, two lanes a stage
+
+The filter poles' control step and the logarithm, arc sine and exponential it uses compute their second branch only when a voice
+of the lane takes it; a table read extracts each voice's index once for its two levels; every stage of a kernel runs over two lanes
+before the next; the drift's knots advance a lane at a time. The output is the same bit for bit. From CI's `cost-gates` job
+(aarch64 Linux):
+
+| case | the port (fb07b3d) | now | |
+|---|---|---|---|
+| rest | 418 | 429 | +3 % |
+| 1 held | 48,078 | 41,888 | -13 % |
+| 4 held | 48,105 | 41,915 | -13 % |
+| 8 held | 89,693 | 76,992 | -14 % |
+| 16 held | 172,870 | 147,512 | -15 % |
+| pattern | 56,022 | 48,999 | -13 % |
+| hosted, rest | 396 | 394 | -1 % |
+| hosted, 8 held | 90,804 | 78,464 | -14 % |
+| hosted, 8 held over 5 sounds | 242,029 | 212,365 | -12 % |
+| hosted, 8 held over 8 sounds | 385,985 | 338,534 | -12 % |
+| first-level instruction misses, hosted, 8 held in 1 / 5 sounds | 192 / 719 | 128 / 373 | |
+| first-level data read misses, the same | 1,923 / 3,248 | 1,810 / 3,282 | |
+
 ## Hosted cost (the plugin through CLAP)
 
 `tools/hostbench.cpp` (C++, built by `cg.sh`) drives the built plugin as the host does: a sound-context snapshot of probe A loaded, 128-frame blocks at

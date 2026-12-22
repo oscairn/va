@@ -1,18 +1,18 @@
 # Instructions per 128-frame block (mean over the measured blocks), probe A at 48 kHz, from
 # tools/cost/cg.sh on aarch64 Linux (Rust 1.95, -C target-cpu=cortex-a53, NEON).
 # `cg.sh SRC OUT check` fails when a case is more than 10 % over its line here.
-rest 418
-held1 48078
-held4 48105
-held8 89693
-held16 172870
-pattern 56022
-hosted-rest 396
-hosted-held8 90804
-hosted-pattern 57054
+rest 429
+held1 41888
+held4 41915
+held8 76992
+held16 147512
+pattern 48999
+hosted-rest 394
+hosted-held8 78464
+hosted-pattern 50031
 # sounds sharing the instance: 5 and 8 sounds, nine ports activated (-main: the main port only)
-hosted-rest-s5 1633
-hosted-held8-s5 242029
-hosted-rest-s8 1654
-hosted-held8-s8 385985
-hosted-rest-s8-main 445
+hosted-rest-s5 1631
+hosted-held8-s5 212365
+hosted-rest-s8 1652
+hosted-held8-s8 338534
+hosted-rest-s8-main 443
