@@ -122,6 +122,8 @@ unsafe impl Sync for Table {}
 
 /// A lane of a step's frames.
 type Buf = [V; SUB];
+/// The lanes that go through a kernel's stages together.
+const BATCH: usize = 2;
 
 /// The `W` voices of a pool from position `o`.
 struct Lane<'a> {
@@ -253,16 +255,32 @@ pub(crate) fn step_coef(x: f32) -> f32 {
 }
 
 // ---- oscillators: band-limited tables ---------------------------------------------------------
-/// The table `t` (a set) at `x` samples: linear between samples, and between the two levels at offsets `oa` and `ob` by `w`.
+/// The two levels each voice of a lane reads over a step: its lower one's first sample, and the floats to the next level.
+#[derive(Clone, Copy)]
+struct Levels {
+    low: [*const f32; W],
+    stride: usize,
+}
+impl Levels {
+    #[inline(always)]
+    fn load(l: &Lane, c: &Ctl, o: usize) -> Levels {
+        let t = c.tab[o].0;
+        Levels {
+            low: core::array::from_fn(|i| t.wrapping_add(l.at(TB1 + 3 * o, i) as usize)),
+            stride: c.stride[o] as usize,
+        }
+    }
+}
+/// The levels `t` at `x` samples: linear between samples, and between the upper (by `w`) and the lower level.
 ///
 /// # Safety
-/// `t` is a set of tables.rs, `oa` and `ob` offsets of its levels, 0 <= x <= TAB_N (a level's guard sample follows it).
+/// `t` is of a set of tables.rs, 0 <= x <= TAB_N (a level's guard sample and one more float follow it: `Tables`).
 #[inline(always)]
-unsafe fn tab_read(t: Table, x: V, oa: V, ob: V, w: V) -> V {
+unsafe fn tab_read(t: &Levels, x: V, w: V) -> V {
     let fl = vfloor(x);
     let fr = x - fl;
     // SAFETY: the caller's
-    let ((a0, a1), (b0, b1)) = unsafe { (gather2(t.0, fl + oa), gather2(t.0, fl + ob)) };
+    let ((a0, a1), (b0, b1)) = unsafe { gather2_pair(&t.low, t.stride, fl) };
     let ya = fma(fr, a1 - a0, a0);
     let yb = fma(fr, b1 - b0, b0);
     fma(w, ya - yb, yb)
@@ -279,14 +297,12 @@ const PULSE: u8 = Wave::Pulse as u8;
 /// One oscillator's running state in the plain kernels.
 struct Osc<const O: u8> {
     n: usize,
-    t: Table,
+    t: Levels,
     p: V,
     inc: V,
     dinc: V,
     w: V,
     dw: V,
-    oa: V,
-    ob: V,
     a: V,
     pw: V,
     dpw: V,
@@ -297,14 +313,12 @@ impl<const O: u8> Osc<O> {
         let a = splat(c.osc[n]);
         Osc {
             n,
-            t: c.tab[n],
+            t: Levels::load(l, c, n),
             p: l.get(PH1 + n),
             inc: l.get(INC1 + 2 * n),
             dinc: l.get(DINC1 + 2 * n),
-            w: l.get(TW1 + 4 * n),
-            dw: l.get(DTW1 + 4 * n),
-            oa: l.get(TA1 + 4 * n),
-            ob: l.get(TB1 + 4 * n),
+            w: l.get(TW1 + 3 * n),
+            dw: l.get(DTW1 + 3 * n),
             a: if s.has_osc_vel { a * l.get(VO1 + n) } else { a },
             pw: l.get(PW1 + 2 * n),
             dpw: l.get(DPW1 + 2 * n),
@@ -317,9 +331,9 @@ impl<const O: u8> Osc<O> {
         self.inc = self.inc + self.dinc;
         self.w = self.w + self.dw;
         self.p = wrap(self.p + self.inc);
-        // SAFETY: `t`, `oa` and `ob` are a set's and its levels' (`level`), and phases are in 0..1
+        // SAFETY: `t` is a set's levels (`level`), and phases are in 0..1
         unsafe {
-            let y = tab_read(self.t, self.p * n, self.oa, self.ob, self.w);
+            let y = tab_read(&self.t, self.p * n, self.w);
             if O != PULSE {
                 return y;
             }
@@ -327,7 +341,7 @@ impl<const O: u8> Osc<O> {
             let q = self.p - self.pw;
             let q = q + and0(lt(q, splat(0.0)), splat(1.0));
             // zero mean, as the reference's (va-round4 W1: no DC at any width)
-            y - tab_read(self.t, q * n, self.oa, self.ob, self.w)
+            y - tab_read(&self.t, q * n, self.w)
         }
     }
     #[inline(always)]
@@ -335,7 +349,7 @@ impl<const O: u8> Osc<O> {
         if O != OFF {
             l.set(PH1 + self.n, self.p);
             l.set(INC1 + 2 * self.n, self.inc);
-            l.set(TW1 + 4 * self.n, self.w);
+            l.set(TW1 + 3 * self.n, self.w);
         }
         if O == PULSE {
             l.set(PW1 + 2 * self.n, self.pw);
@@ -422,10 +436,9 @@ fn osc_run<const SYNC: bool, const PULSED: bool, const MOD: bool, const SHAPER: 
 ) {
     let get = |on: bool, k: usize| if on { l.get(k) } else { splat(0.0) };
     let (one, zero, size) = (splat(1.0), splat(0.0), splat(TAB_N as f32));
-    let t = c.tab[o];
-    let (mut p, mut inc, mut w) = (l.get(PH1 + o), l.get(INC1 + 2 * o), l.get(TW1 + 4 * o));
-    let (dinc, dw) = (l.get(DINC1 + 2 * o), l.get(DTW1 + 4 * o));
-    let (oa, ob) = (l.get(TA1 + 4 * o), l.get(TB1 + 4 * o));
+    let t = Levels::load(l, c, o);
+    let (mut p, mut inc, mut w) = (l.get(PH1 + o), l.get(INC1 + 2 * o), l.get(TW1 + 3 * o));
+    let (dinc, dw) = (l.get(DINC1 + 2 * o), l.get(DTW1 + 3 * o));
     let (mut pw, dpw) = (get(PULSED, PW1 + 2 * o), get(PULSED, DPW1 + 2 * o));
     let (mut ps, depth) = (get(SYNC, PS1 + o), get(SYNC, SD1 + o));
     let (mut ratio, dratio) = (get(SYNC, SR1 + 2 * o), get(SYNC, DSR1 + 2 * o));
@@ -459,14 +472,14 @@ fn osc_run<const SYNC: bool, const PULSED: bool, const MOD: bool, const SHAPER: 
                 g = a * window;
             }
         }
-        // SAFETY: `t`, `oa` and `ob` are a set's and its levels' (`level`), and phases are in 0..1
-        let mut v = unsafe { tab_read(t, q * size, oa, ob, w) };
+        // SAFETY: `t` is a set's levels (`level`), and phases are in 0..1
+        let mut v = unsafe { tab_read(&t, q * size, w) };
         if PULSED {
             pw = pw + dpw;
             let q2 = q - pw;
             let q2 = q2 + and0(lt(q2, zero), one);
             // SAFETY: as above
-            v = v - unsafe { tab_read(t, q2 * size, oa, ob, w) };
+            v = v - unsafe { tab_read(&t, q2 * size, w) };
         }
         if SHAPER {
             if SYNC {
@@ -483,7 +496,7 @@ fn osc_run<const SYNC: bool, const PULSED: bool, const MOD: bool, const SHAPER: 
     }
     l.set(PH1 + o, p);
     l.set(INC1 + 2 * o, inc);
-    l.set(TW1 + 4 * o, w);
+    l.set(TW1 + 3 * o, w);
     if PULSED {
         l.set(PW1 + 2 * o, pw);
     }
@@ -841,7 +854,11 @@ fn asinv(x: V) -> V {
     let x2 = x * x;
     let p = fma(x2, splat(35.0 / 1152.0), splat(15.0 / 336.0));
     let s = x * fma(x2, fma(x2, fma(x2, p, splat(3.0 / 40.0)), splat(1.0 / 6.0)), splat(1.0));
-    sel(lt(x, splat(0.5)), s, splat(FRAC_PI_2) - acosv(x))
+    let small = lt(x, splat(0.5));
+    if all(small) {
+        return s;
+    }
+    sel(small, s, splat(FRAC_PI_2) - acosv(x))
 }
 /// -ln(1 - u) for 0 <= u < 1: its series under 0.25 (1e-7 relative), log2 above.
 #[inline(always)]
@@ -849,18 +866,22 @@ fn nlog1m(u: V) -> V {
     let p = (1..=8)
         .rev()
         .fold(splat(1.0 / 9.0), |p, k| fma(p, u, splat(1.0 / k as f32)));
-    sel(lt(u, splat(0.25)), u * p, log2v(splat(1.0) - u) * splat(-LN_2))
+    let small = lt(u, splat(0.25));
+    if all(small) {
+        return u * p;
+    }
+    sel(small, u * p, log2v(splat(1.0) - u) * splat(-LN_2))
 }
 /// 1 - e^-x for x >= 0: its series under 0.25, exp2 above.
 #[inline(always)]
 pub(crate) fn omexp(x: V) -> V {
     let one = splat(1.0);
     let p = (2..=7).rev().fold(one, |p, k| one - x * splat(1.0 / k as f32) * p);
-    sel(
-        lt(x, splat(0.25)),
-        x * p,
-        one - exp2v(x * splat(-core::f32::consts::LOG2_E)),
-    )
+    let small = lt(x, splat(0.25));
+    if all(small) {
+        return x * p;
+    }
+    sel(small, x * p, one - exp2v(x * splat(-core::f32::consts::LOG2_E)))
 }
 /// sinh(x) and sin(x) for small x >= 0 (series), asinh(x) (series under 0.5, log above).
 #[inline(always)]
@@ -899,13 +920,13 @@ fn match_poles(f: V, q: V, a: f32) -> (V, V) {
     let s2 = vmin((f * f - om * om) / (splat(4.0) * r), one);
     let sig = splat(0.5) * nlog1m(u) * a; // the poles' decay a sample at the new rate
     let complex = lt(zero, s2);
-    let half_angle = sel(
-        complex,
-        asinv(vsqrt(vmax(s2, zero))),
-        asinhv(vsqrt(vmax(zero - s2, zero))),
-    );
-    let h = a * half_angle;
-    let sh = sel(complex, sinv(vmin(h, splat(FRAC_PI_2))), sinhv(h));
+    let mut h = a * asinv(vsqrt(vmax(s2, zero)));
+    let mut sh = sinv(vmin(h, splat(FRAC_PI_2)));
+    if !all(complex) {
+        // (only a damping well over 1 gives real poles)
+        h = a * asinhv(vsqrt(vmax(zero - s2, zero)));
+        sh = sel(complex, sh, sinhv(h));
+    }
     let s2n = sh * sh;
     let omn = omexp(sig);
     let rn = one - omn;
@@ -920,7 +941,7 @@ fn match_poles(f: V, q: V, a: f32) -> (V, V) {
 /// level floor(u) + 1 weighs u - floor(u). The weight ramps over the step unless the pair changed.
 #[inline(always)]
 fn level(l: &mut Lane, o: usize, lg: V, tab_u: f32, stride: f32, fresh: M, rn: V) {
-    let (a, b, wt) = (TA1 + 4 * o, TB1 + 4 * o, TW1 + 4 * o);
+    let (b, wt) = (TB1 + 3 * o, TW1 + 3 * o);
     let u = vmax(
         vmin(fma(lg, splat(-4.0), splat(tab_u)), splat((LEVELS - 1) as f32)),
         splat(0.0),
@@ -930,7 +951,6 @@ fn level(l: &mut Lane, o: usize, lg: V, tab_u: f32, stride: f32, fresh: M, rn: V
     let ob = m * splat(stride);
     let d = ob - l.get(b);
     let start = sel(fresh, w, sel(lt(d * d, splat(0.25)), l.get(wt), w));
-    l.set(a, ob + splat(stride));
     l.set(b, ob);
     l.set(wt, start);
     l.set(wt + 1, (w - start) * rn);
@@ -1208,16 +1228,19 @@ fn control_step<const SYNC: bool>(l: &mut Lane, s: &Sound, c: &Ctl, [f1, f2, o3]
     // drift: advance each oscillator's knot phase; a new uniform knot when it wraps
     let move_by = c.n as f32 * s.drift_rate;
     let oscillators = if o3 { 3 } else { 2 };
-    for v in l.o..l.o + W {
-        for knots in 0..oscillators {
-            let (a, b, phase) = (DA1 + 3 * knots, DB1 + 3 * knots, DP1 + 3 * knots);
-            let mut at = l.p.f[phase][v] + move_by;
+    for knots in 0..oscillators {
+        let (a, b, phase) = (DA1 + 3 * knots, DB1 + 3 * knots, DP1 + 3 * knots);
+        let at = l.get(phase) + splat(move_by);
+        l.set(phase, wrap(at));
+        if all(lt(at, one)) {
+            continue;
+        }
+        for (i, &at) in Lanes::of(at).0.iter().enumerate() {
             if at >= 1.0 {
-                at -= 1.0;
+                let v = l.o + i;
                 l.p.f[a][v] = l.p.f[b][v];
                 l.p.f[b][v] = unit_rand(&mut l.p.rng[v]);
             }
-            l.p.f[phase][v] = at;
         }
     }
     // the oscillators' EGs (sync, pulse width, wave shaper) and dynamic pulse width (LFO + EG + box)
@@ -1457,39 +1480,47 @@ fn run<const O1: u8, const O2: u8, const O3: u8, const F1: bool, const F2: bool,
     c: &Ctl,
     out: &mut [Buf; 2],
 ) {
-    let mut buf = [splat(0.0); SUB];
-    let buf = &mut buf[..c.n];
-    for lane in 0..p.n.div_ceil(W) {
-        let l = &mut Lane::new(p, lane);
-        if SYNC {
+    let mut bufs = [[splat(0.0); SUB]; BATCH];
+    let lanes = p.n.div_ceil(W);
+    for first in (0..lanes).step_by(BATCH) {
+        // each stage over a few lanes in turn: out-of-order cores overlap the lanes' recurrences
+        macro_rules! each {
+            (|$l:ident, $buf:ident| $stage:expr) => {
+                for (lane, buf) in (first..lanes).zip(&mut bufs) {
+                    let ($l, $buf) = (&mut Lane::new(p, lane), &mut buf[..c.n]);
+                    $stage;
+                }
+            };
+        }
+        each!(|l, buf| if SYNC {
             control_sync(l, s, c, [F1, F2, true]);
             oscillators_x(l, s, c, buf);
         } else {
             control(l, s, c, [F1, F2, O3 != OFF]);
             oscillators::<O1, O2, O3>(l, c, s, buf);
-        }
+        });
         if F1 {
-            filter_stage(s.flt[0].kind, l, L1, buf);
+            each!(|l, buf| filter_stage(s.flt[0].kind, l, L1, buf));
             if c.sat && (c.sat_f1 != 0.0 || s.has_sat_vel) {
-                saturate_filter(l, SAT1, SDC, s.sat_k, buf);
+                each!(|l, buf| saturate_filter(l, SAT1, SDC, s.sat_k, buf));
             }
         }
         if F2 {
-            filter_stage(s.flt[1].kind, l, H1, buf);
+            each!(|l, buf| filter_stage(s.flt[1].kind, l, H1, buf));
         }
-        if !SYNC && l.p.model_hp {
-            model_high_pass(l, buf);
+        if !SYNC && p.model_hp {
+            each!(|l, buf| model_high_pass(l, buf));
         }
         if SYNC && s.plan.noise && s.noise_sel {
-            noise_run(l, c, buf); // to the amplifier
+            each!(|l, buf| noise_run(l, c, buf)); // to the amplifier
         }
         if c.sat {
-            saturate(l, s, c, buf);
+            each!(|l, buf| saturate(l, s, c, buf));
         }
-        if l.p.model_inv {
-            model_invert(l, buf);
+        if p.model_inv {
+            each!(|l, buf| model_invert(l, buf));
         }
-        amp(l, buf, out);
+        each!(|l, buf| amp(l, buf, out));
     }
 }
 

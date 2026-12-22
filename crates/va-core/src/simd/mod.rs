@@ -104,3 +104,28 @@ pub fn cosv(x: V) -> V {
         splat(1.0),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pair_of_gathers_is_two_gathers() {
+        let table: [f32; 64] = core::array::from_fn(|i| i as f32);
+        let low = core::array::from_fn(|voice| table[3 * voice..].as_ptr());
+        let at = Lanes::from_fn(|voice| (7 * voice) as f32);
+        // SAFETY: at most 3 * 3 + 7 * 3 + 20 + 1 = 51
+        let ((a0, a1), (b0, b1)) = unsafe { gather2_pair(&low, 20, at) };
+        for (got, first) in [(a0, 20), (a1, 21), (b0, 0), (b1, 1)] {
+            assert_eq!(Lanes::of(got).0, core::array::from_fn(|v| (first + 10 * v) as f32));
+        }
+    }
+
+    #[test]
+    fn all_needs_every_voice() {
+        for odd in 0..W {
+            assert!(!all(lt(Lanes::from_fn(|v| (v == odd) as u8 as f32), splat(0.5))));
+        }
+        assert!(all(lt(splat(0.0), splat(0.5))) && !all(none()));
+    }
+}

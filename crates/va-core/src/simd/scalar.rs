@@ -84,6 +84,11 @@ pub fn ge(a: V, b: V) -> M {
 pub fn none() -> M {
     M(false)
 }
+/// Whether it holds for every voice.
+#[inline(always)]
+pub fn all(m: M) -> bool {
+    m.0
+}
 /// `a` where `m`, else `b`.
 #[inline(always)]
 pub fn sel(m: M, a: V, b: V) -> V {
@@ -128,6 +133,14 @@ pub unsafe fn gather2(t: *const f32, i: V) -> (V, V) {
         let p = t.offset(i.0 as isize);
         (V(*p), V(*p.add(1)))
     }
+}
+/// `gather2` from two tables a voice at once: `low[voice]`, and `stride` floats past it. The upper one's pair comes first.
+///
+/// # Safety
+/// Every `i` and `i + 1` is inside both of the voice's tables.
+#[inline(always)]
+pub unsafe fn gather2_pair(low: &[*const f32; W], stride: usize, i: V) -> ((V, V), (V, V)) {
+    unsafe { (gather2(low[0].add(stride), i), gather2(low[0], i)) }
 }
 /// A uniform value in [-1, 1) from a xorshift state (advanced in place).
 #[inline(always)]

@@ -190,6 +190,8 @@ impl Waves {
     }
 }
 
+/// In this order: a read at the end of a level takes the float after its guard sample too (times 0), so one must follow the sine's.
+#[repr(C)]
 struct Tables {
     waves: Waves,
     laws: LawTables,

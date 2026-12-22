@@ -86,6 +86,11 @@ pub fn ge(a: V, b: V) -> M {
 pub fn none() -> M {
     M(unsafe { _mm_setzero_ps() })
 }
+/// Whether it holds for every voice.
+#[inline(always)]
+pub fn all(m: M) -> bool {
+    unsafe { _mm_movemask_ps(m.0) == 0xf }
+}
 /// `a` where `m`, else `b`.
 #[inline(always)]
 pub fn sel(m: M, a: V, b: V) -> V {
@@ -145,6 +150,31 @@ pub unsafe fn gather2(t: *const f32, i: V) -> (V, V) {
             V(_mm_shuffle_ps::<0b10_00_10_00>(ab, cd)),
             V(_mm_shuffle_ps::<0b11_01_11_01>(ab, cd)),
         )
+    }
+}
+/// `gather2` from two tables a voice at once: `low[voice]`, and `stride` floats past it. The upper one's pair comes first.
+///
+/// # Safety
+/// Every `i` and `i + 1` is inside both of the voice's tables.
+#[inline(always)]
+pub unsafe fn gather2_pair(low: &[*const f32; W], stride: usize, i: V) -> ((V, V), (V, V)) {
+    unsafe {
+        let n = _mm_cvttps_epi32(i.0);
+        let p = [
+            low[0].offset(_mm_cvtsi128_si32(n) as isize),
+            low[1].offset(_mm_cvtsi128_si32(_mm_shuffle_epi32::<1>(n)) as isize),
+            low[2].offset(_mm_cvtsi128_si32(_mm_shuffle_epi32::<2>(n)) as isize),
+            low[3].offset(_mm_cvtsi128_si32(_mm_shuffle_epi32::<3>(n)) as isize),
+        ];
+        let pairs = |at: usize| {
+            let [a, b, c, d] = p.map(|p| _mm_castsi128_ps(_mm_loadl_epi64(p.add(at).cast())));
+            let (ab, cd) = (_mm_movelh_ps(a, b), _mm_movelh_ps(c, d));
+            (
+                V(_mm_shuffle_ps::<0b10_00_10_00>(ab, cd)),
+                V(_mm_shuffle_ps::<0b11_01_11_01>(ab, cd)),
+            )
+        };
+        (pairs(stride), pairs(0))
     }
 }
 /// `W` uniform values in [-1, 1) from `W` xorshift states (advanced in place).
