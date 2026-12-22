@@ -1135,6 +1135,8 @@ impl Part {
 
     /// Frees the notes that are done; true if there was one. A note is done when a voice of it reached exactly zero in its release or its
     /// quiet end (QEND), or its fade ended (its voices do so together).
+    // (inlined, its addresses are worked out at every block's start, also when nothing sounds)
+    #[inline(never)]
     fn reap(&mut self, slots: &mut Slots) -> bool {
         let mut freed = false;
         let mut i = 0;

@@ -662,12 +662,12 @@ impl Default for Sound {
 }
 
 /// Per-voice fields of a [`Pool`]. A trailing number is an oscillator's, filter's or copy's; those that a loop
-/// addresses by number are laid out at a fixed stride (`PH1 + o`, `INC1 + 2 * o`, `TA1 + 4 * o`...).
+/// addresses by number are laid out at a fixed stride (`PH1 + o`, `INC1 + 2 * o`, `TB1 + 3 * o`...).
 pub mod field {
     use super::dest::count_up;
     count_up! {
         // oscillators: phase, increment, the two table levels and their crossfade, pulse width, their own LFOs
-        PH1 PH2 PH3 INC1 DINC1 INC2 DINC2 INC3 DINC3 TA1 TB1 TW1 DTW1 TA2 TB2 TW2 DTW2 TA3 TB3 TW3 DTW3
+        PH1 PH2 PH3 INC1 DINC1 INC2 DINC2 INC3 DINC3 TB1 TW1 DTW1 TB2 TW2 DTW2 TB3 TW3 DTW3
         PW1 DPW1 PW2 DPW2 PW3 DPW3 LO1 LO2 LOR1 LOR2
         // filter 1, then filter 2: four states; F, q of section A, q or c of section B, F of section B, the zero's k (each with
         // its step); the zero's state

@@ -86,6 +86,11 @@ pub fn ge(a: V, b: V) -> M {
 pub fn none() -> M {
     M(unsafe { vdupq_n_u32(0) })
 }
+/// Whether it holds for every voice.
+#[inline(always)]
+pub fn all(m: M) -> bool {
+    unsafe { vminvq_u32(m.0) != 0 }
+}
 /// `a` where `m`, else `b`.
 #[inline(always)]
 pub fn sel(m: M, a: V, b: V) -> V {
@@ -132,6 +137,28 @@ pub unsafe fn gather2(t: *const f32, i: V) -> (V, V) {
         let d = vld1_f32(t.offset(vgetq_lane_s32::<3>(n) as isize));
         let u = vuzpq_f32(vcombine_f32(a, b), vcombine_f32(c, d));
         (V(u.0), V(u.1))
+    }
+}
+/// `gather2` from two tables a voice at once: `low[voice]`, and `stride` floats past it. The upper one's pair comes first.
+///
+/// # Safety
+/// Every `i` and `i + 1` is inside both of the voice's tables.
+#[inline(always)]
+pub unsafe fn gather2_pair(low: &[*const f32; W], stride: usize, i: V) -> ((V, V), (V, V)) {
+    unsafe {
+        let n = vcvtq_s32_f32(i.0);
+        let p = [
+            low[0].offset(vgetq_lane_s32::<0>(n) as isize),
+            low[1].offset(vgetq_lane_s32::<1>(n) as isize),
+            low[2].offset(vgetq_lane_s32::<2>(n) as isize),
+            low[3].offset(vgetq_lane_s32::<3>(n) as isize),
+        ];
+        let pairs = |at: usize| {
+            let [a, b, c, d] = p.map(|p| vld1_f32(p.add(at)));
+            let u = vuzpq_f32(vcombine_f32(a, b), vcombine_f32(c, d));
+            (V(u.0), V(u.1))
+        };
+        (pairs(stride), pairs(0))
     }
 }
 /// `W` uniform values in [-1, 1) from `W` xorshift states (advanced in place).
