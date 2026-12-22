@@ -23,7 +23,7 @@ dependencies = [
 
 [[package]]
 name = "va-clap"
-version = "0.16.1"
+version = "0.17.0"
 dependencies = [
  "oscairn-clap-sys",
  "va-core",
@@ -31,14 +31,14 @@ dependencies = [
 
 [[package]]
 name = "va-core"
-version = "0.16.1"
+version = "0.17.0"
 dependencies = [
  "libm",
 ]
 
 [[package]]
 name = "vcbench"
-version = "0.16.1"
+version = "0.17.0"
 dependencies = [
  "va-core",
 ]
