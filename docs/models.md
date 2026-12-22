@@ -6,7 +6,7 @@ things act over time (its behavior, code). The parameters are in [parameters.md]
 
 ## What exists today
 
-- **Library-item models (RFC 0052)** (`src/model.h`, `src/model.cpp`): a model is a managed library item folder
+- **Library-item models (RFC 0052)** (`crates/va-clap/src/model.rs`): a model is a managed library item folder
   (`<Name>.ova-model/model.json`) of type and format `org.oscairn.va.model`, version 1 (`docs/model.schema.json`),
   declared by `Types/org.oscairn.va/model.json`. Every omitted model field falls back to the built-in **Oscairn**
   model's value; unknown fields and out-of-range values are strictly refused.
@@ -30,10 +30,10 @@ things act over time (its behavior, code). The parameters are in [parameters.md]
   output bus only when it is not Oscairn (omitted for Oscairn, preserving 0.12.1 bytes); legacy `yamaha-an-x` and `1`
   tokens still load as `org.oscairn.va.yamaha-an-x`, and an unknown or missing model id falls back safely to Oscairn.
 - **Per-note latching**: a note latches its model's oscillator high-pass coefficient and output polarity when it starts
-  (`MHPK` and `MINV` in `core/voices.h`): a sounding note keeps its own (no click on model switch), and the next note
+  (`MHPK` and `MINV` in `crates/va-core/src/kernel.rs`): a sounding note keeps its own (no click on model switch), and the next note
   plays the new one. The per-sample cost for a lane of Neutral voices is a test of four floats once a step.
-- **No model sets a parameter default.** Every parameter default is the `def` of `kParams`
-  (`src/engine.h`), which `Patch` copies (`src/engine.h`); see `docs/parameters.md`.
+- **No model sets a parameter default.** Every parameter default is the `def` of its `PARAMS` entry
+  (`crates/va-clap/src/params.rs`), which `Sound::default` copies (`crates/va-clap/src/sound.rs`); see `docs/parameters.md`.
 - The model's **hidden settings** are the raw patch parameters: 671 values in `core/params.inc`. CLAP
   parameters show 62 of them (54 controller box destinations, `docs/parameters.md`, and the 8 knobs'
   values); the other 609 are hidden. A sound's raw values are saved with the patch text and the CLAP
@@ -41,7 +41,7 @@ things act over time (its behavior, code). The parameters are in [parameters.md]
 
 ## The model file format
 
-`docs/model.schema.json` is the JSON Schema 2020-12 definition. Files are at most 1 MiB (`kMaxModelFileBytes`).
+`docs/model.schema.json` is the JSON Schema 2020-12 definition. Files are at most 1 MiB (`MAX_FILE_BYTES`).
 
 | Member | Type | Required | Range | Meaning |
 |---|---|---|---|---|
@@ -65,8 +65,8 @@ things act over time (its behavior, code). The parameters are in [parameters.md]
 
 ## The law tables
 
-Every named law table of `core/laws.inc` and `core/filters.inc` has a row. `tests/docs_tests.cpp`
-fails if a table is added to or removed from either file without a row here. `core/laws.cpp` holds
+Every named law table of `laws.rs` and `filters.rs` in `crates/va-core/src/data/` has a row. `crates/va-clap/tests/docs.rs`
+fails if a table is added to or removed from either file without a row here. `crates/va-core/src/laws.rs` holds
 further tables and formulas (the LFO laws, the drift, the saturator, the pan, the velocity
 sensitivities); they are not listed one by one, and their sources and fit errors are in
 [coverage.md](coverage.md).
@@ -76,43 +76,43 @@ last x of the table). "Effect" is what the engine uses the table for.
 
 | table | file | type | measured range | source | effect |
 |---|---|---|---|---|---|
-| `kOscLevel` | `core/laws.inc` | `Law` (knots) | 80..511 | the file's comment: our own recordings of the reference's audio output, measurement runs conv-laws (2026-11-13) and va-core (2026-11-14), outside this repository | oscillator out level (raw) to linear amplitude |
-| `kAmpLevel` | `core/laws.inc` | `Law` (knots) | 56..511 | the same | amplitude level (raw) to dB |
-| `kAmpAttack` | `core/laws.inc` | `Law` (knots) | 100..255 | the same | amplitude EG attack to a time constant (s), charging toward 1.5 and stopping at 1 |
-| `kAmpDecay` | `core/laws.inc` | `Law` (knots) | 100..255 | the same | amplitude EG decay to a time constant (s) |
-| `kAmpRelease` | `core/laws.inc` | `Law` (knots) | 112..255 | the same | amplitude EG release (above the low-release threshold) to a time constant (s) |
-| `kFegDecay` | `core/laws.inc` | `Law` (knots) | 144..208 | the same | filter EG decay to a time constant (s) |
-| `kFegRelease` | `core/laws.inc` | `Law` (knots) | 128..208 | the same | filter EG release to a time constant (s) |
-| `kShortAttack` | `core/laws.inc` | `Law` (knots) | 0..96 | the file's comment: onset-to-90 % times averaged over 5 or more renders per knot | EG attack under the attack table to a time constant (s) |
-| `kPitchCents` | `core/laws.inc` | `Law` (knots) | 0..504 | the file's comment: fit within 0.04 cents | oscillator pitch, distance from 504, to cents (symmetric) |
-| `kSyncOct` | `core/laws.inc` | `Law` (knots) | 0..192 | the file's comment: measurement run va-units-2026-12-14 (sines and saws at keys 24-108, the slave's ratio fitted per period through the window and the high-pass, or from harmonics 1-16) | sync pitch (raw) to the slave's octaves over its oscillator (2^(S / 48)) |
-| `kSyncKey` | `core/laws.inc` | `Law` (knots) | 0..3 | the same | the oscillator's octaves over key 72 at octave 3 (523.25 Hz) to the factor the whole sync pitch is scaled by (1 below) |
-| `kSyncEg` | `core/laws.inc` | `Law` (knots) | 192..448 | the same | sync EG depth (raw) to sync pitch steps at the oscillator EG's top |
-| `kSyncLfo` | `core/laws.inc` | `Law` (knots) | 224..448 | the same | sync LFO depth (raw) to sync pitch steps at the oscillator LFO's peak |
-| `kFmIndex` | `core/laws.inc` | `Law` (knots) | 8..255 | the file's comment: measurement run va-units-2026-12-14 (a sine carrier at key 60, a sine modulator at 622 Hz, the index from the sidebands) | FM level (raw) to log2 of the phase modulation index (radians, a full-scale sine modulator) |
-| `kNoiseLevel` | `core/laws.inc` | `Law` (knots) | 8..511 | the file's comment: measurement run va-units-2026-12-14 (oscillators off, filters thru; Welch spectra and RMS) | noise out level (raw) to dB re 511 |
-| `kNoiseLow` | `core/laws.inc` | `Law` (knots) | 0..127 | the same | noise tone (raw) to the shelf's gain under its corner (dB) |
-| `kNoiseHigh` | `core/laws.inc` | `Law` (knots) | 0..127 | the same | noise tone (raw) to the shelf's gain over its corner (dB) |
-| `kNoiseCorner` | `core/laws.inc` | `Law` (knots) | 0..127 | the same | noise tone (raw) to the shelf's corner (Hz) |
-| `kRing` | `core/laws.inc` | `Law` (knots) | 16..255 | the file's comment: measurement run va-units-2026-12-14 (a sine carrier at key 60, a sine on oscillator 3 at 622 Hz: the carrier and the two product lines) | ring level (raw) to the product's share of the output |
-| `kWaveShaper` | `core/laws.inc` | `Law` (knots) | -1..1 | the file's comment: measurement run va-units-2026-12-14 (a sine at key 48 at 19 shaper values 4-255, harmonics 1-100 with the 16.7 Hz high-pass undone) | wave shaper curve H(u) on [-1, 1] for a sine oscillator |
-| `kShaperEg` | `core/laws.inc` | `Law` (knots) | 1..255 | the same (8 EG depth takes at sustain 511 and 256) | wave shaper EG depth (raw) to shaper steps at the oscillator EG's top |
-| `kShaperLfo` | `core/laws.inc` | `Law` (knots) | 160..255 | the same (3 LFO depth takes at speed 150) | wave shaper LFO depth (raw) to shaper steps at the oscillator LFO's peak |
-| `kFc` | `core/filters.inc` | `float kFcX[]` / `kFcY[]` | 0..1023 | the file's comment: measurement run va-round5, batches F1-F3 (a held saw through each filter against the same saw through thru) | filter cutoff (raw) to Hz, log-frequency between knots |
-| `kResGain` | `core/filters.inc` | `float kResGainX[]` / `kResGainY[]` | 0..255 | the same | resonance to the pass-band gain (dB) |
-| `kHp24` | `core/filters.inc` | `float kHp24X[]` / `kHp24Y[]` | 16.542..159.788 | the same | HPF24's output gain (dB) by log2 fc x 12 |
-| `kHp18` | `core/filters.inc` | `float kHp18X[]` / `kHp18Y[]` | 69.155..159.788 | the same | HPF18's output gain (dB) by log2 fc x 12 |
-| `kHp12` | `core/filters.inc` | `float kHp12X[]` / `kHp12Y[]` | 16.542..165.645 | the same | HPF12's output gain (dB) by log2 fc x 12 |
-| `kHp6` | `core/filters.inc` | `float kHp6X[]` / `kHp6Y[]` | 69.155..159.788 | the same | HPF6's output gain (dB) by log2 fc x 12 |
-| `kBp6` | `core/filters.inc` | `float kBp6X[]` / `kBp6Y[]` | 16.341..172.461 | the same | BPF6's output gain (dB) at resonance 0 by log2 fc x 12 |
-| `kKeyFollowSemis` | `core/filters.inc` | `float[6]` | 6 entries | the file's comment: F2, 1/3, 1/2, 2/3, 1 and 2 octaves an octave, keys 36-96, within 0.03 semitone | semitones the cutoff moves for each key away from key 60, by the key-follow setting 0-5 (`core/laws.cpp`) |
-| `kVel` | `core/filters.inc` | `float kVelX[]` | 1..127 | the file's comment: F2, key 60, sensitivities -255..+255 at velocities 1/32/64/96/127, within 1.1 semitone | the velocity values the cutoff velocity law is measured at |
-| `kVelCut` | `core/filters.inc` | `float[5]` | 5 entries | the same | the cutoff's velocity sensitivity (semitones) at those velocities |
-| `kVelFeg` | `core/filters.inc` | `float kVelFegX[]` / `kVelFeg[]` | 1..127 | the same: +-128 and +255 at velocities 1/64/127, within 0.012 | the filter EG depth's velocity multiplier at those velocities |
+| `OSC_LEVEL` | `crates/va-core/src/data/laws.rs` | `Law` (knots) | 80..511 | the file's comment: our own recordings of the reference's audio output, measurement runs conv-laws (2026-11-13) and va-core (2026-11-14), outside this repository | oscillator out level (raw) to linear amplitude |
+| `AMP_LEVEL` | `crates/va-core/src/data/laws.rs` | `Law` (knots) | 56..511 | the same | amplitude level (raw) to dB |
+| `AMP_ATTACK` | `crates/va-core/src/data/laws.rs` | `Law` (knots) | 100..255 | the same | amplitude EG attack to a time constant (s), charging toward 1.5 and stopping at 1 |
+| `AMP_DECAY` | `crates/va-core/src/data/laws.rs` | `Law` (knots) | 100..255 | the same | amplitude EG decay to a time constant (s) |
+| `AMP_RELEASE` | `crates/va-core/src/data/laws.rs` | `Law` (knots) | 112..255 | the same | amplitude EG release (above the low-release threshold) to a time constant (s) |
+| `FEG_DECAY` | `crates/va-core/src/data/laws.rs` | `Law` (knots) | 144..208 | the same | filter EG decay to a time constant (s) |
+| `FEG_RELEASE` | `crates/va-core/src/data/laws.rs` | `Law` (knots) | 128..208 | the same | filter EG release to a time constant (s) |
+| `SHORT_ATTACK` | `crates/va-core/src/data/laws.rs` | `Law` (knots) | 0..96 | the file's comment: onset-to-90 % times averaged over 5 or more renders per knot | EG attack under the attack table to a time constant (s) |
+| `PITCH_CENTS` | `crates/va-core/src/data/laws.rs` | `Law` (knots) | 0..504 | the file's comment: fit within 0.04 cents | oscillator pitch, distance from 504, to cents (symmetric) |
+| `SYNC_OCT` | `crates/va-core/src/data/laws.rs` | `Law` (knots) | 0..192 | the file's comment: measurement run va-units-2026-12-14 (sines and saws at keys 24-108, the slave's ratio fitted per period through the window and the high-pass, or from harmonics 1-16) | sync pitch (raw) to the slave's octaves over its oscillator (2^(S / 48)) |
+| `SYNC_KEY` | `crates/va-core/src/data/laws.rs` | `Law` (knots) | 0..3 | the same | the oscillator's octaves over key 72 at octave 3 (523.25 Hz) to the factor the whole sync pitch is scaled by (1 below) |
+| `SYNC_EG` | `crates/va-core/src/data/laws.rs` | `Law` (knots) | 192..448 | the same | sync EG depth (raw) to sync pitch steps at the oscillator EG's top |
+| `SYNC_LFO` | `crates/va-core/src/data/laws.rs` | `Law` (knots) | 224..448 | the same | sync LFO depth (raw) to sync pitch steps at the oscillator LFO's peak |
+| `FM_INDEX` | `crates/va-core/src/data/laws.rs` | `Law` (knots) | 8..255 | the file's comment: measurement run va-units-2026-12-14 (a sine carrier at key 60, a sine modulator at 622 Hz, the index from the sidebands) | FM level (raw) to log2 of the phase modulation index (radians, a full-scale sine modulator) |
+| `NOISE_LEVEL` | `crates/va-core/src/data/laws.rs` | `Law` (knots) | 8..511 | the file's comment: measurement run va-units-2026-12-14 (oscillators off, filters thru; Welch spectra and RMS) | noise out level (raw) to dB re 511 |
+| `NOISE_LOW` | `crates/va-core/src/data/laws.rs` | `Law` (knots) | 0..127 | the same | noise tone (raw) to the shelf's gain under its corner (dB) |
+| `NOISE_HIGH` | `crates/va-core/src/data/laws.rs` | `Law` (knots) | 0..127 | the same | noise tone (raw) to the shelf's gain over its corner (dB) |
+| `NOISE_CORNER` | `crates/va-core/src/data/laws.rs` | `Law` (knots) | 0..127 | the same | noise tone (raw) to the shelf's corner (Hz) |
+| `RING` | `crates/va-core/src/data/laws.rs` | `Law` (knots) | 16..255 | the file's comment: measurement run va-units-2026-12-14 (a sine carrier at key 60, a sine on oscillator 3 at 622 Hz: the carrier and the two product lines) | ring level (raw) to the product's share of the output |
+| `WAVE_SHAPER` | `crates/va-core/src/data/laws.rs` | `Law` (knots) | -1..1 | the file's comment: measurement run va-units-2026-12-14 (a sine at key 48 at 19 shaper values 4-255, harmonics 1-100 with the 16.7 Hz high-pass undone) | wave shaper curve H(u) on [-1, 1] for a sine oscillator |
+| `SHAPER_EG` | `crates/va-core/src/data/laws.rs` | `Law` (knots) | 1..255 | the same (8 EG depth takes at sustain 511 and 256) | wave shaper EG depth (raw) to shaper steps at the oscillator EG's top |
+| `SHAPER_LFO` | `crates/va-core/src/data/laws.rs` | `Law` (knots) | 160..255 | the same (3 LFO depth takes at speed 150) | wave shaper LFO depth (raw) to shaper steps at the oscillator LFO's peak |
+| `FC` | `crates/va-core/src/data/filters.rs` | `FC_X`, `FC_Y` | 0..1023 | the file's comment: measurement run va-round5, batches F1-F3 (a held saw through each filter against the same saw through thru) | filter cutoff (raw) to Hz, log-frequency between knots |
+| `RES_GAIN` | `crates/va-core/src/data/filters.rs` | `RES_GAIN_X`, `RES_GAIN_Y` | 0..255 | the same | resonance to the pass-band gain (dB) |
+| `HP24` | `crates/va-core/src/data/filters.rs` | `HP24_X`, `HP24_Y` | 16.542..159.788 | the same | HPF24's output gain (dB) by log2 fc x 12 |
+| `HP18` | `crates/va-core/src/data/filters.rs` | `HP18_X`, `HP18_Y` | 69.155..159.788 | the same | HPF18's output gain (dB) by log2 fc x 12 |
+| `HP12` | `crates/va-core/src/data/filters.rs` | `HP12_X`, `HP12_Y` | 16.542..165.645 | the same | HPF12's output gain (dB) by log2 fc x 12 |
+| `HP6` | `crates/va-core/src/data/filters.rs` | `HP6_X`, `HP6_Y` | 69.155..159.788 | the same | HPF6's output gain (dB) by log2 fc x 12 |
+| `BP6` | `crates/va-core/src/data/filters.rs` | `BP6_X`, `BP6_Y` | 16.341..172.461 | the same | BPF6's output gain (dB) at resonance 0 by log2 fc x 12 |
+| `KEY_FOLLOW_SEMIS` | `crates/va-core/src/data/filters.rs` | `[f32; 6]` | 6 entries | the file's comment: F2, 1/3, 1/2, 2/3, 1 and 2 octaves an octave, keys 36-96, within 0.03 semitone | semitones the cutoff moves for each key away from key 60, by the key-follow setting 0-5 (`crates/va-core/src/laws.rs`) |
+| `VEL` | `crates/va-core/src/data/filters.rs` | `VEL_X` | 1..127 | the file's comment: F2, key 60, sensitivities -255..+255 at velocities 1/32/64/96/127, within 1.1 semitone | the velocity values the cutoff velocity law is measured at |
+| `VEL_CUT` | `crates/va-core/src/data/filters.rs` | `[f32; 5]` | 5 entries | the same | the cutoff's velocity sensitivity (semitones) at those velocities |
+| `VEL_FEG` | `crates/va-core/src/data/filters.rs` | `VEL_FEG_X`, `VEL_FEG` | 1..127 | the same: +-128 and +255 at velocities 1/64/127, within 0.012 | the filter EG depth's velocity multiplier at those velocities |
 
 ## Hidden settings: the raw patch parameters
 
-The engine's input is a `vcore::Patch`: one `int16_t` per raw parameter. Every one is listed in
+The engine's input is a `Patch` (`crates/va-core/src/patch.rs`): one `int16_t` per raw parameter. Every one is listed in
 `core/params.inc` as `X(id, "name", lo, hi, def)`, and that file is the source of every range and
 default; they are not repeated here. The file's own comment names the source: the reference analog
 model's published parameter interface (names, raw ranges and defaults, as its MIDI parameter tables
@@ -120,7 +120,7 @@ document them), reproduced so that a patch carries the reference's raw values.
 
 | file | entries | type | range and default | source | effect |
 |---|---|---|---|---|---|
-| `core/params.inc` | 671 | `int16_t` | one `lo..hi` and one `def` a line, in the file | the reference's published parameter interface (the file's comment) | the sound the engine plays: the core applies its measured laws to these values, and `vcore::notCovered` reports every value the engine does not reproduce by a measured law |
+| `core/params.inc` | 671 | `int16_t` | one `lo..hi` and one `def` a line, in the file | the reference's published parameter interface (the file's comment) | the sound the engine plays: the core applies its measured laws to these values, and `not_covered` reports every value the engine does not reproduce by a measured law |
 
 The shell exposes 54 of them as controller box destinations (60 destinations, ids 14-37, 40-43, 45-66, 68-77 of
 `docs/parameters.md`; ids 35-37, 45, 46 and 51 have no raw parameter) and saves the rest with the patch text (`vcore-patch/1`) and the CLAP state
@@ -135,15 +135,14 @@ The shell exposes 54 of them as controller box destinations (60 destinations, id
    library. Under any other CLAP host, copy `<Name>.ova-model/model.json` into `Oscairn VA/Items/org.oscairn.va.model/`
    (or `Items/org.oscairn.va.model/`) beside the `.clap` bundle.
    No recompilation is required.
-3. **Change a compiled law or add a raw parameter**: edit its table in `core/laws.inc` or `core/filters.inc`, or its
-   formula in `core/laws.cpp`, and record it in [coverage.md](coverage.md). `tests/docs_tests.cpp` checks the tables
-   above against the code.
-4. **Build and test**: `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build && ctest
-   --test-dir build --output-on-failure`.
+3. **Change a compiled law or add a raw parameter**: edit its table in `crates/va-core/src/data/`, its formula in
+   `crates/va-core/src/laws.rs`, or the parameter list `core/params.inc`, and record it in [coverage.md](coverage.md).
+   `crates/va-clap/tests/docs.rs` checks the tables above against the code.
+4. **Build and test**: `cargo test --release --workspace`; the tests through the CLAP ABI: README.md, "Build and test".
 
 ## The plan (not built)
 
-The rest of this file is the design for the port to Rust ([plan.md](plan.md), sections 4 and 5). It
+The rest of this file is the design for the shared building blocks ([plan.md](plan.md), section 5). It
 describes a model that is data with a file format and a selector; none of it is built today.
 
 In that design a sound stores its model's id and the player never sees it. An instrument with a different
@@ -322,7 +321,7 @@ the law, so none is forgotten.
   plugin's version. Not planned.
 - Law values as plugin parameters. Parameters are what a player changes.
 
-### 7. Before the port
+### 7. New laws
 
-New laws added to the C++ engine are written as knot tables with their thresholds beside them, not as
+New laws are written as knot tables with their thresholds beside them, not as
 formulas or numbers in code, so the law set does not gain new special cases to untangle later.

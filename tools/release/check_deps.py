@@ -45,10 +45,14 @@ def dotted_version(text):
 def check_macos(path):
     problems = []
     out = run('otool', '-L', path)
-    # Lines are tab-indented paths; the first is the file itself.
+    # Lines are tab-indented paths; the first is the file itself. A dylib (a cargo cdylib) also
+    # lists its own install name, which nothing loads: otool -D names it.
+    own = set(run('otool', '-D', path).splitlines()[1:])
     for line in out.splitlines()[1:]:
         line = line.strip()
         lib = line.split(' (')[0].strip()
+        if lib in own:
+            continue
         if not (lib.startswith('/usr/lib/') or lib.startswith('/System/')):
             problems.append(f'load command outside /usr/lib and /System: {lib}')
     out = run('otool', '-l', path)

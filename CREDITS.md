@@ -6,12 +6,17 @@ license notices in individual files remain authoritative.
 
 ## Vendored source
 
-- **CLAP API headers** (`third_party/clap/include/clap/`, version 1.2.10): the CLAP contributors.
-  [MIT license](third_party/clap/LICENSE); [pinned provenance](third_party/clap/upstream.json).
-- **Oscairn plugin SDK headers** (`third_party/oscairn-clap/include/oscairn-clap/`: `assets.h`, `memory.h`,
-  `sound-contexts.h`, `sound-contexts-plugin.hpp`, `ui.h`, `voice-budget.h`, `voice-budget-plugin.hpp`): the Oscairn
-  contributors (the copyright holders named in its licence). [MIT license](third_party/oscairn-clap/LICENSE);
-  [pinned provenance](third_party/oscairn-clap/upstream.json).
+- **Oscairn plugin SDK** (`third_party/oscairn-clap/`, a submodule; the plugin links its Rust bindings
+  `rust/oscairn-clap-sys/`, the tests use its C headers): the Oscairn contributors (the copyright holders named in its
+  licence). MIT license, `third_party/oscairn-clap/LICENSE`. `tests/include/oscairn-clap/assets.h` is a newer copy of one of
+  its headers.
+- **CLAP API headers** (`third_party/oscairn-clap/rust/clap-headers/`, in the same submodule; tests only): the CLAP
+  contributors. MIT license, `LICENSE` beside them.
+
+## Crates
+
+- **clap-sys** 0.5.0 (CLAP's types in Rust): its authors. MIT or Apache-2.0; taken under the
+  [MIT license](third_party/clap-sys/LICENSE-MIT).
 
 ## Laws and data
 

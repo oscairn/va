@@ -1,10 +1,11 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Build one platform's single-file .clap from a clean Release configure.
+# Build one platform's single-file .clap (the va-clap cdylib, renamed) from a clean release build.
 #
 #   build.sh <platform> <outdir>      e.g. build.sh macos-arm64 dist
 #
-# Writes <outdir>/<NAME>-<platform>.clap; the CMake tree goes under <outdir>/build-<platform>.
+# Writes <outdir>/<NAME>-<platform>.clap; the cargo target dir goes under <outdir>/build-<platform>
+# (or $CARGO_TARGET_DIR when set, without cleaning it first, so CI can cache the target dir).
 # Must run on a machine of the platform's OS (each release job runs on its own runner).
 set -eu
 cd "$(dirname "$0")/../.."
@@ -26,16 +27,25 @@ case $os in MINGW*|MSYS*|CYGWIN*) os=Windows ;; esac
     exit 1; }
 
 mkdir -p "$out"
-build=$out/build-$platform
-rm -rf "$build"
-set -- -S . -B "$build" -DCMAKE_BUILD_TYPE=Release
-if [ -n "${CMAKE_CXX_COMPILER_LAUNCHER:-}" ]; then
-  set -- "$@" "-DCMAKE_CXX_COMPILER_LAUNCHER=$CMAKE_CXX_COMPILER_LAUNCHER"
+if [ -n "${CARGO_TARGET_DIR:-}" ]; then
+  build=$CARGO_TARGET_DIR
+else
+  build=$out/build-$platform
+  rm -rf "$build"
 fi
-cmake "$@"
-cmake --build "$build" --parallel --config Release
-clap=$build/$CLAP_TARGET.clap
-[ -f "$clap" ] || clap=$build/Release/$CLAP_TARGET.clap  # multi-config generators (Visual Studio)
+# Apple silicon runners build the Intel plugin too: the platform names the target there.
+case $platform in
+  macos-x86_64) target=x86_64-apple-darwin ;;
+  macos-arm64) target=aarch64-apple-darwin ;;
+  *) target= ;;
+esac
+cargo build --locked --release -p "$CARGO_PACKAGE" --target-dir "$build" ${target:+--target "$target"}
+case $want in
+  Darwin) lib=lib$CARGO_LIB.dylib ;;
+  Linux) lib=lib$CARGO_LIB.so ;;
+  Windows) lib=$CARGO_LIB.dll ;;
+esac
+clap=$build/${target:+$target/}release/$lib
 cp "$clap" "$out/$NAME-$platform.clap"
 # The plugin's layout files go in a Layouts folder beside its build file (oscairn docs/layout-file.md).
 mkdir -p "$out/Layouts"

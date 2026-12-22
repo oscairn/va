@@ -1,0 +1,3 @@
+# the saved states are compared byte for byte; the stored renders are binary
+tests/states/*/*.state -text
+*.f32 binary

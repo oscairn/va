@@ -15,7 +15,6 @@
 #include "vcore.h"
 
 using namespace vcore;
-namespace vcore { const float* bandTables(); }  // laws.cpp
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
@@ -36,9 +35,9 @@ static const char* kProbeA =
 static Patch probeA() { Patch p; char e[200]; if (!readPatch(kProbeA, p, e, sizeof e)) { std::printf("probeA: %s\n", e); std::exit(1); } return p; }
 
 // The pattern (keys 84 88 91 88, sixteenths at 84 BPM, gate 0.9), split at every event; 3 s at 48 kHz.
-static std::vector<float> renderProbeA(int interleave, uint32_t seed, uint32_t blockFrames) {
+static std::vector<float> renderProbeA(uint32_t seed, uint32_t blockFrames) {
     auto core = std::make_unique<Core>();
-    core->prepare(48000); core->load(0, probeA()); core->setGain(0, 1, 0); core->seed(seed); core->setInterleave(interleave);
+    core->prepare(48000); core->load(0, probeA()); core->setGain(0, 1, 0); core->seed(seed);
     const double step = 60.0 / 84 / 4 * 48000;
     const int keys[] = {84, 88, 91, 88};
     struct Ev { long at; bool on; uint32_t v; int key; };
@@ -136,7 +135,7 @@ static void testCoverage() {
     CHECK(notCovered(p, g, 64) == 0);
     CHECK(keySounds(probeA(), 84, 100) && keySounds(probeA(), 96, 1) && !keySounds(probeA(), 60, 100) && !keySounds(probeA(), 97, 100));
     const PlanDesc d = describe(probeA());
-    CHECK(d.osc[0] == Wave::Saw && d.osc[1] == Wave::Saw && d.osc[2] == Wave::Off && d.filter[0] == 1 && d.filter[1] == 5 && d.count == 5);  // the square of width 0.5: a table
+    CHECK(d.osc[0] == Wave::Saw && d.osc[1] == Wave::Saw && d.osc[2] == Wave::Off && d.filter[0] == 1 && d.filter[1] == 5);  // the square of width 0.5: a table
     CHECK(estimateCost(d).voiceBlock > 5000 && estimateCost(d).voiceBlock < 15000 && estimateCost(d).rest < 4000);
 }
 
@@ -338,11 +337,6 @@ static void testAlias() {
     const double saw = aliasDb(0, 84), pulse = aliasDb(2, 84);
     std::printf("alias at 1047 Hz: saw %.1f dB, pulse %.1f dB\n", saw, pulse);
     CHECK(saw < -85 && pulse < -85);
-}
-
-static void testInterleaveIdentical() {
-    const auto a = renderProbeA(1, 7, 128), b = renderProbeA(2, 7, 128);
-    CHECK(a.size() == b.size() && !std::memcmp(a.data(), b.data(), a.size() * sizeof(float)));
 }
 
 static void testVoiceLifetime() {
@@ -1807,7 +1801,7 @@ static void testSaturators() {
 }
 
 static void testStatistics() {
-    const auto x = renderProbeA(2, 1, 128);
+    const auto x = renderProbeA(1, 128);
     const size_t half = x.size() / 2, win = 4800;
     std::vector<double> rms;
     for (size_t w = 0; w + win <= half; w += win) {
@@ -3836,7 +3830,7 @@ void testBatch5() {
 }
 
 int main() {
-    testText(); testCoverage(); testCutoffAgainstReference(); testFilterTypes(); testCalibration(); testOscLevel(); testAlias(); testReleaseThreshold(); testQuietEnd(); testLongSegment(); testBoxLaw(); testPitchDepthKnots(); testCurves();testFegDepthZero(); testTimeLaws(); testDrift(); testInterleaveIdentical(); testVoiceLifetime(); testPitchLfo(); testBoxDestinations(); testAgeing(); testPressureSource(); testWaveBox(); testWaves(); testSaturators(); testVelocitySensitivity(); testPanBox(); testPanModulation(); testKeyFollow(); testOutLevel(); testPortamento(); testPortamentoBox(); testMonoAndSingle(); testUnison(); testUnisonNotes(); testStatistics(); testSync(); testFm(); testNoise(); testRing(); testWaveShaper(); testOscEg(); testBoxSatAndPwLfo(); testFilterLfoWaves(); testKeyControllerSets(); testOscLevelVelocitySensitivity(); testOscReset(); testHpfResonance(); testAmpLfoWavesAndFilterLfoEnv(); testBatch3(); testBatch4(); testBatch5();
+    testText(); testCoverage(); testCutoffAgainstReference(); testFilterTypes(); testCalibration(); testOscLevel(); testAlias(); testReleaseThreshold(); testQuietEnd(); testLongSegment(); testBoxLaw(); testPitchDepthKnots(); testCurves();testFegDepthZero(); testTimeLaws(); testDrift(); testVoiceLifetime(); testPitchLfo(); testBoxDestinations(); testAgeing(); testPressureSource(); testWaveBox(); testWaves(); testSaturators(); testVelocitySensitivity(); testPanBox(); testPanModulation(); testKeyFollow(); testOutLevel(); testPortamento(); testPortamentoBox(); testMonoAndSingle(); testUnison(); testUnisonNotes(); testStatistics(); testSync(); testFm(); testNoise(); testRing(); testWaveShaper(); testOscEg(); testBoxSatAndPwLfo(); testFilterLfoWaves(); testKeyControllerSets(); testOscLevelVelocitySensitivity(); testOscReset(); testHpfResonance(); testAmpLfoWavesAndFilterLfoEnv(); testBatch3(); testBatch4(); testBatch5();
     std::printf("%s: %d failure(s)\n", failures ? "FAILED" : "ok", failures);
     return failures ? 1 : 0;
 }

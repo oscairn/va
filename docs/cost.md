@@ -2,8 +2,8 @@
 
 ## Method
 
-`tools/cost/cg.sh` builds `tools/vcbench.cpp` with the core at `-O3 -mcpu=cortex-a53` (g++ 13.3,
-aarch64 Linux, NEON) and runs each case under callgrind with one dump per measured 128-frame block
+`tools/cost/cg.sh` builds `tools/vcbench` and the plugin with `-C target-cpu=cortex-a53` (the Rust version of
+`rust-toolchain.toml`, aarch64 Linux, NEON) and runs each case under callgrind with one dump per measured 128-frame block
 at 48 kHz (the first measured block dropped). Cases, all on the "probe A" patch: rest (no voice), 1, 4,
 8 and 16 held voices, the pattern (keys 84 88 91 88, sixteenths at 84 BPM, gate 0.9; the
 engine keeps 4.1 voices on average), shedding 8 or 16 held voices in one block, and the plan
@@ -13,11 +13,46 @@ The gate: at most 15k instructions a voice at 8 voices, at most 4k at rest. **Re
 `cg.sh SRC OUT check` fails (exit 1) when a case's mean is more than 10 % over
 `tools/cost/baseline.txt`. It needs valgrind, so it is a documented script, run in the aarch64
 container (`docker run --rm -v "$PWD":/src:ro -v /tmp/cg:/out IMAGE sh /src/tools/cost/cg.sh /src /out check`),
-not a CTest test. Shown failing with a baseline lowered to 50000 for 8 voices (exit 1, "REGRESSION held8").
+not a test cargo runs. Shown failing with a baseline lowered to 50000 for 8 voices (exit 1, "REGRESSION held8").
+
+Every measurement below the next section is of the C++ versions (to 0.16.1), and the files and functions it names are theirs:
+`core.cpp` is now `crates/va-core/src/kernel.rs` and `engine.rs`.
+
+## The Rust port
+
+Instructions a 128-frame block, the same container and callgrind (3.22) for both: C++ 0.16.1 with g++ 13.3 `-O3 -mcpu=cortex-a53`,
+Rust 1.95 with `-C target-cpu=cortex-a53`.
+
+| case | C++ 0.16.1 | Rust |
+|---|---|---|
+| rest | 212 | 418 |
+| 1 / 4 held | 47,704 / 47,728 | 48,078 / 48,105 |
+| 8 held | 89,832 | 89,693 |
+| 16 held | 173,785 | 172,870 |
+| pattern | 56,141 | 56,022 |
+| hosted, rest | 550 | 396 |
+| hosted, 8 held | 92,246 | 90,804 |
+| hosted, 8 held over 5 sounds | 242,403 | 242,029 |
+| hosted, 8 held over 8 sounds | 385,735 | 385,985 |
+| hosted, rest, 8 sounds on the main port | 774 | 445 |
+| saw + LPF18 (plan 12), 8 held | 49,676 | 48,206 |
+| three oscillators (plan 10), 8 held | 107,132 | 108,300 |
+| unison 4 (plan 16), 8 held | 344,666 | 344,542 |
+| FM (plan 19), 8 held | 119,264 | 114,341 |
+| 16 boxes (plan 9), 8 held | 112,983 | 113,791 |
+| first-level instruction misses, hosted, 8 held in 1 / 5 sounds | 140 / 661 | 193 / 722 |
+| first-level data read misses, the same | 1,905 / 3,274 | 1,910 / 3,296 |
+
+The control step is one function for every kernel but the sync ones (the C++ version had one for each choice of filters and
+oscillator 3): the same instructions, less text. On Linux the code a control step runs outside the kernels is linked together
+(`.text.hot.va`). The first-level instruction cache of a Cortex-A53 has two ways, so the misses follow the addresses, which the
+compiler otherwise orders by hash: with the control step in several copies and no section, two builds that differed only in debug information had 634 and
+1,144 misses a block (5 sounds); with both changes, five builds with other hashes had 601-903. One more, with debug information, had
+2,377: the gate can still fail on a change that only moves code.
 
 ## Hosted cost (the plugin through CLAP)
 
-`tools/hostbench.cpp` drives the built plugin as the host does: a sound-context snapshot of probe A loaded, 128-frame blocks at
+`tools/hostbench.cpp` (C++, built by `cg.sh`) drives the built plugin as the host does: a sound-context snapshot of probe A loaded, 128-frame blocks at
 48 kHz, `active_voices` and `notes` after every block; `cg.sh` measures it as the `hosted-*` cases (per block: `process`,
 `active_voices` and `notes`). **Gate** (in `cg.sh check`): hosted at rest at most 1,000 instructions a block, with one sound and
 with 8 sounds prepared on the main port (`hosted-rest-s8-main`); hosted at 8 voices at most 3 % over the core alone (`held8`). Shown failing with the shell of commit bf4a13f (hosted rest 2,611: "SHELL GATE").

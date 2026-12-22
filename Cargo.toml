@@ -1,0 +1,28 @@
+[workspace]
+resolver = "2"
+members = ["crates/va-core", "crates/va-clap", "tests/vcore-capi", "tools/vcbench"]
+# the platform's bindings keep their own workspace (a submodule)
+exclude = ["third_party"]
+
+[workspace.package]
+version = "0.16.1"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+rust-version = "1.95"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+# `for f in 0..2` over a filter or an oscillator indexes several arrays at once; the constants are the reference's, as measured
+needless_range_loop = "allow"
+excessive_precision = "allow"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+
+[profile.dev]
+panic = "abort"

@@ -2,13 +2,14 @@
 
 ## Layers
 
-- `core/` is a plain C++17 library: no plugin API, OS, threads, files, heap, exceptions or RTTI.
-  The caller owns the `vcore::Core` object (`sizeof(Core)`, everything preallocated: 8 sounds, 64
-  voice slots). `core/vcore.h` is its whole interface.
-- `src/core_engine.cpp` implements the shell's `engine.h` on it; `src/plugin.cpp` is the only part
-  that knows CLAP. A sound is compiled on the main thread (`Core::compile`: the laws, libm allowed)
-  into a triple buffer per sound context and installed by the audio thread (`Core::install`, a copy)
-  before it renders, starts a note or applies a parameter: no lock, no data race.
+- `crates/va-core` is a `no_std` Rust crate: no plugin API, OS, threads, files or heap. The caller owns the memory of the
+  `engine::Core` (everything preallocated: 8 sounds, 64 voice slots; `Core::new_in`). With the feature `std` (the default) the
+  laws take `sin`, `exp` and the rest from the standard library, with `libm` from that crate; `scalar` runs one voice a lane on any target, for the tests.
+- `crates/va-clap` is the shell, the only part that knows CLAP: `ffi.rs` (the C callbacks, the only file with them), `shell.rs` (the
+  main thread: sounds, states, models), `audio.rs` (the audio thread: events, notes, the budget), `shared.rs` (what the two
+  share). A sound is compiled on the main thread (`compile`: the laws, libm allowed) into a triple buffer per sound context and
+  installed by the audio thread (`Core::install`, a copy) before it renders, starts a note or applies a parameter: no lock, no
+  data race.
 
 ## The patch and the laws
 
@@ -16,21 +17,21 @@ A patch is the reference model's own parameters in raw units, all 671 of them (`
 names, raw ranges and defaults of the reference model's published parameter interface, reproduced so that
 a patch carries its raw values; text form `vcore-patch/1 Id=value ...`). The format does
 not change when a feature is added: what the core does not reproduce is reported by
-`vcore::notCovered()` (`docs/coverage.md`). The laws (`core/laws.cpp`, knot tables in
-`core/laws.inc`) were fitted to our own recordings of the reference's audio output (probe patches, recorded
+`not_covered()` (`docs/coverage.md`). The laws (`crates/va-core/src/laws.rs`, knot tables in
+`crates/va-core/src/data/`) were fitted to our own recordings of the reference's audio output (probe patches, recorded
 and analysed by us in the measurement runs va-core, va-fidelity, va-round2, va-round3 and later, from 2026-11-14; the
 recordings and the analysis scripts are not published, and the docs name a run and its batch only to say where a figure came from); they turn raw values into physical ones once per sound: cutoff in Hz, section Qs and
 pass-band gain, time constants in seconds, levels in dB, cents.
 
 ## Plans
 
-A sound's voice plan is data: `vcore::PlanDesc` (which oscillator waves, each filter's type, and the
+A sound's voice plan is data: `PlanDesc` (which oscillator waves, each filter's type, and the
 stage list in signal order). Each stage is a plain function over
-structure-of-arrays state (`core/core.cpp`: `oscillators`, `filterRun`, `control`, `amp`); a plan's
-kernel is those functions composed at compile time (36 instances, chosen per sound by table
-lookup, no virtual call in the audio path). A stage a plan lacks is not in its loops. The same
+structure-of-arrays state (`kernel.rs`: `oscillators`, `filter_stage`, `control`, `amp`); a plan's
+kernel is those functions composed at compile time (one instance for each choice of the three oscillators' forms and of the
+filters present, and four with sync, FM, noise and the other rarer stages; chosen per sound by table lookup). A stage a plan lacks is not in its loops. The same
 description could drive another executor (a DSP or FPGA pipeline): the per-voice state layout is the
-`Field` list in `core/voices.h`.
+field list in `kernel.rs`.
 
 ## Voices and lanes
 
@@ -44,8 +45,7 @@ pass-band gain, a high-pass's gain) rides on the amplitude ramp. The type is cho
 switch outside the sample loop). F stays under 1.95 and q at least 0, so every section is stable (F^2 + 2qF < 4,
 qF < 2) whatever the EG, the boxes and the host's modulations add; the cutoff stops at 22.05 kHz. At rates other
 than 44.1 kHz each section's F and q are recomputed at control rate so its poles in seconds are the reference's at
-44.1 kHz (z' = z^(44100 / rate), in small quantities so that low cutoffs keep their precision). Filters run two
-lanes interleaved (bit-identical to one at a time; faster on in-order cores). A voice ends when its
+44.1 kHz (z' = z^(44100 / rate), in small quantities so that low cutoffs keep their precision). A voice ends when its
 amplitude envelope reaches exactly zero in its release, when its release reaches its quiet end (below), or when its fade
 (`choke`) ends; its slot is freed in the same step.
 
@@ -58,9 +58,9 @@ envelope's full span, approved by the project's owner: a release stored long (ra
 would otherwise keep a voice's cost long after it is inaudible.
 
 The bound is not a signal detector: it is the product of the gains on the voice's way out with its oscillators at full scale,
-taken where they could be largest (`quietEnds` in `core/core.cpp`). The oscillators' sum: each oscillator in the plan at its
+taken where they could be largest (`quiet_ends` in `kernel.rs`). The oscillators' sum: each oscillator in the plan at its
 top level (oscillators 1-2 at raw 511, since a box or the host's modulation may take them there; oscillator 3 at its own) times
-the tables' largest sample (`kTabPeak`, 1.281; a pulse of another width than 0.5 is two reads: twice that). Each filter's
+the tables' largest sample (`TAB_PEAK`, 1.281; a pulse of another width than 0.5 is two reads: twice that). Each filter's
 resonant peak, 1 / (q sqrt(1 - q^2 / 4)) a section (1 at q of sqrt 2 and above, no bound at q under 1e-4), at the damping it
 would have at the highest cutoff the voice can still reach: the cutoff as the boxes and the host set it now, the filter EG at
 its level now if it raises the cutoff (it only falls in the release), the voice's key follow, velocity and drift, and the
@@ -105,7 +105,7 @@ note takes its sounding voices over and needs no room.
 Draft 2's `importance` lists each sound's 16 least important notes through the SDK's `Importance` helper, from the same
 description the give-ups use (`Plugin::describe`). Weight: the note's engine voices (its unison width). Level: its gain at
 the output, the amplitude envelope times the volume expression and the fade, the sound's level laws and calibration and its
-Level parameter (`vcore::Core::output`, no pass over samples; velocity does not scale this engine's level), 0 dB being an
+Level parameter (`Core::output`, no pass over samples; velocity does not scale this engine's level), 0 dB being an
 oscillator at full scale; the unison copies' own gains are left out. State: held (key down), pedaled (key up, the sustain
 pedal holding it) or released; a note below -60 dBFS counts as released unless struck in the last 50 ms. Age: the note-on
 serial, and the time since the note-on from the host's `steady_time`. A new note makes room through the SDK's `victim()`;
@@ -179,11 +179,14 @@ What would need care in fixed point:
 
 ## SIMD and targets
 
-The kernels use only the small vector type in `core/vsimd.h` (NEON, SSE2, scalar). AVX2 would be a
-new branch there with `W = 8` and a second compilation of `core.cpp` behind a runtime CPU check;
+The kernels use only the small vector type in `crates/va-core/src/simd/` (NEON, SSE2, scalar). AVX2 would be a
+new branch there with `W = 8` and a second compilation of the kernels behind a runtime CPU check;
 pools are 64 voices, a multiple of 8, so nothing else changes. Targets: macOS arm64, Linux arm64 and
-x86_64, Windows x86_64 (MSVC; GCC/Clang-only constructs are guarded: the inline-assembly FTZ and the
-`always_inline` attribute). The Windows CI and release jobs exist but have never run.
+x86_64, Windows x86_64, and any target without an operating system through the scalar back end or its own.
+
+A Rust build never fuses a multiplication and an addition the source does not (`fma` in the kernels is explicit), so what the
+scalar, the SSE2 and the NEON audio path compute does not depend on the compiler's version. The C++ version let the compiler choose: its released builds differ from
+this core only by those choices.
 
 ## Sleeping
 
