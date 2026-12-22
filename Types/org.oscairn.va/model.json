@@ -10,7 +10,7 @@
     "format": "org.oscairn.va.model"
   },
   "storage": "managed",
-  "folder": "Models",
+  "folder": "Items/org.oscairn.va.model",
   "identity": "id",
   "fields": []
 }

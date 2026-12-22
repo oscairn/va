@@ -47,8 +47,8 @@ uint32_t envCap(const char* name, long ceiling) {
 // The tighter of a host limit and a cap; 0 means none.
 uint32_t tighter(uint32_t host, uint32_t cap) { return host && (!cap || host < cap) ? host : cap; }
 
-// The plugin binary's path from clap_entry.init: used as a fallback location for Models/
-// when running under a host without oscairn.assets.
+// The plugin binary's path from clap_entry.init: used as a fallback location for
+// Items/org.oscairn.va.model/ (and legacy Models/) when running under a host without oscairn.assets.
 std::mutex& pluginPathMutex() { static std::mutex m; return m; }
 std::string& pluginPathStorage() { static std::string p; return p; }
 
@@ -126,6 +126,8 @@ std::vector<Model> discoverModels(const clap_host_t* host, std::vector<std::stri
     if (!pluginPath.empty()) {
         const fs::path dir = fs::path(pluginPath).parent_path();
         if (!dir.empty()) {
+            folders.push_back((dir / "Oscairn VA" / "Items" / kModelFormat).string());
+            folders.push_back((dir / "Items" / kModelFormat).string());
             folders.push_back((dir / "Oscairn VA" / "Models").string());
             folders.push_back((dir / "Models").string());
         }

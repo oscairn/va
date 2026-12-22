@@ -251,6 +251,7 @@ void shippedModelsAndParser() {
     const std::string typeDoc = readFile(dir + "/Types/org.oscairn.va/model.json");
     check(typeDoc.find("\"org.oscairn.va.model\"") != std::string::npos, "Types/org.oscairn.va/model.json declares org.oscairn.va.model");
     check(typeDoc.find("\".ova-model\"") != std::string::npos, "Types/org.oscairn.va/model.json declares .ova-model folder suffix");
+    check(typeDoc.find("\"Items/org.oscairn.va.model\"") != std::string::npos, "Types/org.oscairn.va/model.json declares Items/org.oscairn.va.model folder");
 
     const std::string schema = readFile(dir + "/docs/model.schema.json");
     check(schema.find("\"org.oscairn.va.model\"") != std::string::npos, "docs/model.schema.json names org.oscairn.va.model");
