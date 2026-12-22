@@ -1,0 +1,24 @@
+[package]
+name = "va-clap"
+description = "CLAP shell of the virtual analog engine (docs/design.md)"
+# the plugin's version, as its descriptor says it
+version = "0.16.1"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+va-core = { path = "../va-core" }
+# the platform's extension bindings, pre-generated, with clap-sys 0.5.0's own CLAP types
+# (third_party/oscairn-clap is a submodule at the pinned commit)
+oscairn-clap-sys = { path = "../../third_party/oscairn-clap/rust/oscairn-clap-sys" }
+
+[features]
+# One voice a lane (as on a target without a vector back end), for the tests.
+scalar = ["va-core/scalar"]
+
+[lints]
+workspace = true

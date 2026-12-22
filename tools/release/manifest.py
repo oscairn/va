@@ -215,10 +215,6 @@ def main():
     if plugin['version'] != version:
         sys.exit(f"manifest.py: tag {tag} says {version} but the plugin "
                  f"({c['PLUGIN_VERSION_FILE']}) reports {plugin['version']}")
-    cmake = re.search(r'project\(\w+ VERSION ([0-9]+\.[0-9]+\.[0-9]+)',
-                      open(os.path.join(REPO, 'CMakeLists.txt'), encoding='utf-8').read()).group(1)
-    if cmake != version:
-        sys.exit(f'manifest.py: tag says {version} but CMakeLists.txt says {cmake}')
 
     builds = []
     for name in sorted(os.listdir(dist)):
@@ -245,7 +241,7 @@ def main():
     revision = git('rev-parse', 'HEAD')
     if not re.fullmatch(r'[0-9a-f]{40}', revision):
         sys.exit(f'manifest.py: HEAD is not a full commit hash: {revision!r}')
-    oscairn_clap = json.load(open(os.path.join(REPO, c['OSCAIRN_CLAP_UPSTREAM']), encoding='utf-8'))['commit']
+    oscairn_clap = git('ls-tree', 'HEAD', c['OSCAIRN_CLAP_SUBMODULE']).split()[2]  # the submodule's commit
 
     plugin_row = {'format': 'clap', 'id': plugin['id'], 'version': plugin['version'],
                   'name': plugin['name'], 'kind': c['PLUGIN_KIND']}

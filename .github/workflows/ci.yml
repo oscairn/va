@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       cache:
-        description: 'Use build caches (set false for a cold build)'
+        description: 'Use the Cargo build caches (off: every job builds from nothing and saves nothing)'
         type: boolean
         default: true
 
@@ -17,55 +17,77 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
   build-and-test:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: linux-x86_64
-            os: ubuntu-24.04
-            compiler: gcc
-          - name: linux-arm64
-            os: ubuntu-24.04-arm
-            compiler: gcc
-          - name: macos
-            os: macos-15
-            compiler: appleclang
-          # Unexercised so far (no remote to run it on): the core's tests and the plugin build.
-          - name: windows-x86_64
-            os: windows-2022
-            compiler: msvc
+          - { name: linux-x86_64, os: ubuntu-24.04, lib: libva_clap.so }
+          - { name: linux-arm64, os: ubuntu-24.04-arm, lib: libva_clap.so }
+          - { name: macos-arm64, os: macos-15, lib: libva_clap.dylib }
+          # built on the Apple silicon runner, which does not run its tests
+          - { name: macos-x86_64, os: macos-15, lib: libva_clap.dylib, target: x86_64-apple-darwin }
+          - { name: windows-x86_64, os: windows-2022, lib: va_clap.dll }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    # bash everywhere: PowerShell would let a failing first command of a step pass
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
-      - name: Plugin version equals CMake project version
-        if: runner.os != 'Windows'
-        run: |
-          cmake_v=$(sed -n 's/^project(oscairn_va VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
-          plugin_v=$(python3 tools/release/version.py)
-          [ -n "$cmake_v" ] && [ "$cmake_v" = "$plugin_v" ] || { echo "CMake says '$cmake_v', the plugin descriptor says '$plugin_v'"; exit 1; }
-      - uses: hendrikmuhs/ccache-action@v1.2.24
-        if: runner.os != 'Windows' && (github.event_name != 'workflow_dispatch' || inputs.cache != false) && vars.OSCAIRN_CI_CACHE != 'off'
         with:
-          key: va-${{ matrix.os }}-${{ matrix.compiler }}-Release-none
-          max-size: 200M
-          evict-old-files: job
-      - name: Configure
-        if: runner.os != 'Windows'
-        env:
-          CMAKE_CXX_COMPILER_LAUNCHER: ${{ (github.event_name != 'workflow_dispatch' || inputs.cache != false) && vars.OSCAIRN_CI_CACHE != 'off' && 'ccache' || '' }}
-        run: >
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-          ${CMAKE_CXX_COMPILER_LAUNCHER:+-DCMAKE_CXX_COMPILER_LAUNCHER=$CMAKE_CXX_COMPILER_LAUNCHER}
-      - name: Configure (MSVC)
-        if: runner.os == 'Windows'
-        run: cmake -S . -B build
+          submodules: true
+      - name: Toolchain (pinned by rust-toolchain.toml)
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          if [ -n "${{ matrix.target }}" ]; then rustup target add ${{ matrix.target }}; fi
+      - name: Cache Cargo
+        if: (github.event_name != 'workflow_dispatch' || inputs.cache != false) && vars.OSCAIRN_CI_CACHE != 'off'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: cargo-ci-${{ matrix.name }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', 'tools/*/Cargo.toml', 'tests/*/Cargo.toml') }}
+      - name: Format and lints
+        if: matrix.name == 'linux-x86_64'
+        run: |
+          # (our packages: --all would also take the submodule's)
+          cargo fmt --check -p va-core -p va-clap -p vcbench -p vcore-capi
+          cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Build
-        run: cmake --build build --parallel --config Release
+        run: cargo build --locked --release --workspace ${{ matrix.target && format('--target {0}', matrix.target) }}
       - name: Test
-        run: ctest --test-dir build --output-on-failure -C Release
+        if: matrix.target == ''
+        run: cargo test --locked --release --workspace
+      - name: Test one voice a lane (the scalar back end)
+        if: matrix.name == 'linux-x86_64'
+        run: cargo test --locked --release -p va-core -p va-clap --features va-core/scalar,va-clap/scalar --target-dir target/scalar
+      - name: Test through the CLAP ABI, and the core's own tests (C++)
+        if: matrix.target == '' && runner.os != 'Windows'
+        run: |
+          cmake -S tests -B build -DCMAKE_BUILD_TYPE=Release -DVA_CLAP="$PWD/target/release/${{ matrix.lib }}" -DVCORE_CAPI="$PWD/target/release/libvcore_capi.a"
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
+      - name: Load the plugin (its entry, factory and one instance)
+        if: matrix.target == ''
+        run: python3 tools/load-plugin.py target/release/${{ matrix.lib }} || python tools/load-plugin.py target/release/${{ matrix.lib }}
+
+  no-std:
+    # The core builds without the standard library, for an instrument with no operating system.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - run: rustup target add thumbv7em-none-eabihf
+      - run: cargo build --locked --release -p va-core --no-default-features --features libm --target thumbv7em-none-eabihf
 
   # The instruction gate (docs/cost.md) on aarch64, as the device runs: callgrind on the core and the CLAP shell.
   cost:
@@ -73,44 +95,43 @@ jobs:
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
       - name: Tools
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends g++ valgrind
       - name: Instruction gate
         run: sh tools/cost/cg.sh "$PWD" "$RUNNER_TEMP/cost" check
 
+  # The C++ tests against an instrumented plugin and core (standard library included: a compiler option that is still unstable, so
+  # RUSTC_BOOTSTRAP lets the pinned toolchain take it).
   sanitizers:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: asan-ubsan
-            flags: -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer
-          - name: tsan
-            flags: -fsanitize=thread
+          - { name: asan-ubsan, rust: address, flags: '-fsanitize=address,undefined -fno-sanitize-recover=undefined' }
+          - { name: tsan, rust: thread, flags: -fsanitize=thread }
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
       # ThreadSanitizer cannot map its shadow memory with the runner kernel's default ASLR entropy.
       - name: Lower ASLR entropy
         run: sudo sysctl vm.mmap_rnd_bits=28
-      - uses: hendrikmuhs/ccache-action@v1.2.24
-        if: (github.event_name != 'workflow_dispatch' || inputs.cache != false) && vars.OSCAIRN_CI_CACHE != 'off'
-        with:
-          key: va-ubuntu-24.04-clang-Debug-${{ matrix.name }}
-          max-size: 200M
-          evict-old-files: job
-      - name: Configure
-        env:
-          CMAKE_CXX_COMPILER_LAUNCHER: ${{ (github.event_name != 'workflow_dispatch' || inputs.cache != false) && vars.OSCAIRN_CI_CACHE != 'off' && 'ccache' || '' }}
-        run: >
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=clang++
-          ${CMAKE_CXX_COMPILER_LAUNCHER:+-DCMAKE_CXX_COMPILER_LAUNCHER=$CMAKE_CXX_COMPILER_LAUNCHER}
-          "-DCMAKE_CXX_FLAGS=${{ matrix.flags }} -g"
-          "-DCMAKE_EXE_LINKER_FLAGS=${{ matrix.flags }}"
-          "-DCMAKE_MODULE_LINKER_FLAGS=${{ matrix.flags }}"
       - name: Build
-        run: cmake --build build --parallel
+        env:
+          RUSTC_BOOTSTRAP: 1
+          RUSTFLAGS: -Zsanitizer=${{ matrix.rust }}
+        run: |
+          rustup component add rust-src
+          cargo build --locked --release -Zbuild-std=std,panic_abort --target x86_64-unknown-linux-gnu -p va-clap -p vcore-capi
+          lib="$PWD/target/x86_64-unknown-linux-gnu/release"
+          cmake -S tests -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+            "-DCMAKE_CXX_FLAGS=${{ matrix.flags }} -g" "-DCMAKE_EXE_LINKER_FLAGS=${{ matrix.flags }} -rdynamic" \
+            -DVA_CLAP="$lib/libva_clap.so" -DVCORE_CAPI="$lib/libvcore_capi.a"
+          cmake --build build --parallel
       - name: Test
         env:
           ASAN_OPTIONS: detect_leaks=1

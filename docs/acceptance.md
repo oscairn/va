@@ -1,6 +1,6 @@
 # Acceptance: the "probe A" patch against the reference
 
-The patch: "probe A", a two-oscillator arpeggiated probe part played on the reference alone (effects and arpeggio off), as `tools/vcbench.cpp` and
+The patch: "probe A", a two-oscillator arpeggiated probe part played on the reference alone (effects and arpeggio off), as `tools/vcbench` and
 `tests/core/test_core.cpp` hold it. Reference recordings (44.1 kHz) and the analysis scripts are in
 measurement run va-core (2026-11-14) and measurement run va-fidelity (2026-11-14) (outside this
 repository): one note at keys 84, 88, 90, 91 and 96 (on 0.3 s, off 1.3 s; 9 / 3 / 5 / 3 / 5 takes). The
@@ -70,7 +70,7 @@ same analysis (`analysis/eng.py`).
 | the same at 48 kHz (poles mapped) | 9 | within 0.3 dB to cutoff 840; LPF24 at 900 0.54 dB RMS, 0.81 max | | informative: a known difference |
 | the same at 96 kHz | 9 | 0.2-0.8 dB RMS at cutoffs from 720 (2.2 dB max at LPF24 900) | | informative: a known difference |
 
-The resonance law's misfits (resonance over 32 at cutoffs over 2.1 kHz, `docs/coverage.md`) are reported by `vcore::notCovered`.
+The resonance law's misfits (resonance over 32 at cutoffs over 2.1 kHz, `docs/coverage.md`) are reported by `not_covered`.
 
 **Rerun in round 4** (the saw-ladder cutoff law and the part's filter offsets; measurement run va-round4, analysis
 accept-probeA-item0). The hold-to-release step was the performance's own offsets: its common block holds FEG Depth 65 and

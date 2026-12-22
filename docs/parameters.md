@@ -2,58 +2,58 @@
 
 Every CLAP parameter of every plugin in this repository (one plugin, `org.oscairn.va`), one row each:
 id, name, patch-text key, range, default, stepped or not, unit or value labels, module, whether a model
-sets the default, and what it does. The table is generated from the code's parameter list (`kParams`,
-`src/engine.h`) and checked against it by `tests/docs_tests.cpp`: the ids, names, patch-text keys,
+sets the default, and what it does. The table is checked against the code's parameter list (`PARAMS`,
+`crates/va-clap/src/params.rs`) by `crates/va-clap/tests/docs.rs`: the ids, names, patch-text keys,
 minimums, maximums, defaults, stepped flags and modules must match, or the test fails. The "Unit /
 value labels" column of a destination that has a raw patch parameter must name it, "Model default"
 must say No, and "What it does" must be a whole sentence (ending in a full stop, brackets and code
 spans closed); the rest of those two columns is free text and is not checked.
 
-A parameter's id is its index in `kParams` and never moves: host automation and saved states point at
+A parameter's id is its index in `PARAMS` and never moves: host automation and saved states point at
 it. New parameters go at the end.
 
 ## How the host sees a parameter
 
 - Every parameter is automatable (`CLAP_PARAM_IS_AUTOMATABLE`). A stepped parameter also carries
-  `CLAP_PARAM_IS_STEPPED` and takes whole numbers (`paramInfo`, `src/plugin.cpp`).
-- A parameter whose `destOf` is not -1 also carries `CLAP_PARAM_IS_MODULATABLE` (ids 14-37, 40-43,
+  `CLAP_PARAM_IS_STEPPED` and takes whole numbers (`params_info`, `crates/va-clap/src/ffi.rs`).
+- A parameter with a `dest` also carries `CLAP_PARAM_IS_MODULATABLE` (ids 14-37, 40-43,
   45-66, 68-77): a `CLAP_EVENT_PARAM_MOD` adds raw steps to the destination together with its boxes.
-- The CLAP `module` string of every parameter is empty (`paramInfo` leaves it zeroed). The grouping a
-  user sees comes from the `oscairn.ui` hints (`paramHint`), not from the parameter list.
-- A value event is clamped to the range and rounded for a stepped parameter (`clampParam`); a value
-  outside the range cannot reach the engine. `paramText` shows the oscillator waves (Saw, Saw 2, Square, Triangle, Sine), the switches (Off, On),
+- The CLAP `module` string of every parameter is empty (`params_info` leaves it zeroed). The grouping a
+  user sees comes from the `oscairn.ui` hints (`ui_hint`), not from the parameter list.
+- A value event is clamped to the range and rounded for a stepped parameter (`sound::clamp`); a value
+  outside the range cannot reach the engine. `params_to_text` shows the oscillator waves (Saw, Saw 2, Square, Triangle, Sine), the switches (Off, On),
   Mono/Poly, the Output Bus (Main, Bus 1 to 8) and the Model (Neutral, plus each loaded model's name) by name, any other stepped or destination parameter as
-  an integer and the others with three decimals; `paramFromText` reads a name (any case), a model id, or a decimal.
+  an integer and the others with three decimals; `params_from_text` reads a name (any case), a model id, or a decimal.
 - The shell's values (ids 0-13), the raw patch and the Output Bus are saved (`oscairn-va-state 5`,
   `oscairn-va-contexts/5`), then the Model's stable id string as one more token only when it is not Neutral (a state with no token is Neutral, as
   every state saved before models: the same bytes as before; legacy `yamaha-an-x` / `1` states still load, and an unknown or missing model id falls back to Neutral); ids 38-39 are performance controllers and are not saved. A state 4 (no
-  Output Bus) still loads, on Main; older formats are not read (`kStateHeader4`, `src/plugin.cpp`).
+  Output Bus) still loads, on Main; older formats are not read (`STATE_4`, `crates/va-clap/src/shell.rs`).
 
 ## The table
 
 "Model default" says whether a model sets the parameter's default. No model does: the engine is the
-reference's model with its laws compiled in, and every default is the `def` of `kParams`
-(`src/engine.h`), which `Patch` copies into every value it holds (`src/engine.h:110`). The knobs'
-`512/1023` is the reference's default knob value, a constant in the code (`kKnobDefault`), not a
+reference's model with its laws compiled in, and every default is the `def` of its `PARAMS`
+entry (`crates/va-clap/src/params.rs`), which `Sound::default` copies into every value it holds (`crates/va-clap/src/sound.rs`). The knobs'
+`512/1023` is the reference's default knob value, a constant in the code (`KNOB`), not a
 model. See [models.md](models.md).
 
 | id | name | patch-text key | min | max | default | stepped | unit / value labels | module | model default | what it does |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 0 | Level | `level` | 0 | 1 | 1 | no | linear gain, 1 = the patch's own level | none | No | The sound's output level (`setGain`, `src/core_engine.cpp`); 0 is silent. |
-| 1 | Pan | `pan` | -1 | 1 | 0 | no | -1 left, 1 right | none | No | The sound's output pan (`setGain`, `src/core_engine.cpp`). |
-| 2 | Polyphony Limit | `polyphony` | 1 | 64 | 64 | yes | engine voices, 1 to 64 | none | No | The most engine voices the sound keeps; a unison note counts as its 2 or 4 voices (`soundLimits`, `src/plugin.cpp`). |
-| 3 | Knob 1 | `knob1` | 0 | 1 | 512/1023 | no | 0..1, the raw knob value / 1023 | none | No | The part's knob 1 as a controller box source (`setKnob`); a sound starts at its patch's own knob value. |
-| 4 | Knob 2 | `knob2` | 0 | 1 | 512/1023 | no | 0..1, the raw knob value / 1023 | none | No | The part's knob 2 as a controller box source (`setKnob`). |
-| 5 | Knob 3 | `knob3` | 0 | 1 | 512/1023 | no | 0..1, the raw knob value / 1023 | none | No | The part's knob 3 as a controller box source (`setKnob`). |
-| 6 | Knob 4 | `knob4` | 0 | 1 | 512/1023 | no | 0..1, the raw knob value / 1023 | none | No | The part's knob 4 as a controller box source (`setKnob`). |
-| 7 | Knob 5 | `knob5` | 0 | 1 | 512/1023 | no | 0..1, the raw knob value / 1023 | none | No | The part's knob 5 as a controller box source (`setKnob`). |
-| 8 | Knob 6 | `knob6` | 0 | 1 | 512/1023 | no | 0..1, the raw knob value / 1023 | none | No | The part's knob 6 as a controller box source (`setKnob`). |
-| 9 | Knob 7 | `knob7` | 0 | 1 | 512/1023 | no | 0..1, the raw knob value / 1023 | none | No | The part's knob 7 as a controller box source (`setKnob`). |
-| 10 | Knob 8 | `knob8` | 0 | 1 | 512/1023 | no | 0..1, the raw knob value / 1023 | none | No | The part's knob 8 as a controller box source (`setKnob`). |
-| 11 | Ribbon | `ribbon` | 0 | 1 | 0 | no | 0..1, as a 7-bit controller (0..127) | none | No | The ribbon as controller box source 6 (`setPanel`, `src/core_engine.cpp`). |
-| 12 | Switch 1 | `switch1` | 0 | 1 | 0 | yes | 0 off, 1 on | none | No | Switch 1 as controller box source 16 (`setPanel`). |
-| 13 | Switch 2 | `switch2` | 0 | 1 | 0 | yes | 0 off, 1 on | none | No | Switch 2 as controller box source 17 (`setPanel`). |
-| 14 | Osc 1 Pitch LFO Depth | none | 0 | 494 | 247 | no | raw steps of `Osc1OscillatorPitchLFODepth` | none | No | Controller box destination: oscillator 1's pitch LFO depth (`setDestination`; a modulation adds raw steps, `modulateDestination`). |
+| 0 | Level | `level` | 0 | 1 | 1 | no | linear gain, 1 = the patch's own level | none | No | The sound's output level (`set_gain`, `crates/va-core/src/engine.rs`); 0 is silent. |
+| 1 | Pan | `pan` | -1 | 1 | 0 | no | -1 left, 1 right | none | No | The sound's output pan (`set_gain`, `crates/va-core/src/engine.rs`). |
+| 2 | Polyphony Limit | `polyphony` | 1 | 64 | 64 | yes | engine voices, 1 to 64 | none | No | The most engine voices the sound keeps; a unison note counts as its 2 or 4 voices (`soft_limit`, `crates/va-clap/src/audio.rs`). |
+| 3 | Knob 1 | `knob1` | 0 | 1 | 512/1023 | no | 0..1, the raw knob value / 1023 | none | No | The part's knob 1 as a controller box source (`set_knob`); a sound starts at its patch's own knob value. |
+| 4 | Knob 2 | `knob2` | 0 | 1 | 512/1023 | no | 0..1, the raw knob value / 1023 | none | No | The part's knob 2 as a controller box source (`set_knob`). |
+| 5 | Knob 3 | `knob3` | 0 | 1 | 512/1023 | no | 0..1, the raw knob value / 1023 | none | No | The part's knob 3 as a controller box source (`set_knob`). |
+| 6 | Knob 4 | `knob4` | 0 | 1 | 512/1023 | no | 0..1, the raw knob value / 1023 | none | No | The part's knob 4 as a controller box source (`set_knob`). |
+| 7 | Knob 5 | `knob5` | 0 | 1 | 512/1023 | no | 0..1, the raw knob value / 1023 | none | No | The part's knob 5 as a controller box source (`set_knob`). |
+| 8 | Knob 6 | `knob6` | 0 | 1 | 512/1023 | no | 0..1, the raw knob value / 1023 | none | No | The part's knob 6 as a controller box source (`set_knob`). |
+| 9 | Knob 7 | `knob7` | 0 | 1 | 512/1023 | no | 0..1, the raw knob value / 1023 | none | No | The part's knob 7 as a controller box source (`set_knob`). |
+| 10 | Knob 8 | `knob8` | 0 | 1 | 512/1023 | no | 0..1, the raw knob value / 1023 | none | No | The part's knob 8 as a controller box source (`set_knob`). |
+| 11 | Ribbon | `ribbon` | 0 | 1 | 0 | no | 0..1, as a 7-bit controller (0..127) | none | No | The ribbon as controller box source 6 (`set_panel`, `crates/va-core/src/engine.rs`). |
+| 12 | Switch 1 | `switch1` | 0 | 1 | 0 | yes | 0 off, 1 on | none | No | Switch 1 as controller box source 16 (`set_panel`). |
+| 13 | Switch 2 | `switch2` | 0 | 1 | 0 | yes | 0 off, 1 on | none | No | Switch 2 as controller box source 17 (`set_panel`). |
+| 14 | Osc 1 Pitch LFO Depth | none | 0 | 494 | 247 | no | raw steps of `Osc1OscillatorPitchLFODepth` | none | No | Controller box destination: oscillator 1's pitch LFO depth (`set_destination`; a modulation adds raw steps, `modulate_destination`). |
 | 15 | Osc 2 Pitch LFO Depth | none | 0 | 494 | 247 | no | raw steps of `Osc2OscillatorPitchLFODepth` | none | No | Controller box destination: oscillator 2's pitch LFO depth. |
 | 16 | Osc 1 Level | none | 0 | 511 | 511 | no | raw steps of `Osc1OscillatorOutLevel` | none | No | Controller box destination: oscillator 1's out level (an oscillator at level 0 in the patch stays off). |
 | 17 | Osc 2 Level | none | 0 | 511 | 0 | no | raw steps of `Osc2OscillatorOutLevel` | none | No | Controller box destination: oscillator 2's out level (the raw parameter's own default is 511, this parameter's is 0). |
@@ -77,11 +77,11 @@ model. See [models.md](models.md).
 | 35 | Osc 1 Frequency (cents) | none | -3600 | 3600 | 0 | no | cents, an offset from 0 | none | No | Controller box destination: oscillator 1's frequency offset (no raw patch parameter; not saved with the patch). |
 | 36 | Osc 2 Frequency (cents) | none | -3600 | 3600 | 0 | no | cents, an offset from 0 | none | No | Controller box destination: oscillator 2's frequency offset. |
 | 37 | Osc 3 Frequency (cents) | none | -3600 | 3600 | 0 | no | cents, an offset from 0 | none | No | Controller box destination: oscillator 3's frequency offset. |
-| 38 | Foot Controller 2 | `foot2` | 0 | 1 | 1 | no | 0..1, as a 7-bit controller (0..127) | none | No | Foot controller 2 as controller box source 4 (`setPanel`); not saved (a performance controller, as the MIDI ones). |
-| 39 | Foot Switch | `footswitch` | 0 | 1 | 0 | yes | 0 off, 1 on | none | No | The foot switch as controller box source 5 (`setPanel`); not saved. |
-| 40 | Osc 1 Wave | none | 0 | 4 | 0 | yes | `Osc1OscillatorWave`: 0 saw, 1 saw 2, 2 square or pulse, 3 triangle, 4 sine (`waveTable`, `core/laws.cpp`) | none | No | Controller box destination: oscillator 1's wave (`Osc1OscillatorWave`; the box sum's steps rounded half away from zero; the table changes at the next control step). |
-| 41 | Osc 2 Wave | none | 0 | 4 | 0 | yes | `Osc2OscillatorWave`: 0 saw, 1 saw 2, 2 square or pulse, 3 triangle, 4 sine (`waveTable`, `core/laws.cpp`) | none | No | Controller box destination: oscillator 2's wave. |
-| 42 | Osc 3 Wave | none | 0 | 4 | 0 | yes | `Osc3OscillatorWave`: 0 saw, 1 saw 2, 2 square or pulse, 3 triangle, 4 sine (`waveTable`, `core/laws.cpp`) | none | No | Controller box destination: oscillator 3's wave. |
+| 38 | Foot Controller 2 | none | 0 | 1 | 1 | no | 0..1, as a 7-bit controller (0..127) | none | No | Foot controller 2 as controller box source 4 (`set_panel`); not saved (a performance controller, as the MIDI ones). |
+| 39 | Foot Switch | none | 0 | 1 | 0 | yes | 0 off, 1 on | none | No | The foot switch as controller box source 5 (`set_panel`); not saved. |
+| 40 | Osc 1 Wave | none | 0 | 4 | 0 | yes | `Osc1OscillatorWave`: 0 saw, 1 saw 2, 2 square or pulse, 3 triangle, 4 sine (`wave_table`, `crates/va-core/src/tables.rs`) | none | No | Controller box destination: oscillator 1's wave (`Osc1OscillatorWave`; the box sum's steps rounded half away from zero; the table changes at the next control step). |
+| 41 | Osc 2 Wave | none | 0 | 4 | 0 | yes | `Osc2OscillatorWave`: 0 saw, 1 saw 2, 2 square or pulse, 3 triangle, 4 sine (`wave_table`, `crates/va-core/src/tables.rs`) | none | No | Controller box destination: oscillator 2's wave. |
+| 42 | Osc 3 Wave | none | 0 | 4 | 0 | yes | `Osc3OscillatorWave`: 0 saw, 1 saw 2, 2 square or pulse, 3 triangle, 4 sine (`wave_table`, `crates/va-core/src/tables.rs`) | none | No | Controller box destination: oscillator 3's wave. |
 | 43 | Portamento Time | none | 0 | 127 | 64 | no | raw steps of `PartPortamentoTime` | none | No | Controller box destination: the portamento time (a glide under way follows it; in time modes 1 and 3 a box on it is reported). |
 | 44 | Output Bus | `bus` | 0 | 8 | 0 | yes | 0 main, n sound bus n | none | No | The output port the sound plays on (see [Output ports](#output-ports)); the output bus role. |
 | 45 | Pitch (cents) | none | -8192 | 8192 | 0 | no | cents, an offset from 0 | none | No | Controller box destination: the part's pitch, an offset from 0 in cents on every oscillator (no raw patch parameter; not saved with the patch). |
@@ -176,7 +176,7 @@ the sound slot until the host changes it; a modulation for one note (a note id o
 For a linear box (curve Standard 5) both paths give the same result: the ABI test plays the mod wheel at 127 through a box of
 ratio +8 on the cutoff and a modulation of 127.875 steps, bit for bit the same. In-engine boxes stay for what a host curve does
 not express: the reference's curve shapes, several boxes summed and clamped, the bipolar offset. Coverage
-(`vcore::notCovered`) judges the patch with its boxes; a value or modulation set from outside can take a destination beyond
+(`not_covered`) judges the patch with its boxes; a value or modulation set from outside can take a destination beyond
 what was measured, as a knob can.
 
 ## Output ports
@@ -242,6 +242,6 @@ the sum. A box reaches an oscillator's or filter 1's destination only where that
 is on (destinations 142, 143 and 145 move filter 1 and filter 2, each where its switch for the box is on; filter 2's are ids
 28-30).
 
-Coverage (`vcore::notCovered`, `vcbench coverage`) is judged at the patch's own knob values. A knob moved
+Coverage (`not_covered`, `vcbench coverage`) is judged at the patch's own knob values. A knob moved
 live can take a box outside what was measured; the other sources (performance controllers) are judged over their whole
 range.

@@ -1,0 +1,17 @@
+[package]
+name = "vcbench"
+description = "Bench, cost and render driver for the DSP core"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+scalar = ["va-core/scalar"]
+
+[dependencies]
+va-core = { path = "../../crates/va-core" }
+
+[lints]
+workspace = true

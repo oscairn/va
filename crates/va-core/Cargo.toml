@@ -1,0 +1,21 @@
+[package]
+name = "va-core"
+description = "DSP core of the virtual analog engine: no plugin API, OS, threads, files or heap"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+default = ["std"]
+# The standard library's math functions (for the laws, applied on the main thread). Without it: `libm`.
+std = []
+libm = ["dep:libm"]
+# One voice a lane, as on a target without a vector back end.
+scalar = []
+
+[dependencies]
+libm = { version = "0.2", optional = true }
+
+[lints]
+workspace = true
