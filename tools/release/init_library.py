@@ -109,7 +109,11 @@ def read_build(clap, plugin_id):
                 if not get(plugin, i, False, ctypes.byref(info)):
                     sys.exit(f'init_library.py: audio output {i} cannot be read')
                 outputs.append({'id': info.id, 'channels': info.channel_count, 'flags': info.flags})
-            state_ext = get_ext(plugin, b'clap.state')
+            # Oscairn saves/loads sound-contexts plugins via oscairn.sound-contexts/draft-5's state table (field [5]).
+            ctx_ext = get_ext(plugin, b'oscairn.sound-contexts/draft-5')
+            state_ext = ctypes.cast(ctx_ext, ctypes.POINTER(ctypes.c_void_p))[5] if ctx_ext else None
+            if not state_ext:
+                state_ext = get_ext(plugin, b'clap.state')
             if not state_ext:
                 sys.exit(f'init_library.py: {plugin_id} has no state')
             # clap_plugin_state_t: save, load
