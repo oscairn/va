@@ -17,7 +17,7 @@ it. New parameters go at the end.
 - Every parameter is automatable (`CLAP_PARAM_IS_AUTOMATABLE`). A stepped parameter also carries
   `CLAP_PARAM_IS_STEPPED` and takes whole numbers (`params_info`, `crates/va-clap/src/ffi.rs`).
 - A parameter with a `dest` also carries `CLAP_PARAM_IS_MODULATABLE` (ids 14-37, 40-43,
-  45-66, 68-77): a `CLAP_EVENT_PARAM_MOD` adds raw steps to the destination together with its boxes.
+  45-66, 68-78): a `CLAP_EVENT_PARAM_MOD` adds raw steps to the destination together with its boxes.
 - The CLAP `module` string of every parameter is empty (`params_info` leaves it zeroed). The grouping a
   user sees comes from the `oscairn.ui` hints (`ui_hint`), not from the parameter list.
 - A value event is clamped to the range and rounded for a stepped parameter (`sound::clamp`); a value
@@ -26,7 +26,7 @@ it. New parameters go at the end.
   an integer and the others with three decimals; `params_from_text` reads a name (any case), a model id, or a decimal.
 - The shell's values (ids 0-13), the raw patch and the Output Bus are saved (`oscairn-va-state 5`,
   `oscairn-va-contexts/5`), then the Model's stable id string as one more token only when it is not Neutral (a state with no token is Neutral, as
-  every state saved before models: the same bytes as before; legacy `yamaha-an-x` / `1` states still load, and an unknown or missing model id falls back to Neutral); ids 38-39 are performance controllers and are not saved. A state 4 (no
+  every state saved before models: the same bytes as before; legacy `yamaha-an-x` / `1` states still load, and an unknown or missing model id falls back to Neutral); ids 38-39 and the motion lanes 86-89 are performance controllers and are not saved. A state 4 (no
   Output Bus) still loads, on Main; older formats are not read (`STATE_4`, `crates/va-clap/src/shell.rs`).
 
 ## The table
@@ -99,7 +99,7 @@ model. See [models.md](models.md).
 | 57 | Osc 3 Sync EG Depth | none | 64 | 448 | 256 | no | raw steps of `Osc3OscillatorSelfSyncEGDepth` | none | No | Controller box destination: oscillator 3's sync EG depth. |
 | 58 | Osc 1 Sync LFO Depth | none | 64 | 448 | 256 | no | raw steps of `Osc1OscillatorSelfSyncLFODepth` | none | No | Controller box destination: oscillator 1's sync LFO depth ((depth - 256) / 2 steps of the sync pitch at the LFO's peak). |
 | 59 | Osc 2 Sync LFO Depth | none | 64 | 448 | 256 | no | raw steps of `Osc2OscillatorSelfSyncLFODepth` | none | No | Controller box destination: oscillator 2's sync LFO depth. |
-| 60 | Osc 3 Sync LFO Depth | none | 64 | 448 | 256 | no | raw steps of `Osc3OscillatorSelfSyncLFODepth` | none | No | Controller box destination: oscillator 3's sync LFO depth; oscillator 3 has no LFO here, so it moves nothing. |
+| 60 | Osc 3 Sync LFO Depth | none | 64 | 448 | 256 | no | raw steps of `Osc3OscillatorSelfSyncLFODepth` | none | No | Controller box destination: oscillator 3's sync LFO depth. |
 | 61 | Osc 1 FM Level | none | 0 | 255 | 0 | no | raw steps of `Osc1OscillatorFMLevel` | none | No | Controller box destination: oscillator 1's FM level (oscillator 3's waveform modulates its phase, an index by the measured table). |
 | 62 | Osc 2 FM Level | none | 0 | 255 | 0 | no | raw steps of `Osc2OscillatorFMLevel` | none | No | Controller box destination: oscillator 2's FM level. |
 | 63 | Noise Level | none | 0 | 511 | 0 | no | raw steps of `NoiseGeneratorOutLevel` | none | No | Controller box destination: the noise generator's out level (a sound whose patch has no noise and no box on it plays without it). |
@@ -117,6 +117,18 @@ model. See [models.md](models.md).
 | 75 | Osc 3 Level | none | 0 | 511 | 511 | no | raw steps of `Osc3OscillatorOutLevel` | none | No | Controller box destination: oscillator 3's out level (matches the raw parameter's default of 511 so saved states from before 0.15.0 open with the new parameter at its default; an oscillator at level 0 with a box on its level enters the plan). |
 | 76 | Osc 3 Pulse Width | none | 0 | 255 | 128 | no | raw steps of `Osc3OscillatorPulseWidth` | none | No | Controller box destination: oscillator 3's pulse width (a moved width plays the pulse as two table reads). |
 | 77 | Filter 2 LFO Depth | none | 64 | 448 | 256 | no | raw steps of `Filter2FilterCutoffLFODepth` | none | No | Controller box destination: filter 2's cutoff LFO depth. |
+| 78 | Osc 3 Pulse Width LFO Depth | none | 1 | 255 | 128 | no | raw steps of `Osc3OscillatorPulseWidthLFODepth` | none | No | Controller box destination: oscillator 3's pulse width LFO depth. |
+| 79 | Part Cutoff | none | -64 | 63 | 0 | yes | `PartFilterCutoffFrequency` - 64 | none | No | The part's offset of filter 1's cutoff, 16 raw steps a unit down and 1024 / 63 up; filter 2 stays (`set_part_offset`, `crates/va-core/src/engine.rs`). |
+| 80 | Part Resonance | none | -64 | 63 | 0 | yes | `PartFilterResonanceWidth` - 64 | none | No | The part's offset of filter 1's resonance, 4 raw steps a unit. |
+| 81 | Part Filter EG Depth | none | -64 | 63 | 0 | yes | `PartFEGDepth` - 64 | none | No | The part's offset of filter 1's envelope depth, 3 raw steps a unit. |
+| 82 | Part Amp EG Attack | none | -64 | 63 | 0 | yes | `PartAEGAttackTime` - 64 | none | No | The part's offset of the amplitude envelope's attack time, 255 / 64 raw steps a unit (rounded; the top is the whole range). |
+| 83 | Part Amp EG Decay | none | -64 | 63 | 0 | yes | `PartAEGDecayTime` - 64 | none | No | The part's offset of the amplitude envelope's decay time, as the attack's. |
+| 84 | Part Amp EG Sustain | none | -64 | 63 | 0 | yes | `PartAEGSustainLevel` - 64 | none | No | The part's offset of the amplitude envelope's sustain level, 511 / 64 raw steps a unit (rounded; the top is the whole range). |
+| 85 | Part Amp EG Release | none | -64 | 63 | 0 | yes | `PartAEGReleaseTime` - 64 | none | No | The part's offset of the amplitude envelope's release time, as the attack's. |
+| 86 | Motion Lane 1 | none | 0 | 1 | 0 | no | 0..1, the lane's value / 1023 | none | No | The part's motion sequence lane 1 as controller box source 18, as the host computes it (`set_panel`); 0 is a lane that is off, and it is not saved. |
+| 87 | Motion Lane 2 | none | 0 | 1 | 0 | no | 0..1, the lane's value / 1023 | none | No | The part's motion sequence lane 2 as controller box source 19, as the host computes it (`set_panel`); 0 is a lane that is off, and it is not saved. |
+| 88 | Motion Lane 3 | none | 0 | 1 | 0 | no | 0..1, the lane's value / 1023 | none | No | The part's motion sequence lane 3 as controller box source 20, as the host computes it (`set_panel`); 0 is a lane that is off, and it is not saved. |
+| 89 | Motion Lane 4 | none | 0 | 1 | 0 | no | 0..1, the lane's value / 1023 | none | No | The part's motion sequence lane 4 as controller box source 21, as the host computes it (`set_panel`); 0 is a lane that is off, and it is not saved. |
 
 The knobs, the ribbon and the switches are what the reference's controller boxes read (box sources 8-15 = knobs 1-8). A change takes
 effect at the next control step of the core (at most 16 frames). Whatever the boxes add, the cutoff stops at the
@@ -128,6 +140,13 @@ parameters, the ribbon and the switches with the other values (`oscairn-va-state
 values are ids 0-13, then the raw patch, then the Output Bus; a state 4 still loads, on Main; the formats before them are
 not read). A host never passes the ribbon's or the switches' MIDI controllers
 (CC 16, 86, 87) to a plugin, so they are parameters, as the knobs.
+
+## The part's offsets (ids 79-85)
+
+What a scene stores of a part besides its mix: each adds to the patch's own value, before the boxes, and stops with it at the
+parameter's range. They stand for the raw `Part...` parameters named in the table (raw = value + 64) and are saved in them, so a
+patch text or a state saved before they were parameters shows them as they are. A value event moves sounding voices at the next
+control step, as the reference's scene recall does; nothing is recompiled. They are not box destinations and take no modulation.
 
 ## Controller box destinations (ids 14-37, 40-43, 45-66)
 
@@ -167,7 +186,7 @@ the sound slot until the host changes it; a modulation for one note (a note id o
 | 51 | Balance | none: the pan box's steps, a balance: the near side at its level, the far side (left for a positive value) down by a measured table, silent from 63; with the sound's own pan; not saved with the patch | -64..64 | 128 |
 | 52-54 | Osc 1-3 Sync Pitch | `Osc1OscillatorSelfSyncPitch`, `Osc2...`, `Osc3...` (0 no sync; a sound whose patch has no sync on that oscillator and no box on its sync pitch plays without it: the plan is chosen at load) | 0-192 | 192 |
 | 55-57 | Osc 1-3 Sync EG Depth | `Osc1OscillatorSelfSyncEGDepth`, `Osc2...`, `Osc3...` (depth - 256 steps of the sync pitch at the oscillator EG's top) | 64-448 | 192 |
-| 58-60 | Osc 1-3 Sync LFO Depth | `Osc1OscillatorSelfSyncLFODepth`, `Osc2...`, `Osc3...` ((depth - 256) / 2 steps of the sync pitch at the LFO's peak; oscillator 3 has no LFO here) | 64-448 | 192 |
+| 58-60 | Osc 1-3 Sync LFO Depth | `Osc1OscillatorSelfSyncLFODepth`, `Osc2...`, `Osc3...` ((depth - 256) / 2 steps of the sync pitch at the LFO's peak) | 64-448 | 192 |
 | 61, 62 | Osc 1 / Osc 2 FM Level | `Osc1OscillatorFMLevel`, `Osc2...` (oscillator 3's waveform modulates the oscillator's phase; a sound with no FM on either oscillator and no box on it plays without it: the plan is chosen at load) | 0-255 | 255 |
 | 63 | Noise Level | `NoiseGeneratorOutLevel` (a sound with no noise and no box on its level plays without it: the plan is chosen at load) | 0-511 | 511 |
 | 64 | Noise Tone | `NoiseGeneratorTone` | 0-127 | 127 |
@@ -200,7 +219,8 @@ plays beside it.
 Every parameter has a hint: Level (role level, priority 1), Pan (pan), Cutoff (cutoff, 2), Resonance (resonance, 3), Filter EG
 Depth (filter envelope, 4), the filter EG's and the amplitude EG's attack, decay and release (their roles, and an envelope view
 each: views 2 and 1, fields attack / decay / release), Osc 1 / 2 Level (levels 1 and 2); the knobs, and the ribbon with the
-switches, and filter 2's cutoff, EG depth and resonance (ids 28-30), are a group each (the switches as switches); Output Bus
+switches, filter 2's cutoff, EG depth and resonance (ids 28-30), the part's offsets (79-85) and the motion lanes (86-89) are a
+group each (the switches as switches); Output Bus
 has the output bus role (`OSCAIRN_ROLE_OUTPUT_BUS`).
 
 ## MIDI controllers (controller box sources)
@@ -224,7 +244,7 @@ top, the others at 0, the bend centred (the reference's reset; the rest values t
 not measured). Foot controller 2 and the foot switch are parameters 38 and 39 (a host passes neither's MIDI controller; va-round6 A1: the reference
 rests at the top and at 0 for them, as a box on the cutoff showed, and took neither CC 95 / 96 nor CC 88 in that probe; va-round7 A3: no controller number from 2 to 119 moved either through a cutoff box, CC 0, 1, 6, 7,
 10, 11, 32, 38, 64-67 and 96-101 left out, and 72-75 not told apart from their own effect on the sound; so their value
-map is not measured and a box reading them is reported). The sequenced sources and the envelope-following sources are not built. In the reference CC 11 is also expression (the part's volume); the shell does not
+map is not measured and a box reading them is reported). The motion sequence lanes 1-4 (sources 18-21) are parameters 86-89 on the knobs' scale: the host computes a running lane, and one it does not send rests at 0, as a lane that is off. The envelope-following sources are not built. In the reference CC 11 is also expression (the part's volume); the shell does not
 apply expression.
 
 The 7-bit map (va-round5 C1): the mod wheel through a +32 box on the cutoff (LPF12, the section's F read exactly) lands on the

@@ -648,35 +648,43 @@ static void testPitchDepthKnots() {
 
 // The box curves (core/curves.inc, measured at the mod wheel's 128 values): through the 7-bit map each lands on its values at
 // the wheel's values, straight between; against the published numbers (each curve's sum over the 128 values, and points the
-// three engines' tests read alike); the linear curve as before; a curve not measured still reported, and a measured one reported
-// where its source falls between the wheel's values (the bend, a knob).
+// three engines' tests read alike); the linear curve as before; a curve not measured still reported, and a measured one played
+// where its source falls between the wheel's values too (the bend, a knob: va-gaps-2026-12-23 C).
 static void testCurves() {
     const struct { int type, p1, p2; long sum; } published[] = {
         {0, 0, 0, 121352}, {0, 1, 0, 109136}, {0, 2, 0, 97497}, {0, 3, 0, 88232}, {0, 4, 0, 77913}, {0, 6, 0, 52733}, {0, 7, 0, 42455},
         {0, 8, 0, 33265}, {0, 9, 0, 21722}, {0, 10, 0, 9633}, {1, 0, 0, 81977}, {1, 2, 0, 76181}, {1, 3, 0, 72668}, {1, 4, 0, 69063},
-        {1, 6, 0, 61567}, {1, 7, 0, 57973}, {2, 0, 2, 113591}, {2, 0, 3, 105362}, {2, 0, 4, 97134}, {2, 1, 2, 107159},
-        {2, 2, 0, 104448}, {2, 2, 1, 103865}, {2, 2, 2, 100738}, {2, 2, 3, 92510}, {2, 3, 1, 91064}, {2, 4, 1, 78265},
-        {2, 5, 1, 65464}, {2, 5, 2, 65392}, {2, 5, 4, 65249}, {2, 6, 1, 52665}, {2, 6, 2, 52593}, {2, 6, 3, 52521}, {2, 6, 4, 59133},
-        {2, 7, 2, 39792}, {2, 7, 3, 44619}, {2, 8, 1, 27065}, {2, 8, 2, 30082}, {2, 8, 3, 38238}, {2, 8, 4, 46392}, {2, 9, 1, 15552},
-        {2, 9, 2, 23708}, {2, 9, 3, 31864}, {2, 9, 4, 40019}, {2, 10, 1, 9180}, {2, 10, 2, 17335}, {2, 10, 3, 25490},
-        {2, 10, 4, 33646}, {3, 1, 0, -119685}, {3, 2, 0, -114253}, {3, 4, 0, -101574}, {3, 5, 0, -94336}, {3, 6, 0, -95326},
-        {3, 7, 0, -96053}, {4, 0, 0, -54046}, {4, 2, 0, -7446}, {4, 6, 0, 75917}, {4, 7, 0, 86689}, {4, 8, 0, 97965}, {4, 9, 0, 108838},
-        {9, 0, 0, 66393}, {10, 0, 0, 65116}, {10, 12, 0, -65184}, {11, 1, 0, 11264}, {11, 8, 0, 10240}, {14, 0, 0, -44930},
-        {15, 0, 0, 67285}, {16, 2, 0, -108110}, {16, 3, 0, -106815}, {16, 4, 0, -99736}, {16, 6, 0, -91252}, {16, 7, 0, -86389},
-        {16, 8, 0, -79372}, {16, 9, 0, -72416}, {16, 10, 0, -68537}, {17, 0, 0, 0}, {18, 4, 0, 83552}, {18, 7, 0, 43916},
-        {18, 8, 0, 27333}, {19, 0, 0, 65024}, {19, 1, 0, 65024}, {19, 2, 0, 65152}, {5, 0, 0, 65860},
-        {1, 1, 0, 79181}, {1, 5, 0, 65249}, {1, 9, 0, 51501}, {1, 10, 0, 48731}, {2, 0, 0, 130048}, {2, 0, 1, 121820},
-        {2, 1, 0, 116736}, {2, 1, 1, 115387}, {2, 1, 3, 98931}, {2, 1, 4, 90702}, {2, 2, 4, 84280}, {2, 3, 0, 91136},
-        {2, 3, 2, 90992}, {2, 3, 3, 86062}, {2, 4, 0, 78848}, {2, 4, 2, 78193}, {2, 5, 0, 65536}, {2, 5, 3, 65321},
-        {2, 7, 0, 39936}, {2, 7, 1, 39860}, {2, 7, 4, 52774}, {2, 8, 0, 27648}, {2, 9, 0, 14336}, {2, 10, 0, 2045},
-        {3, 0, 0, 7772}, {3, 3, 0, 22291}, {3, 8, 0, 34739}, {3, 9, 0, 34528}, {3, 10, 0, 34432}, {4, 10, 0, 119761},
-        {5, 1, 0, 52052}, {5, 3, 0, 48046}, {5, 6, 0, 51795}, {5, 7, 0, 59826}, {6, 1, 0, 52529}, {6, 10, 0, 78770},
-        {8, 0, 0, 67802}, {8, 4, 0, 66609}, {11, 0, 0, 11264}, {11, 2, 0, 10240}, {11, 3, 0, 11264}, {11, 4, 0, 11264},
-        {11, 5, 0, 10240}, {11, 6, 0, 11264}, {11, 7, 0, 11264}, {11, 9, 0, 11264}, {12, 1, 0, 124011}, {12, 2, 0, 118084},
-        {12, 4, 0, 105837}, {13, 0, 0, 67762}, {13, 2, 0, 67694}, {13, 3, 0, 67592}, {13, 7, 0, 67445}, {13, 8, 0, 67458},
-        {13, 9, 0, 67358}, {14, 1, 0, 85943}, {15, 1, 0, 69997}, {15, 4, 0, 70179}, {16, 0, 0, 13181}, {16, 5, 0, 33449},
-        {18, 1, 0, 112254}, {18, 5, 0, 69191}, {19, 3, 0, 65230}};
-    CHECK(kCurveCount == 146 && sizeof published / sizeof published[0] == kCurveCount - 1);
+        {1, 6, 0, 61567}, {1, 7, 0, 57973}, {2, 0, 2, 113591}, {2, 0, 3, 105362}, {2, 0, 4, 97134}, {2, 1, 2, 107159}, {2, 2, 0, 104448},
+        {2, 2, 1, 103865}, {2, 2, 2, 100738}, {2, 2, 3, 92510}, {2, 3, 1, 91064}, {2, 4, 1, 78265}, {2, 5, 1, 65464}, {2, 5, 2, 65392},
+        {2, 5, 4, 65249}, {2, 6, 1, 52665}, {2, 6, 2, 52593}, {2, 6, 3, 52521}, {2, 6, 4, 59133}, {2, 7, 2, 39792}, {2, 7, 3, 44619},
+        {2, 8, 1, 27065}, {2, 8, 2, 30082}, {2, 8, 3, 38238}, {2, 8, 4, 46392}, {2, 9, 1, 15552}, {2, 9, 2, 23708}, {2, 9, 3, 31864},
+        {2, 9, 4, 40019}, {2, 10, 1, 9180}, {2, 10, 2, 17335}, {2, 10, 3, 25490}, {2, 10, 4, 33646}, {3, 1, 0, 11402}, {3, 2, 0, 16845},
+        {3, 4, 0, 29549}, {3, 5, 0, 36793}, {3, 6, 0, 35797}, {3, 7, 0, 35075}, {4, 0, 0, 76052}, {4, 2, 0, 71571}, {4, 6, 0, 75917},
+        {4, 7, 0, 86689}, {4, 8, 0, 97965}, {4, 9, 0, 108838}, {9, 0, 0, 66393}, {10, 0, 0, 65116}, {10, 12, 0, 65957}, {11, 1, 0, 11264},
+        {11, 8, 0, 10240}, {14, 0, 0, 86186}, {15, 0, 0, 67288}, {16, 2, 0, 22980}, {16, 3, 0, 24276}, {16, 4, 0, 31361}, {16, 6, 0, 39851},
+        {16, 7, 0, 44721}, {16, 8, 0, 50716}, {16, 9, 0, 58706}, {16, 10, 0, 62588}, {17, 0, 0, 131072}, {18, 4, 0, 83552},
+        {18, 7, 0, 43916}, {18, 8, 0, 27333}, {19, 0, 0, 65024}, {19, 1, 0, 65024}, {19, 2, 0, 65152}, {5, 0, 0, 65860}, {1, 1, 0, 79181},
+        {1, 5, 0, 65249}, {1, 9, 0, 51501}, {1, 10, 0, 48731}, {2, 0, 0, 130048}, {2, 0, 1, 121820}, {2, 1, 0, 116736}, {2, 1, 1, 115387},
+        {2, 1, 3, 98931}, {2, 1, 4, 90702}, {2, 2, 4, 84280}, {2, 3, 0, 91136}, {2, 3, 2, 90992}, {2, 3, 3, 86062}, {2, 4, 0, 78848},
+        {2, 4, 2, 78193}, {2, 5, 0, 65536}, {2, 5, 3, 65321}, {2, 7, 0, 39936}, {2, 7, 1, 39860}, {2, 7, 4, 52774}, {2, 8, 0, 27648},
+        {2, 9, 0, 14336}, {2, 10, 0, 2045}, {3, 0, 0, 7772}, {3, 3, 0, 22291}, {3, 8, 0, 34739}, {3, 9, 0, 34528}, {3, 10, 0, 34432},
+        {4, 10, 0, 119761}, {5, 1, 0, 52052}, {5, 3, 0, 48046}, {5, 6, 0, 51795}, {5, 7, 0, 59826}, {6, 1, 0, 52529}, {6, 10, 0, 78770},
+        {8, 0, 0, 67802}, {8, 4, 0, 66609}, {11, 0, 0, 11264}, {11, 2, 0, 10240}, {11, 3, 0, 11264}, {11, 4, 0, 11264}, {11, 5, 0, 10240},
+        {11, 6, 0, 11264}, {11, 7, 0, 11264}, {11, 9, 0, 11264}, {12, 1, 0, 124011}, {12, 2, 0, 118084}, {12, 4, 0, 105837},
+        {13, 0, 0, 67762}, {13, 2, 0, 67694}, {13, 3, 0, 67592}, {13, 7, 0, 67445}, {13, 8, 0, 67458}, {13, 9, 0, 67358}, {14, 1, 0, 85943},
+        {15, 1, 0, 69997}, {15, 4, 0, 70179}, {16, 0, 0, 13181}, {16, 5, 0, 33449}, {18, 1, 0, 112254}, {18, 5, 0, 69191},
+        {19, 3, 0, 65230}, {1, 0, 1, 73561}, {1, 0, 4, 48499}, {1, 2, 3, 59756}, {1, 3, 4, 57856}, {1, 4, 1, 67169}, {1, 4, 4, 61508},
+        {1, 6, 1, 63463}, {1, 7, 2, 65381}, {1, 7, 4, 72774}, {1, 8, 2, 65415}, {1, 8, 4, 76334}, {1, 10, 1, 57109}, {1, 10, 2, 65474},
+        {3, 1, 1, 21786}, {3, 1, 4, 11291}, {3, 2, 1, 32494}, {3, 2, 2, 32467}, {3, 2, 3, 31999}, {3, 2, 4, 16646}, {3, 3, 2, 43199},
+        {3, 4, 2, 56064}, {3, 4, 4, 29172}, {3, 5, 2, 65391}, {3, 5, 3, 62434}, {3, 5, 4, 36325}, {3, 6, 2, 67077}, {3, 6, 4, 35322},
+        {3, 8, 4, 34272}, {4, 0, 2, 98161}, {4, 1, 4, 108838}, {4, 5, 2, 64738}, {4, 6, 2, 71422}, {4, 6, 4, 67038}, {4, 8, 3, 78091},
+        {4, 8, 4, 71571}, {4, 9, 2, 91114}, {5, 0, 3, 65535}, {5, 2, 2, 60959}, {5, 8, 2, 57009}, {5, 9, 2, 70223}, {5, 10, 4, 70954},
+        {7, 2, 4, 76996}, {7, 3, 0, 81492}, {7, 4, 0, 73485}, {8, 0, 1, 67051}, {9, 1, 1, 60310}, {9, 2, 0, 56709}, {11, 4, 4, 54272},
+        {11, 8, 4, 43008}, {11, 11, 5, 10240}, {13, 1, 3, 67729}, {13, 4, 2, 67730}, {13, 5, 1, 67704}, {14, 1, 4, 42766},
+        {14, 4, 0, 88454}, {14, 4, 2, 33459}, {15, 0, 1, 64806}, {15, 0, 2, 56379}, {15, 0, 3, 50002}, {15, 0, 4, 42325}, {15, 1, 3, 57892},
+        {15, 1, 4, 50205}, {15, 3, 4, 60133}, {15, 4, 1, 70566}, {15, 5, 0, 69872}, {15, 5, 1, 70393}, {15, 5, 4, 62840},
+        {18, 0, 0, 120445}, {18, 0, 2, 115556}, {19, 0, 1, 65248}, {19, 0, 2, 65248}, {19, 0, 3, 65248}, {19, 1, 3, 65248}};
+    CHECK(kCurveCount == 219 && sizeof published / sizeof published[0] == kCurveCount - 1);
     for (const auto& c : published) {
         const int id = findCurve(0, c.type, c.p1, c.p2);
         long sum = 0; bool onValues = id > 0;
@@ -687,17 +695,18 @@ static void testCurves() {
     CHECK(at(0, 8, 0, 0) == 0 && at(0, 8, 0, 32) == 64 && at(0, 8, 0, 64) == 171 && at(0, 8, 0, 96) == 390);
     CHECK(at(0, 1, 0, 8) == 433 && at(0, 1, 0, 64) == 939 && at(0, 1, 0, 120) == 1019);
     CHECK(at(2, 6, 1, 56) == 0 && at(2, 6, 1, 64) == 128 && at(2, 6, 1, 72) == 384 && at(2, 6, 1, 127) == 1024);
-    CHECK(at(3, 1, 0, 8) == -367 && at(3, 1, 0, 32) == -1024 && at(3, 1, 0, 127) == -1024);
+    CHECK(at(3, 1, 0, 0) == 1024 && at(3, 1, 0, 32) == 1 && at(3, 1, 0, 127) == 0);
     CHECK(at(10, 0, 0, 0) == 0 && at(10, 0, 0, 64) == 1024 && at(10, 0, 0, 120) == 103);
-    CHECK(at(18, 4, 0, 16) == 341 && at(18, 4, 0, 31) == 341 && at(18, 4, 0, 32) == 541 && at(17, 0, 0, 100) == 0);
+    CHECK(at(18, 4, 0, 16) == 341 && at(18, 4, 0, 31) == 341 && at(18, 4, 0, 32) == 541 && at(17, 0, 0, 100) == 1024);
     // measured later: a jagged one, a window, a triangle, a falling one whose top is 0, one flattening at about half, a ramp
-    CHECK(at(16, 9, 0, 8) == -244 && at(16, 9, 0, 16) == -920 && at(16, 9, 0, 24) == -220 && at(16, 9, 0, 64) == -318);
+    CHECK(at(16, 9, 0, 8) == 780 && at(16, 9, 0, 16) == 104 && at(16, 9, 0, 24) == 804 && at(16, 9, 0, 64) == 707);
     CHECK(at(11, 1, 0, 10) == 0 && at(11, 1, 0, 11) == 1024 && at(11, 1, 0, 21) == 1024 && at(11, 1, 0, 22) == 0);
-    CHECK(at(14, 0, 0, 32) == -261 && at(14, 0, 0, 63) == -1024 && at(14, 0, 0, 64) == -1024 && at(14, 0, 0, 96) == -261);
-    CHECK(at(4, 0, 0, 64) == -424 && at(4, 0, 0, 126) == -1017 && at(4, 0, 0, 127) == 0);
+    CHECK(at(14, 0, 0, 32) == 763 && at(14, 0, 0, 63) == 0 && at(14, 0, 0, 64) == 0 && at(14, 0, 0, 96) == 763);
+    CHECK(at(4, 0, 0, 0) == 1024 && at(4, 0, 0, 64) == 601 && at(4, 0, 0, 127) == 0);
     CHECK(at(15, 0, 0, 1) == 242 && at(15, 0, 0, 64) == 548 && at(15, 0, 0, 127) == 552);
     CHECK(at(2, 3, 1, 0) == 0 && at(2, 3, 1, 32) == 304 && at(2, 3, 1, 48) == 812 && at(2, 3, 1, 64) == 1024);
-    CHECK(findCurve(0, 3, 1, 7) == findCurve(0, 3, 1, 0));  // parameter 2 counts for type 2 only
+    CHECK(at(4, 9, 0, 21) == 1024 && at(4, 9, 2, 21) == 336);  // parameter 2 shapes every type but 0
+    CHECK(findCurve(0, 0, 8, 7) == findCurve(0, 0, 8, 0));
     const int i = findCurve(0, 0, 8, 0);  // halfway between the wheel's 64 and 65
     CHECK(std::fabs(curveAt(i, (curveKnot(64) + curveKnot(65)) / 2) - (curveAt(i, curveKnot(64)) + curveAt(i, curveKnot(65))) / 2) < 1e-3f);
     CHECK(curveAt(0, 0) == 0 && curveAt(0, 516.5f) == 516.5f && curveAt(0, 1022) == 1022 && curveAt(0, 1023) == 1024);  // linear
@@ -705,18 +714,18 @@ static void testCurves() {
     CHECK(at(3, 8, 0, 0) == 1024 && at(3, 8, 0, 32) == 588 && at(3, 8, 0, 127) == 0);
     CHECK(at(19, 3, 0, 0) == 0 && at(19, 3, 0, 64) == 512 && at(19, 3, 0, 127) == 1024);
     CHECK(findCurve(0, 19, 3, 0) == 145);  // >127: must not sign-overflow in Sound::Box::curve / Sound::KeyBox::curve
-    CHECK(findCurve(0, 5, 2, 0) < 0 && findCurve(0, 2, 0, 5) < 0 && findCurve(1, 0, 8, 0) < 0);  // not measured
+    CHECK(findCurve(0, 5, 2, 0) < 0 && findCurve(0, 3, 1, 7) < 0 && findCurve(0, 2, 0, 5) < 0 && findCurve(1, 0, 8, 0) < 0);  // not measured
     Gap g[64];
     Patch p = plain(); p.set(Box3ControllerSetSwitch, 1); p.set(Box3ControllerSetSource, 1); p.set(Box3ControllerSetPolarity, 0); p.set(Box3ControllerSetRatio, 136);
     p.set(Filter2FilterControllerBox3Switch, 0); p.set(Filter1FilterResonance, 0);
     p.set(Box3ControllerSetCurveType, 3); p.set(Box3ControllerSetCurveParameter1, 1);
     CHECK(notCovered(p, g, 64) == 0);  // the mod wheel through a falling curve
     p.set(Box3ControllerSetSource, 0);
-    CHECK(notCovered(p, g, 64) == 1 && g[0].param == Box3ControllerSetCurveType);  // the bend
+    CHECK(notCovered(p, g, 64) == 0);  // the bend
     p.set(Box3ControllerSetSource, 8); p.set(PartAssignableKnob1Value, 512);
     CHECK(notCovered(p, g, 64) == 0);
     p.set(PartAssignableKnob1Value, 516);
-    CHECK(notCovered(p, g, 64) == 1 && g[0].param == Box3ControllerSetCurveType);
+    CHECK(notCovered(p, g, 64) == 0);
     p.set(Box3ControllerSetSource, 1); p.set(Box3ControllerSetCurveType, 5); p.set(Box3ControllerSetCurveParameter1, 0);
     CHECK(notCovered(p, g, 64) == 0);
     p.set(Box3ControllerSetCurveType, 19); p.set(Box3ControllerSetCurveParameter1, 3);
@@ -850,8 +859,8 @@ static void testSync() {
     p.set(Osc1OscillatorSelfSyncPitch, 100); p.set(Osc2OscillatorSelfSyncPitch, 192); p.set(Osc1OscillatorSelfSyncLFODepth, 300); p.set(Osc1OscillatorSelfSyncEGDepth, 300);
     CHECK(notCovered(p, g, 64) == 0);
     CHECK(describe(p).sync[0] && describe(p).sync[1] && describe(p).oscEg[0] && describe(p).oscLfo[0] && !describe(p).sync[2]);
-    p.set(Osc1OscillatorEGDecayTime, 60);  // the oscillator EG's decay: the filter EG's law, measured 100-255
-    CHECK(notCovered(p, g, 64) == 1 && g[0].param == Osc1OscillatorEGDecayTime);
+    p.set(Osc1OscillatorEGDecayTime, 60);  // the oscillator EG's decay: the filter EG's law, down to 0
+    CHECK(notCovered(p, g, 64) == 0);
 }
 
 // Portamento against the reference (va-round4 P1: a sine gliding 60 -> 72 at time 49 runs 68.16 semitones a second, linearly;
@@ -1879,17 +1888,17 @@ static void testFm() {
 // past the filters (LPF24 at 300: the unfiltered level; 0: filtered), two voices' noises independent (+3.01 dB). Coverage.
 static void testNoise() {
     std::vector<float> L, R;
-    auto rms = [&](const std::string& extra, int keys = 1) {
+    auto rms = [&](const std::string& extra, int keys = 1, float velocity = 0.8f) {
         const std::string t = std::string("vcore-patch/1 VoltageDrift=0 AmplitudeEGSustainLevel=511 AmplitudeEGDecayTime=255 Filter1FilterType=0 Filter2FilterType=0 "
                                           "Osc1OscillatorOutLevel=0 Osc2OscillatorOutLevel=0 Osc3OscillatorOutLevel=0 ") + extra;
         Patch p; char e[200]; if (!readPatch(t.c_str(), p, e, sizeof e)) { std::printf("noise: %s\n", e); ++failures; return 0.0; }
         auto core = std::make_unique<Core>(); core->prepare(44100); core->load(0, p); core->setGain(0, 1, 0);
-        for (int k = 0; k < keys; ++k) core->noteOn(uint32_t(k), 0, 0, 60 + 7 * k, 0.8f);
+        for (int k = 0; k < keys; ++k) core->noteOn(uint32_t(k), 0, 0, 60 + 7 * k, velocity);
         L.assign(154350, 0.f); R.assign(L.size(), 0.f); core->render(L.data(), R.data(), uint32_t(L.size()));  // 3 s read: tone 0 is a narrow band
         double sum = 0; for (size_t i = 22050; i < L.size(); ++i) sum += double(L[i]) * L[i];
         return 10 * std::log10(sum / double(L.size() - 22050));
     };
-    const std::string n = "NoiseGeneratorOutLevel=511 ";
+    const std::string n = "NoiseGeneratorOutLevel=511 ", v = "NoiseGeneratorOutLevelVelocitySensitivity=";
     const double full = rms(n), sine = rms("Osc1OscillatorWave=4 Osc1OscillatorOutLevel=511");
     const struct { const char* what; double got, ref, tol; } cases[] = {
         {"level 256 re 511", rms("NoiseGeneratorOutLevel=256") - full, -12.04, 0.1},
@@ -1898,7 +1907,12 @@ static void testNoise() {
         {"tone 127 re 64", rms(n + "NoiseGeneratorTone=127") - full, -0.73, 0.3},
         {"out select 1 through LPF24 at 300 re unfiltered", rms(n + "NoiseGeneratorOutSelect=1 Filter1FilterType=1 Filter1FilterCutoff=300") - full, -0.01, 0.1},
         {"out select 0 through LPF24 at 300 re unfiltered", rms(n + "Filter1FilterType=1 Filter1FilterCutoff=300") - full, -30.36, 0.6},
-        {"two voices re one", rms(n, 2) - full, 3.01, 0.3}};
+        {"two voices re one", rms(n, 2) - full, 3.01, 0.3},
+        // the out level's velocity sensitivity (va-gaps-2026-12-23 N)
+        {"velocity 64 at sensitivity 320", rms(n + v + "320", 1, 64 / 127.f) - full, -4.93, 0.3},
+        {"velocity 48 at sensitivity 384", rms(n + v + "384", 1, 48 / 127.f) - full, -17.02, 0.3},
+        {"velocity 127 at sensitivity 384", rms(n + v + "384", 1, 1.f) - full, 0, 0.1},
+        {"velocity 127 re 1 at sensitivity 192", rms(n + v + "192", 1, 1.f) - rms(n + v + "192", 1, 1 / 127.f), -11.95, 0.3}};
     for (const auto& c : cases) {
         std::printf("noise %s: %+.2f dB (reference %+.2f)\n", c.what, c.got, c.ref);
         CHECK(std::fabs(c.got - c.ref) < c.tol);
@@ -1907,7 +1921,7 @@ static void testNoise() {
     Patch p = plain(); p.set(NoiseGeneratorOutLevel, 300); p.set(NoiseGeneratorTone, 20);
     CHECK(notCovered(p, g, 64) == 0 && describe(p).noise);
     p.set(NoiseGeneratorOutLevelVelocitySensitivity, 300);
-    CHECK(notCovered(p, g, 64) == 1 && g[0].param == NoiseGeneratorOutLevelVelocitySensitivity);
+    CHECK(notCovered(p, g, 64) == 0);
 }
 
 // Ring against the reference (va-units-2026-12-14 V: a sine on oscillator 1 at key 60, oscillator 3 a sine at 622.3 Hz at level 0): the
@@ -1925,6 +1939,20 @@ static void testRing() {
         const double car = dftDb(L, 22050, 22050, fc) - base, sum = dftDb(L, 22050, 22050, fc + fm) - base, dif = dftDb(L, 22050, 22050, fm - fc) - base;
         std::printf("ring %d: carrier %+.2f, product lines %+.2f / %+.2f dB (reference %+.2f, %+.2f)\n", c.level, car, sum, dif, c.c, c.sum);
         CHECK((c.c < -100 ? car < -80 : std::fabs(car - c.c) < 0.1) && std::fabs(sum - c.sum) < 0.1 && std::fabs(dif - c.sum) < 0.1);
+    }
+    // Oscillator 3 silent (level 0) still modulates with its pulse width, sync and wave shaper (va-gaps-2026-12-23 M: an octave over
+    // the carrier, so ring 255 leaves the carrier's odd harmonics): harmonics 3, 5, 7, 9, 11 re the first.
+    const struct { const char* extra; double h[5]; } shaped[] = {
+        {"Osc3OscillatorWave=2 Osc3OscillatorPulseWidth=64", {-2.86, -5.54, -9.71, -14.16, -15.30}},
+        {"Osc3OscillatorWave=4 Osc3OscillatorSelfSyncPitch=72", {4.10, 18.24, 15.84, -21.48, -8.32}},
+        {"Osc3OscillatorWave=4 Osc3OscillatorWaveShaper=128", {0.01, -21.65, -21.44, -17.48, -17.60}}};
+    for (const auto& c : shaped) {
+        renderSine((std::string("OSCReset=1 Osc1OscillatorRingLevel=255 Osc3OscillatorOctave=4 ") + c.extra).c_str(), 60, L, R, 44100);
+        const double h1 = dftDb(L, 22050, 22050, fc);
+        for (int i = 0; i < 5; ++i) {
+            const double h = dftDb(L, 22050, 22050, (2 * i + 3) * fc) - h1;
+            if (std::fabs(h - c.h[i]) > 0.4) { std::printf("silent modulator, %s: harmonic %d at %+.2f dB (reference %+.2f)\n", c.extra, 2 * i + 3, h, c.h[i]); ++failures; }
+        }
     }
     Gap g[64];
     Patch p = plain(); p.set(Osc1OscillatorRingLevel, 100); p.set(Osc2OscillatorRingLevel, 255); p.set(Osc1OscillatorSelfSyncPitch, 64);
@@ -2026,12 +2054,12 @@ static void testWaveShaper() {
         p = plain(); p.set(Osc1OscillatorWave, w); p.set(Osc1OscillatorWaveShaper, 64);
         CHECK(notCovered(p, g, 64) == 0 && describe(p).shaper[0]);
     }
-    // Osc 3 sine LFO depth reported; static & EG covered
+    // Osc 3 sine: static, EG and LFO covered
     p = plain(); p.set(Osc3OscillatorOutLevel, 300); p.set(Osc3OscillatorWave, 4); p.set(Osc3OscillatorWaveShaper, 128);
     p.set(Osc3OscillatorWaveShaperEGDepth, 192); p.set(Osc3OscillatorEGDecayTime, 120); p.set(Osc3OscillatorEGReleaseTime, 120);
     CHECK(notCovered(p, g, 64) == 0 && describe(p).shaper[2]);
     p.set(Osc3OscillatorWaveShaperLFODepth, 160);
-    CHECK(notCovered(p, g, 64) == 1 && g[0].param == Osc3OscillatorWaveShaperLFODepth);
+    CHECK(notCovered(p, g, 64) == 0 && describe(p).oscLfo[2]);
     // Shaper combined with sync or FM covered (va-units-2026-12-14 W X_s64_sh128, X_f128_sh128)
     p = plain(); p.set(Osc1OscillatorWave, 4); p.set(Osc1OscillatorWaveShaper, 128); p.set(Osc1OscillatorSelfSyncPitch, 64);
     CHECK(notCovered(p, g, 64) == 0 && describe(p).shaper[0] && describe(p).sync[0]);
@@ -2415,18 +2443,16 @@ static void testOscEg() {
         p.set(Osc3OscillatorWave, 4); p.set(Osc3OscillatorOutLevel, 511); p.set(Osc3OscillatorPitchEGDepth, 400);
         CHECK(notCovered(p, g, 64) == 0);
 
-        // Out-of-range pitch EG decay/release and time velocity sensitivity stay reported when pitch EG runs
+        // The pitch EG's short times, its time velocity sensitivity and its depth's are covered
         Patch pBad = basePatch(); pBad.set(Osc1OscillatorPitchEGDepth, 350);
-        pBad.set(PitchEGDecayTime, 50); CHECK(has(pBad, PitchEGDecayTime));
-        pBad.set(PitchEGDecayTime, 160); pBad.set(PitchEGReleaseTime, 20); CHECK(has(pBad, PitchEGReleaseTime));
-        pBad.set(PitchEGReleaseTime, 115); pBad.set(PitchEGTimeVelocitySensitivity, 300); CHECK(!has(pBad, PitchEGTimeVelocitySensitivity));
+        pBad.set(PitchEGDecayTime, 0); pBad.set(PitchEGReleaseTime, 0); CHECK(notCovered(pBad, g, 64) == 0);
+        pBad.set(PitchEGTimeVelocitySensitivity, 300); CHECK(!has(pBad, PitchEGTimeVelocitySensitivity));
         pBad.set(PitchEGTimeVelocitySensitivity, 256); pBad.set(Osc1OscillatorPitchEGDepthVelocitySensitivity, 300);
         CHECK(!has(pBad, Osc1OscillatorPitchEGDepthVelocitySensitivity));
 
-        // Out-of-range osc EG decay/release reported when PW EG runs
+        // The oscillator EG's short times too
         Patch pPw = basePatch(); pPw.set(Osc1OscillatorWave, 2); pPw.set(Osc1OscillatorPulseWidthEGDepth, 192);
-        pPw.set(Osc1OscillatorEGDecayTime, 50); CHECK(has(pPw, Osc1OscillatorEGDecayTime));
-        pPw.set(Osc1OscillatorEGDecayTime, 160); pPw.set(Osc1OscillatorEGReleaseTime, 20); CHECK(has(pPw, Osc1OscillatorEGReleaseTime));
+        pPw.set(Osc1OscillatorEGDecayTime, 0); pPw.set(Osc1OscillatorEGReleaseTime, 0); CHECK(notCovered(pPw, g, 64) == 0);
 
         // Osc 3 PW EG depth on square is now covered (2026-12-17)
         Patch p3 = basePatch(); p3.set(Osc3OscillatorWave, 2); p3.set(Osc3OscillatorOutLevel, 511);
@@ -2680,12 +2706,12 @@ static void testBoxSatAndPwLfo() {
             pb.set(Box1ControllerSetSwitch, 1); pb.set(Box1ControllerSetSource, 1);
             pb.set(Box1ControllerSetDestination, 127); pb.set(Box1ControllerSetRatio, 128 + 32);
             CHECK(notCovered(pb, g, 64) == 0);
-            // Box 127 on Osc 3 is reported
+            // Box 127 on Osc 3
             Patch p3 = pwPatch(128, 0);
             p3.set(Osc3OscillatorWave, 2); p3.set(Osc3OscillatorOutLevel, 511);
             p3.set(Box1ControllerSetSwitch, 1); p3.set(Box1ControllerSetSource, 1);
             p3.set(Box1ControllerSetDestination, 127); p3.set(Box1ControllerSetRatio, 128 + 32);
-            CHECK(notCovered(p3, g, 64) == 1 && g[0].param == Box1ControllerSetDestination);
+            CHECK(notCovered(p3, g, 64) == 0 && describe(p3).oscLfo[2]);
             // Wave shaper on square with box 127 stays reported
             Patch pSh = pwPatch(128, 0); pSh.set(Osc1OscillatorWaveShaper, 64);
             pSh.set(Box1ControllerSetSwitch, 1); pSh.set(Box1ControllerSetSource, 1);
@@ -3356,9 +3382,9 @@ void testBatch3() {
         Patch peg = p; peg.set(Osc3OscillatorPulseWidth, 128); peg.set(Osc3OscillatorPulseWidthEGDepth, 96);
         peg.set(Osc3OscillatorEGAttackTime, 0); peg.set(Osc3OscillatorEGDecayTime, 120); peg.set(Osc3OscillatorEGSustainLevel, 511);
         CHECK(notCovered(peg, g, 64) == 0 && describe(peg).osc[2] == Wave::Pulse && describe(peg).oscEg[2]);
-        // Osc3 PW LFO still reported (no Osc3 LFO)
+        // Osc3 PW LFO
         Patch pl = p; pl.set(Osc3OscillatorPulseWidthLFODepth, 160);
-        CHECK(notCovered(pl, g, 64) == 1 && g[0].param == Osc3OscillatorPulseWidthLFODepth);
+        CHECK(notCovered(pl, g, 64) == 0 && describe(pl).oscLfo[2] && describe(pl).osc[2] == Wave::Pulse);
     }
 
     // 2. Silent oscillator raised by controller box + Osc3 level box + low-level knots

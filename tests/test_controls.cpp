@@ -93,6 +93,87 @@ TEST(sources_drive_their_boxes) {
     CHECK(rmsDiff(play(kBase + box(16), {midi(0, 0xB0, 86, 127)}), off) < 1e-6);
 }
 
+// Oscillator 3's LFO moves its pulse width, sync pitch and wave shaper as oscillator 1's does, also through a box and the parameter (ids 73, 78).
+TEST(oscillator_3_has_oscillator_1s_lfo) {
+    const auto sound = [](int n, const std::string& what) {
+        std::string text = "OSCReset=1 VoltageDrift=0 Filter1FilterType=0 Filter2FilterType=0 ", o = "Osc" + std::to_string(n) + "Oscillator", rest = what;
+        for (int k = 1; k <= 3; ++k)
+            if (k != n) text += "Osc" + std::to_string(k) + "OscillatorOutLevel=0 ";
+        for (size_t at; (at = rest.find('@')) != std::string::npos;) rest.replace(at, 1, o);
+        return text + o + "LFOKeyOnReset=1 " + o + "LFOWave=3 " + o + "LFOSpeed=200 " + rest;
+    };
+    const std::string wheel = " Box1ControllerSetSwitch=1 Box1ControllerSetSource=1 Box1ControllerSetDestination=127 Box1ControllerSetRatio=160";
+    for (const std::string& what : {std::string("@Wave=2 @PulseWidthLFODepth=192"), std::string("@Wave=4 @SelfSyncPitch=64 @SelfSyncLFODepth=384"),
+                                    std::string("@Wave=4 @WaveShaper=100 @WaveShaperLFODepth=190"), "@Wave=2" + wheel}) {
+        const std::vector<Bytes> up = {midi(0, 0xB0, 1, 127)};
+        const auto one = play(sound(1, what), up), three = play(sound(3, what), up);
+        const double d = rmsDiff(three, one);
+        std::printf("  %s: %.2e\n", what.c_str(), d);
+        CHECK(peak(one) > 0.01f && d < 1e-4);
+    }
+    const std::string pwm = "@Wave=2 @PulseWidthLFODepth=192";
+    CHECK(rmsDiff(play(sound(3, pwm), {param(0, 78, 150)}), play(sound(1, pwm), {param(0, 73, 150)})) < 1e-4);
+}
+
+// The part's offsets (ids 79-85), set before a note or during it, sound as the patch's own raw values do; they are saved in them, and 0 is the
+// patch without them. An offset past the parameter's stop comes back whole.
+TEST(part_offsets_are_the_patchs) {
+    const std::string base = kBase + "Filter1FilterResonance=100 Filter1FilterCutoffEGDepth=320 FilterCutoffEGSustainLevel=256 AmplitudeEGAttackTime=120 "
+                                     "AmplitudeEGDecayTime=130 AmplitudeEGSustainLevel=300 AmplitudeEGReleaseTime=130 ";
+    // a note of 0.3 s and its release; `pre` before it, `mid` at 0.2 s
+    const auto note = [](const std::string& text, const std::vector<Bytes>& pre, const std::vector<Bytes>& mid = {}) {
+        Inst a;
+        CHECK(a.load("oscairn-va-state 4\n1 0 1" + std::string(kKnobs) + " \"vcore-patch/1 " + text + "\"\n"));
+        a.block(128, pre);
+        a.clearAudio();
+        a.block(128, {on(0, 1, 0, 60, 0.8)});
+        a.run(9600);
+        a.block(128, mid);
+        a.run(4800);
+        a.block(128, {off(0, 1, 0, 60)});
+        a.run(9600);
+        return a.L;
+    };
+    const auto none = note(base, {});
+    const struct { clap_id id; const char* raw; int value; } offsets[] = {
+        {79, "PartFilterCutoffFrequency", 9}, {80, "PartFilterResonanceWidth", 20}, {81, "PartFEGDepth", -10}, {82, "PartAEGAttackTime", 12},
+        {83, "PartAEGDecayTime", -9}, {84, "PartAEGSustainLevel", -25}, {85, "PartAEGReleaseTime", 15}};
+    for (const auto& o : offsets) {
+        const std::string text = base + o.raw + "=" + std::to_string(64 + o.value);
+        const auto patch = note(text, {});
+        const double same = rmsDiff(note(base, {param(0, o.id, o.value)}), patch), moved = rmsDiff(none, patch);
+        const double back = rmsDiff(note(text, {param(0, o.id, o.value > 0 ? 63 : -64), param(0, o.id, 0)}), none);
+        const double live = rmsDiff(note(base, {}, {param(0, o.id, o.value)}), none);
+        std::printf("  %s: against the patch's %.2e, back at 0 %.2e; during a note %.2e; moved %.2e\n", o.raw, same, back, live, moved);
+        CHECK(same < 1e-4 && back < 1e-4 && moved > 0.01);
+        CHECK(o.id == 82 || live > 0.01);  // (at 0.2 s the attack is over)
+        Inst a, b;
+        const std::string before = a.save();
+        a.block(128, {param(0, o.id, o.value)});
+        const std::string s = a.save();
+        CHECK(s.find(std::string(o.raw) + "=" + std::to_string(64 + o.value)) != std::string::npos);
+        CHECK(b.load(s) && b.value(o.id) == o.value && b.save() == s);
+        a.block(128, {param(0, o.id, 0)});
+        CHECK(a.save() == before);
+    }
+}
+
+// The motion sequence lanes 1-4 (ids 86-89) are box sources 18-21 on the knobs' scale; at rest at 0, and not saved.
+TEST(motion_lanes_drive_their_boxes_and_are_not_saved) {
+    const auto none = play(kBase + box(18), {});
+    for (int lane = 0; lane < 4; ++lane)
+        for (double x : {0.3, 1.0}) {
+            const auto knob = play(kBase + box(8), {param(0, 3, x)});
+            CHECK(rmsDiff(play(kBase + box(18 + lane), {param(0, 86 + lane, x)}), knob) < 1e-6);
+            CHECK(rmsDiff(none, knob) > 0.02);
+        }
+    CHECK(rmsDiff(none, play(kBase, {})) < 1e-6);
+    Inst a;
+    const std::string before = a.save();
+    a.block(128, {param(0, 86, 0.5)});
+    CHECK(a.value(86) == 0.5 && a.save() == before);
+}
+
 // The ribbon and switches are saved with the sound; a modulation is not (only the value).
 TEST(panel_controls_saved_modulation_not) {
     Inst a;

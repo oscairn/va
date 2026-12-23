@@ -472,6 +472,12 @@ impl Audio {
             SWITCH2 => self.core().set_panel(slot, 17, x),
             FOOT2 => self.core().set_panel(slot, 4, x),
             FOOT_SWITCH => self.core().set_panel(slot, 5, x),
+            PART_CUTOFF..=PART_RELEASE => {
+                if let Some(raw) = PARAMS[id].raw {
+                    self.core().set_part_offset(slot, raw, x as i32 + PARAMS[id].raw_zero);
+                }
+            }
+            MOTION1..=MOTION4 => self.core().set_panel(slot, 18 + id - MOTION1, x),
             LEVEL | PAN => {
                 let gain = &mut self.gain[slot];
                 *(if id == LEVEL { &mut gain.0 } else { &mut gain.1 }) = x;

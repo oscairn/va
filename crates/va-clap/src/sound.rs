@@ -65,15 +65,19 @@ impl Sound {
         }
         for (p, x) in PARAMS.iter().zip(&self.values) {
             if let Some(raw) = p.raw {
-                q.set(raw, x.round() as i32);
+                q.set(raw, x.round() as i32 + p.raw_zero);
             }
         }
         q
     }
-    /// Takes a raw patch: the destinations are its values (those it has none for are at 0).
+    /// Takes a raw patch: the destinations and the part's offsets are its values (those it has none for are at 0).
     fn set_raw(&mut self, raw: Patch) {
-        for (p, x) in PARAMS.iter().zip(&mut self.values).filter(|(p, _)| p.dest.is_some()) {
-            *x = p.raw.map_or(0.0, |r| raw.get(r) as f32);
+        for (p, x) in PARAMS
+            .iter()
+            .zip(&mut self.values)
+            .filter(|(p, _)| p.dest.is_some() || p.raw.is_some())
+        {
+            *x = p.raw.map_or(0.0, |r| (raw.get(r) - p.raw_zero) as f32);
         }
         self.raw = raw;
         self.raw = self.current_raw();

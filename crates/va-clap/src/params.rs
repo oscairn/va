@@ -28,7 +28,13 @@ pub const BUS: usize = 44;
 pub const MONO: usize = 50;
 /// The sound's model (docs/models.md), saved after its output bus.
 pub const MODEL: usize = 67;
-pub const COUNT: usize = 78;
+/// The part's offsets (what a scene stores of them), saved in the sound's raw parameters.
+pub const PART_CUTOFF: usize = 79;
+pub const PART_RELEASE: usize = 85;
+/// The part's motion sequence lanes 1-4 as controller box sources, as the host computes them; not saved.
+pub const MOTION1: usize = 86;
+pub const MOTION4: usize = 89;
+pub const COUNT: usize = 90;
 
 pub struct Param {
     pub name: &'static str,
@@ -42,6 +48,8 @@ pub struct Param {
     pub dest: Option<usize>,
     /// The raw patch parameter it stands for, and is saved in; a destination without one starts at 0.
     pub raw: Option<usize>,
+    /// The raw parameter's value at 0.
+    pub raw_zero: i32,
 }
 
 const fn own(name: &'static str, key: &'static str, min: f64, max: f64, def: f64) -> Param {
@@ -54,6 +62,7 @@ const fn own(name: &'static str, key: &'static str, min: f64, max: f64, def: f64
         stepped: false,
         dest: None,
         raw: None,
+        raw_zero: 0,
     }
 }
 const fn dest(dest: usize, name: &'static str, min: i32, max: i32, def: i32, raw: usize) -> Param {
@@ -67,6 +76,15 @@ const fn dest(dest: usize, name: &'static str, min: i32, max: i32, def: i32, raw
         stepped: false,
         dest: Some(dest),
         raw,
+        raw_zero: 0,
+    }
+}
+/// A part offset: -64..63 about its raw parameter's neutral 64.
+const fn offset(name: &'static str, raw: usize) -> Param {
+    Param {
+        raw: Some(raw),
+        raw_zero: 64,
+        ..stepped(own(name, "", -64.0, 63.0, 0.0))
     }
 }
 const fn stepped(p: Param) -> Param {
@@ -158,6 +176,18 @@ pub static PARAMS: [Param; COUNT] = [
     dest(dest::OSC_LEVEL3, "Osc 3 Level", 0, 511, 511, raw::Osc3OscillatorOutLevel),
     dest(dest::PW3, "Osc 3 Pulse Width", 0, 255, 128, raw::Osc3OscillatorPulseWidth),
     dest(dest::LFO_CUT_DEPTH2, "Filter 2 LFO Depth", 64, 448, 256, raw::Filter2FilterCutoffLFODepth),
+    dest(dest::PW_LFO3, "Osc 3 Pulse Width LFO Depth", 1, 255, 128, raw::Osc3OscillatorPulseWidthLFODepth),
+    offset("Part Cutoff", raw::PartFilterCutoffFrequency),
+    offset("Part Resonance", raw::PartFilterResonanceWidth),
+    offset("Part Filter EG Depth", raw::PartFEGDepth),
+    offset("Part Amp EG Attack", raw::PartAEGAttackTime),
+    offset("Part Amp EG Decay", raw::PartAEGDecayTime),
+    offset("Part Amp EG Sustain", raw::PartAEGSustainLevel),
+    offset("Part Amp EG Release", raw::PartAEGReleaseTime),
+    own("Motion Lane 1", "", 0.0, 1.0, 0.0),
+    own("Motion Lane 2", "", 0.0, 1.0, 0.0),
+    own("Motion Lane 3", "", 0.0, 1.0, 0.0),
+    own("Motion Lane 4", "", 0.0, 1.0, 0.0),
 ];
 
 /// The names of a stepped parameter's values, where they are choices: a host's list shows names, not 0..4.
@@ -227,6 +257,10 @@ mod tests {
             (WAVE3, "Osc 3 Wave"),
             (BUS, "Output Bus"),
             (MONO, "Mono/Poly"),
+            (PART_CUTOFF, "Part Cutoff"),
+            (PART_RELEASE, "Part Amp EG Release"),
+            (MOTION1, "Motion Lane 1"),
+            (MOTION4, "Motion Lane 4"),
         ];
         for (id, name) in named
             .into_iter()

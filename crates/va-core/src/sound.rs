@@ -84,23 +84,26 @@ pub mod dest {
         PW1 PW2 LFO_CUT_DEPTH LFO_SPEED FREQ1 FREQ2 FREQ3 PORTA PITCH LFO_ALL AMP_LFO UNI_DET UNI_SPREAD PAN
         WAVE1 WAVE2 WAVE3 MONO SYNC1 SYNC2 SYNC3 SYNC_EG1 SYNC_EG2 SYNC_EG3 SYNC_LFO1 SYNC_LFO2 SYNC_LFO3
         FM1 FM2 NOISE NOISE_TONE RING1 RING2 SHAPER1 SHAPER2 SHAPER3 SAT1 SAT2 PW_LFO1 PW_LFO2 OSC_LEVEL3
-        PW3 LFO_CUT_DEPTH2 COUNT
+        PW3 LFO_CUT_DEPTH2 PW_LFO3 COUNT
     }
     /// Oscillator `n`'s out level, pitch LFO depth and pulse width.
     pub const OSC_LEVEL: [usize; 3] = [OSC_LEVEL1, OSC_LEVEL2, OSC_LEVEL3];
     pub const PITCH_DEPTH: [usize; 3] = [PITCH_DEPTH1, PITCH_DEPTH2, PITCH_DEPTH3];
     pub const PW: [usize; 3] = [PW1, PW2, PW3];
+    pub const PW_LFO: [usize; 3] = [PW_LFO1, PW_LFO2, PW_LFO3];
     /// Filter `f`'s.
     pub const CUTOFFS: [usize; 2] = [CUTOFF, CUTOFF2];
     pub const FEG_DEPTHS: [usize; 2] = [FEG_DEPTH, FEG_DEPTH2];
     pub const RESOS: [usize; 2] = [RESO, RESO2];
     pub const LFO_CUT_DEPTHS: [usize; 2] = [LFO_CUT_DEPTH, LFO_CUT_DEPTH2];
+    /// Those the part's cutoff and resonance offsets move (filter 1's only: filter 2 stays, va-gaps-2026-12-23).
+    pub const OFFSET: [usize; 2] = [CUTOFF, RESO];
 }
 pub const DESTS: usize = dest::COUNT;
 
-/// Box sources: the reference's numbers 0-17 (0 pitch bend, 1 mod wheel, 2 aftertouch, 3-4 foot controllers, 5 foot switch,
-/// 6 ribbon, 7 breath, 8-15 knobs 1-8, 16-17 switches 1-2); a channel keeps `SOURCES` values.
-pub const SOURCES: usize = 18;
+/// Box sources: the reference's numbers 0-21 (0 pitch bend, 1 mod wheel, 2 aftertouch, 3-4 foot controllers, 5 foot switch,
+/// 6 ribbon, 7 breath, 8-15 knobs 1-8, 16-17 switches 1-2, 18-21 motion sequence lanes 1-4); a channel keeps `SOURCES` values.
+pub const SOURCES: usize = 22;
 
 /// The reference's destination numbers the core takes.
 pub mod refdest {
@@ -341,7 +344,7 @@ pub struct Sound {
     pub pw: [f32; 3],
     /// The pulse width's raw value (0..255), its LFO depth (raw steps at LFO 1) and EG depth (raw steps at EG 1).
     pub pw_raw: [f32; 3],
-    pub pw_depth: [f32; 2],
+    pub pw_depth: [f32; 3],
     pub pw_eg: [f32; 3],
     /// Each oscillator's band-limited table set.
     pub(crate) tab: [*const f32; 3],
@@ -393,6 +396,11 @@ pub struct Sound {
     pub rate_ratio: f32,
     /// The part's cutoff offset in raw steps (a destination value set from outside gets it too).
     pub cut_offset: i16,
+    /// The part's resonance offset, in raw steps; the [`dest::OFFSET`] destinations without the offsets.
+    pub res_offset: i16,
+    pub base: [i16; 2],
+    /// The amplitude EG's raw sustain, without the part's offset.
+    pub amp_sustain: i16,
     /// The part's FEG Depth offset in depth steps (added before the depth's stop, also under the boxes).
     pub feg_off_steps: f32,
     pub boxes: [CtlBox; 16],
@@ -419,9 +427,9 @@ pub struct Sound {
     /// Pitch, filter cutoff, amplitude.
     pub lfo: [Lfo; 3],
     /// Oscillators 1-2's own LFOs.
-    pub osc_lfo: [Lfo; 2],
+    pub osc_lfo: [Lfo; 3],
     /// The filter, amplitude and oscillators 1-2's LFO speeds (raw): a box on every LFO's speed adds to them.
-    pub lfo_speed: [i16; 4],
+    pub lfo_speed: [i16; 5],
     /// Semitones at LFO value 1, per oscillator.
     pub lfo_pitch: [f32; 3],
     /// Filter LFO: semitones of cutoff at LFO value 1, and the same a step of its depth (a box moves the depth).
@@ -475,7 +483,7 @@ pub struct Sound {
     pub sync_lfo_step: f32,
     /// Wave shaper EG depth (steps at EG 1) and LFO depth (steps at LFO 1).
     pub shaper_eg: [f32; 3],
-    pub shaper_lfo: [f32; 2],
+    pub shaper_lfo: [f32; 3],
     pub osc_eg: [Env; 3],
     /// The sync kernels' one-pole high-pass (a frame).
     pub hp_k: f32,
@@ -502,9 +510,10 @@ pub struct Sound {
     pub ktargets: [Target; 16],
     /// Cutoff semitones x 8 at each velocity, per filter.
     pub vel_cut: [[i16; 128]; 2],
-    /// The amplitude's gain at each velocity, each oscillator's, and the amplitude's at each key (uncapped).
+    /// The amplitude's gain at each velocity, each oscillator's, the noise's, and the amplitude's at each key (uncapped).
     pub vel_amp: [f32; 128],
     pub vel_osc: [[f32; 128]; 3],
+    pub vel_noise: [f32; 128],
     pub key_amp: [f32; 128],
     /// Raw steps of resonance, saturator drive and FM level.
     pub vel_res: [[i8; 128]; 2],
@@ -538,7 +547,7 @@ impl Default for Sound {
             osc: [0.0; 3],
             pw: [0.0; 3],
             pw_raw: [0.0; 3],
-            pw_depth: [0.0; 2],
+            pw_depth: [0.0; 3],
             pw_eg: [0.0; 3],
             tab: [core::ptr::null(); 3],
             stride: [0.0; 3],
@@ -572,6 +581,9 @@ impl Default for Sound {
             raw_peg_r: 0,
             rate_ratio: 1.0,
             cut_offset: 0,
+            res_offset: 0,
+            base: [0; 2],
+            amp_sustain: 511,
             feg_off_steps: 0.0,
             boxes: [CtlBox::default(); 16],
             targets: [Target::default(); 32],
@@ -590,8 +602,8 @@ impl Default for Sound {
             feg_age: false,
             pitch_eg: [0.0; 3],
             lfo: [Lfo::default(); 3],
-            osc_lfo: [Lfo::default(); 2],
-            lfo_speed: [0; 4],
+            osc_lfo: [Lfo::default(); 3],
+            lfo_speed: [0; 5],
             lfo_pitch: [0.0; 3],
             lfo_cut: [0.0; 2],
             lfo_cut_per_step: 0.0,
@@ -622,7 +634,7 @@ impl Default for Sound {
             sync_eg_step: 0.0,
             sync_lfo_step: 0.0,
             shaper_eg: [0.0; 3],
-            shaper_lfo: [0.0; 2],
+            shaper_lfo: [0.0; 3],
             osc_eg: [Env::default(); 3],
             hp_k: 0.0,
             model_hp_k: 0.0,
@@ -643,6 +655,7 @@ impl Default for Sound {
             vel_cut: [[0; 128]; 2],
             vel_amp: [0.0; 128],
             vel_osc: [[0.0; 128]; 3],
+            vel_noise: [0.0; 128],
             key_amp: [0.0; 128],
             vel_res: [[0; 128]; 2],
             vel_sat: [[0; 128]; 2],
@@ -668,7 +681,7 @@ pub mod field {
     count_up! {
         // oscillators: phase, increment, the two table levels and their crossfade, pulse width, their own LFOs
         PH1 PH2 PH3 INC1 DINC1 INC2 DINC2 INC3 DINC3 TB1 TW1 DTW1 TB2 TW2 DTW2 TB3 TW3 DTW3
-        PW1 DPW1 PW2 DPW2 PW3 DPW3 LO1 LO2 LOR1 LOR2
+        PW1 DPW1 PW2 DPW2 PW3 DPW3 LO1 LO2 LO3 LOR1 LOR2 LOR3
         // filter 1, then filter 2: four states; F, q of section A, q or c of section B, F of section B, the zero's k (each with
         // its step); the zero's state
         L1 L2 L3 L4 LF DLF LQA DLQA LQB DLQB LFB DLFB LK DLK LPZ
@@ -681,7 +694,7 @@ pub mod field {
         LP0 LP1 LP2 LR0 LR1 LR2 LT
         // key; glide offset and rate; drift (static, knots A and B, knot phase); velocity's and the note's terms
         KEY GOFF GRATE DS1 DS2 DS3 DA1 DB1 DP1 DA2 DB2 DP2 DA3 DB3 DP3 DCUT DCUT2 VFEG VFEG2 VRES VRES2 VSAT1 VSAT2
-        VFM1 VFM2 VAMPT VFEGT VPEGT VOL VELG VO1 VO2 VO3 FADE DFADE FRESH
+        VFM1 VFM2 VAMPT VFEGT VPEGT VOL VELG VO1 VO2 VO3 VNOI FADE DFADE FRESH
         // saturators' input scales and DC states; the unison copy
         SAT1 SAT2 SATC SDC SDC2 SDCA UC
         // sync: the slave's phase, its ratio (ramped) and the window's depth
@@ -743,7 +756,7 @@ impl Pool {
         for k in [ASTG, FSTG, PSTG] {
             self.f[k][i] = STAGE_RELEASE;
         }
-        for k in [VOL, VELG, VO1, VO2, VO3, FADE, FRESH, VFEG, VFEG2] {
+        for k in [VOL, VELG, VO1, VO2, VO3, VNOI, FADE, FRESH, VFEG, VFEG2] {
             self.f[k][i] = 1.0;
         }
         self.voice[i] = 0xff;
