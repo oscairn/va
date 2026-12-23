@@ -5,7 +5,7 @@ members = ["crates/va-core", "crates/va-clap", "tests/vcore-capi", "tools/vcbenc
 exclude = ["third_party"]
 
 [workspace.package]
-version = "0.18.1"
+version = "0.18.2"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 rust-version = "1.95"
