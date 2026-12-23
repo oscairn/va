@@ -274,6 +274,14 @@ def main():
     layouts = pack_layouts(dist)
     if layouts:
         manifest['layouts'] = layouts
+    if c.get('INIT_FILE'):
+        path = os.path.join(dist, c['INIT_FILE'])
+        if not os.path.isfile(path):
+            sys.exit(f"manifest.py: {path} missing; run tools/release/init_library.py first")
+        manifest['dependencies'] = {'packages': [{'id': c['INIT_LIBRARY_ID'], 'version': version}]}
+        manifest['init'] = {'library': {'file': c['INIT_FILE'], 'sha256': sha256(path), 'size': os.path.getsize(path),
+                                        'license': c['INIT_LICENSE']},
+                            'sound': c['INIT_SOUND']}
     with open(out, 'w', encoding='utf-8') as f:
         json.dump(manifest, f, indent=2)
         f.write('\n')

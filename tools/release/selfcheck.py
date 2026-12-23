@@ -26,7 +26,7 @@ OBJECTS = {
          {'format': ('^oscairn\\.plugin-release$', None), 'version': (None, None),
           'package': (None, None), 'plugins': (None, None), 'builds': (None, None),
           'source': (None, None), 'dependencies': (None, None), 'assets': (None, None),
-          'examples': (None, None), 'layouts': (None, None),
+          'examples': (None, None), 'layouts': (None, None), 'init': (None, None),
           'license': (r'^[A-Za-z0-9.+() -]{1,256}$', None),
           'licenseFiles': (None, None),
           'clap': (SEMVER, None), 'oscairnClap': (r'^[0-9a-f]{7,40}$', None)}),
@@ -52,7 +52,7 @@ OBJECTS = {
                       'sha256': (r'^[0-9a-f]{64}$', None)}),
 }
 ARRAY_BOUNDS = {'plugins': (1, 64), 'builds': (1, 8), 'licenseFiles': (1, 64),
-                'assetPart': (0, 64), 'assetRef': (0, 64)}
+                'assetPart': (0, 64), 'assetRef': (0, 64), 'packages': (0, 64)}
 ARRAY_ITEMS = {
     ('', 'plugins'): 'plugins',
     ('', 'builds'): 'builds',
@@ -61,13 +61,19 @@ ARRAY_ITEMS = {
     ('', 'examples'): 'assetPart',
     ('plugins', 'assets'): 'assetRef',
     ('dependencies', 'assets'): 'assetRef',
+    ('dependencies', 'packages'): 'packages',
 }
-NESTED = {'package': 'package', 'source': 'source', 'dependencies': 'dependencies', 'layouts': 'layouts'}
+NESTED = {'package': 'package', 'source': 'source', 'dependencies': 'dependencies', 'init': 'init', 'library': 'library', 'layouts': 'layouts'}
 OBJECTS['layouts'] = (['file', 'sha256', 'size'],
                       {'file': (r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$', None),
                        'sha256': (r'^[0-9a-f]{64}$', None),
                        'size': (None, None)})
-OBJECTS['dependencies'] = ([], {'assets': (None, None)})
+OBJECTS['dependencies'] = ([], {'assets': (None, None), 'packages': (None, None)})
+OBJECTS['packages'] = (['id', 'version'], {'id': (ID, 128), 'version': (r'^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}$', None)})
+OBJECTS['init'] = (['library', 'sound'], {'library': (None, None), 'sound': (r'^[A-Za-z0-9][A-Za-z0-9._:@+/-]{0,255}$', None)})
+OBJECTS['library'] = (['file', 'sha256', 'size'], {'file': (OBJECTS['builds'][1]['file'][0], None),
+                                                  'sha256': (r'^[0-9a-f]{64}$', None), 'size': (None, None),
+                                                  'license': (None, 256)})
 OBJECTS['assetRef'] = (['id', 'version'], {'id': (ID, 128), 'version': (r'^[0-9][A-Za-z0-9.+_-]{0,63}$', None)})
 OBJECTS['assetPart'] = (['id', 'version', 'name', 'file', 'sha256', 'size'],
                         {'id': (ID, 128), 'version': (r'^[0-9][A-Za-z0-9.+_-]{0,63}$', None),
@@ -165,6 +171,54 @@ def check_files(dist, manifest, bad):
             bad(f"licenseFiles: {row['file']} not in {dist}")
         elif sha256(path) != row['sha256']:
             bad(f"licenseFiles: {row['file']}: sha256 mismatch")
+
+
+def check_init(dist, manifest, bad):
+    """Verify manifest['init'] and the init library archive (.olib) including Types/<PACKAGE_ID>/model.json."""
+    c = conf()
+    init = manifest.get('init')
+    if not init:
+        if c.get('INIT_FILE'):
+            bad('init: release.conf has INIT_FILE, but manifest has no init entry')
+        return
+    library = init.get('library', {})
+    if library.get('file') in {os.path.basename(r['file']) for r in manifest.get('builds', []) + manifest.get('licenseFiles', [])}:
+        bad(f"init: {library['file']} is also another file of the release")
+    path = os.path.join(dist, str(library.get('file')))
+    if not os.path.isfile(path):
+        return bad(f"init: {library.get('file')} not in {dist}")
+    if sha256(path) != library.get('sha256'):
+        bad(f"init: {library['file']}: sha256 mismatch")
+    if os.path.getsize(path) != library.get('size'):
+        bad(f"init: {library['file']}: size mismatch")
+    try:
+        with zipfile.ZipFile(path) as z:
+            held = json.loads(z.read('library.json'))
+            names = z.namelist()
+            type_path = f"Types/{c['PACKAGE_ID']}/model.json"
+            if type_path not in names:
+                bad(f'init: missing {type_path}')
+            else:
+                raw_type = z.read(type_path)
+                repo_type = open(os.path.join(REPO, type_path), 'rb').read()
+                if raw_type != repo_type:
+                    bad(f'init: {type_path} does not match repo')
+                tdoc = json.loads(raw_type.decode('utf-8'))
+                tid = tdoc.get('id', '')
+                expected_folder = f'Items/{tid}'
+                if tdoc.get('folder') != expected_folder:
+                    bad(f"init: {type_path} folder is {tdoc.get('folder')!r}, expected {expected_folder!r}")
+    except (zipfile.BadZipFile, KeyError, ValueError) as e:
+        return bad(f"init: {library['file']} is not a library archive: {e}")
+    if held.get('id') not in [n.get('id') for n in manifest.get('dependencies', {}).get('packages', [])]:
+        bad(f"init: the library is {held.get('id')}, which dependencies.packages does not name")
+    if held.get('license') != library.get('license', manifest.get('license')):
+        bad(f"init: the library's license is {held.get('license')!r}, not the manifest's")
+    source = manifest.get('source', {})
+    if held.get('source') != {'url': source.get('url'), 'revision': source.get('revision')}:
+        bad("init: the library's source is not the release's url and revision")
+    if init.get('sound') not in [i.get('id') for i in held.get('items', [])]:
+        bad(f"init: the library has no item {init.get('sound')}")
 
 
 def check_examples(dist, manifest, bad):
@@ -429,6 +483,7 @@ def main():
         check_object('', manifest, 'manifest', problems.append)
         check_claims(manifest, problems.append)
         check_files(dist, manifest, problems.append)
+        check_init(dist, manifest, problems.append)
         check_examples(dist, manifest, problems.append)
         check_layouts(dist, manifest, problems.append)
     if problems:
