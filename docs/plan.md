@@ -14,13 +14,13 @@ comparison with the reference: [acceptance.md](acceptance.md); cost: [cost.md](c
 
 | Area | Played today | Not yet (reported, not approximated) |
 |---|---|---|
-| Oscillators | three oscillators, all five waves; octave and pitch; pitch EG (shared part pitch EG) and pitch LFO depth; pulse width on oscillators 1 and 2 with its EG (oscillator EG) and LFO; out level 90-511 and out level velocity sensitivity (1-511 on all three); oscillator reset modes (Off, Phase, Tune, Full); unison with detune and spread; voltage drift; self sync on all three with its EG depth (the oscillator EG) and, on oscillators 1-2, its LFO depth; wave shaper on sine and square (width 128) with EG, LFO and box 131; FM and ring on oscillators 1-2 (oscillator 3 the modulator); the noise generator (level, tone, out select) | wave shaper on saw, saw 2, triangle and non-square pulse; oscillator 3's ring; the velocity sensitivities of pitch EG, FM, pulse width and self sync and oscillator 3's sync LFO; oscillator 3's pulse width other than 128 (and its pulse width EG); out select and invert; the noise generator's velocity sensitivity |
+| Oscillators | three oscillators, all five waves; octave and pitch; pitch EG (shared part pitch EG) and pitch LFO depth; pulse width on all three with its EG (oscillator EG) and LFO; out level 90-511 and out level velocity sensitivity (1-511 on all three); oscillator reset modes (Off, Phase, Tune, Full); unison with detune and spread; voltage drift; self sync on all three with its EG depth (the oscillator EG) and its LFO depth; wave shaper on sine and square (width 128) with EG, LFO and box 131; FM and ring on oscillators 1-2 (oscillator 3 the modulator, silent or not, with all that shapes its wave); the noise generator (level with its velocity sensitivity, tone, out select) | wave shaper on saw, saw 2, triangle and non-square pulse; oscillator 3's ring; the velocity sensitivities of pitch EG, FM, pulse width and self sync and oscillator 3's sync LFO; oscillator 3's pulse width other than 128 (and its pulse width EG); out select and invert; the noise generator's velocity sensitivity |
 | Filters | two filters: low-pass 24/18/12/6, high-pass 24/18/12/6 and thru; cutoff 0-1023; key follow; cutoff velocity; envelope depth 96-448; LFO depth; low-pass and high-pass resonance 0-255 across all cutoffs (including high-pass resonant pass-band gain fade and output one-zero FIR); filter 1's out level; saturator drive 0-80 | band-pass types; filter 2's out level other than 64; saturator velocity sensitivity |
-| Envelopes | pitch, filter, oscillator and amplitude envelopes (decay law over 100-255, pitch/filter/oscillator release over 55-255) | envelope time velocity sensitivity |
+| Envelopes | pitch, filter, oscillator and amplitude envelopes (times over 0-255) | envelope time velocity sensitivity |
 | LFOs | pitch LFO (speed 0-320); filter LFO (all five waves, speed 0-320, phase and reset); amplitude LFO with the sine | audio-rate LFO speeds; filter LFO delay and fade-in; the amplitude LFO's other waves, phase, delay and fade in; the part LFO with any depth |
 | Level | amplitude level 56-511; amplitude LFO depth; level velocity sensitivity (full 1-511 range) and part velocity curve (depth and offset); level key follow (ceiling at 511 verified across levels 128-511 and with velocity) | part detune |
-| Modulation | 16 controller boxes (sources 0-3 and 6-17; foot controller 2 and the foot switch as plugin parameters) plus 4 key controller sets (per-key polyphonic aftertouch `0xAn` and targeted CLAP pressure), the box destinations as modulatable parameters ([parameters.md](parameters.md)), among them the part's pitch, every LFO's speed, the amplitude LFO's depth, the unison detune and spread, mono/poly, the pan (a balance), the filter saturator drive (0-80), the pulse width LFO depth (oscillators 1-2), the sync pitch with its EG and LFO depths, the FM and ring levels, the noise level and tone; knobs 1-8, ribbon and switches 1-2 as parameters | other box destinations (effect, send and arpeggio destinations are the host's; pitch and pulse width EGs, part LFO, wave shaper EG/LFO depths, modifier); sequenced and envelope-following sources; unmeasured curves |
-| Voices | mono and poly, key assign, portamento (switch, time, mode, time mode), pitch bend range, note shift, zone limits and transposes, polyphony limit, pan modulation (random, alternate, scaling) | legato slope other than 0; part envelope and resonance offsets; key-on delay; micro tuning |
+| Modulation | 16 controller boxes (sources 0-3 and 6-21, the motion sequence's lanes 18-21 as parameters the host sends; foot controller 2 and the foot switch as plugin parameters) plus 4 key controller sets (per-key polyphonic aftertouch `0xAn` and targeted CLAP pressure), the box destinations as modulatable parameters ([parameters.md](parameters.md)), among them the part's pitch, every LFO's speed, the amplitude LFO's depth, the unison detune and spread, mono/poly, the pan (a balance), the filter saturator drive (0-80), the pulse width LFO depth, the sync pitch with its EG and LFO depths, the FM and ring levels, the noise level and tone; knobs 1-8, ribbon and switches 1-2 as parameters | other box destinations (effect, send and arpeggio destinations are the host's; pitch and pulse width EGs, part LFO, wave shaper EG/LFO depths, modifier); envelope-following sources; unmeasured curves |
+| Voices | mono and poly, key assign, portamento (switch, time, mode, time mode), pitch bend range, note shift, zone limits and transposes, polyphony limit, pan modulation (random, alternate, scaling); the part's filter and envelope offsets, seven of them parameters that move sounding notes | legato slope other than 0; key-on delay; micro tuning |
 | Modifier | wave folder only at its neutral depth | the wave folder |
 | Outputs | an output bus per sound (main or sound bus 1-8) | - |
 
@@ -29,6 +29,7 @@ comparison with the reference: [acceptance.md](acceptance.md); cost: [cost.md](c
 Measured with VA 0.11.1 on 2026-11-17. Two sets of Performances of the reference were converted: its factory (stock) set of 3631 Performances and a personal library of 87 Performances. "Fully covered": the engine's own coverage report lists nothing for that part that the engine does not play; it says nothing about effects, controls, scenes or sequences. "Best effort": the part plays, with at least one item reported. Neither set has a Performance with no sound-affecting drop yet (0 of 3631, 0 of 87): every Performance still needs work somewhere, in this plugin or elsewhere.
 
 Counted again on 2026-11-21 with the engine's own report on the stock set read through the converter (no conversion): 4 of 814 parts fully covered at 0.11.4, **9 at 0.11.5**. The personal library was not counted again.
+On 2026-12-23, the same way: 137 of 814 at 0.17.0 and **209** after it; 429 and **649** with nothing reported but the host's items.
 
 | Parts on this engine | Total | Fully covered | Best effort | Muted |
 |---|---|---|---|---|
@@ -47,7 +48,7 @@ parameter id.
 | `Filter1FilterSaturatorDrive`: saturator drive: measured at 0, 2, 4, 7, 8, 12, 15, 16 and 23 | 188 | 272 | yes | done: memoryless saturator `s = z / sqrt(1 + z^2)`, `y = (g_small / g_in) (s + 0.25 s^2 - dc)` across 0-80 with per-drive small-signal gain table |
 | `PartKeyControllerSet1Switch`: key controller boxes: not built | 164 | 220 | yes | done: per-key polyphonic aftertouch (`0xAn` / targeted CLAP pressure), sets 1-4 played (measured 2026-12-17) |
 | `Filter1FilterResonance`: resonance at high cutoffs: the fit misses by over 1 dB there (any value to 2.1 kHz, LPF24 0.7 kHz; to 64 up to 5.9 / 2.1 kHz; 32 anywhere) | 162 | 208 | yes | done: damping ceiling restricted to q > 1 (r < 32) and resonant low-pass output zero (1 - k) lp[n] + k lp[n - 1] with k = max(0, fc / 44100 - 0.5 q^2); fits LPF12/18/24 within 0.1 dB RMS up to cutoff 1023 and the 22.05 kHz ceiling |
-| `BoxN ControllerSetCurveType`: controller box curve: not measured | 135 | 184 | yes | partly done (0.11.4): 35 preset curves measured at the mod wheel's 128 values; counted again with the engine's report on the stock set read through the converter, 60 parts (49 Performances) on curves still not measured (fully covered parts 3 to 4); 0.11.6: 46 more measured, not counted again |
+| `BoxN ControllerSetCurveType`: controller box curve: not measured | 135 | 184 | yes | partly done (0.11.4): 35 preset curves measured at the mod wheel's 128 values; counted again with the engine's report on the stock set read through the converter, 60 parts (49 Performances) on curves still not measured (fully covered parts 3 to 4); 0.11.6: 46 more measured, not counted again; after 0.17.0 every curve the stock boxes use but one (a library bank's) |
 | `AmplitudeSaturatorDrive`: saturator drive: measured at 0, 2, 4, 7, 8, 12, 15, 16 and 23 | 115 | 194 | yes | done: `z = clamp(g_in(d) x, +-16/3)`, `s = z / sqrt(1 + z^2)`, `y = (g_small / g_in) (s + 0.116133 s^2 - dc)` across 0-80 with per-drive small-signal gain table (0.0139 dB RMS across 191 harmonic points, measured 2026-12-17); sits after amp EG and filter out levels, before amp level |
 | `Filter1FilterOutLevel`: filter out level: no measured law | 106 | 134 | yes | done (0.11.5): 6.0206 / 16 dB a step, every type alike (filter 2's still reported) |
 | `Ageing`: aging: no effect on the drift (0-200 at drift 0, 100-200 at drift 64 and 100); with a release under 100 it moves the voices' spread of release times, not built | 105 | 157 | yes | done |
@@ -61,7 +62,7 @@ parameter id.
 | `Osc1OscillatorPitchEGDepth`: pitch EG: not built | 68 | 103 | yes | done |
 | `Osc1OscillatorSelfSyncPitch`: sync: out of scope | 67 | 94 | yes | done (after 0.11.8): measured (va-units-2026-12-14) and played |
 | `PartKeyControllerSet2Switch`: key controller boxes: not built | 63 | 87 | yes | done: see `PartKeyControllerSet1Switch` |
-| `BoxN ControllerSetSource`: controller box source: not built (sequenced and envelope-following sources) | 63 | 81 | yes | open |
+| `BoxN ControllerSetSource`: controller box source: not built (sequenced and envelope-following sources) | 63 | 81 | yes | partly done: the motion sequence's lanes 1-4 are parameters the host sends; envelope followers open |
 | `Osc2OscillatorPitchEGDepth`: pitch EG: not built | 56 | 72 | yes | done |
 | `Osc2OscillatorOutLevelVelocitySensitivity`: velocity sensitivity: no measured law | 55 | 80 | yes | done: same multiplicative gain law as `AmplitudeLevelVelocitySensitivity` (measured 2026-12-17) |
 | `Osc2OscillatorSelfSyncPitch`: sync: out of scope | 52 | 75 | yes | done (after 0.11.8): measured (va-units-2026-12-14) and played |
@@ -115,7 +116,7 @@ parameter id.
 | `AmplitudeLFODelayTime`: amplitude LFO delay: not measured | 16 | 20 | yes | done: verified `0.00563 d^1.5` s (2026-12-17) |
 | `FilterCutoffLFOSpeed`: filter LFO speed over 320: audio rate, not built | 15 | 20 | yes | open |
 | `Osc2OscillatorOutLevel`: out level under 90 (with its boxes): no measured law | 15 | 19 | yes | done: low-level knots 8-90 measured in `va#55` (0/1 silent) |
-| `Osc3OscillatorSelfSyncLFODepth`: sync: out of scope | 15 | 18 | yes | open: oscillator 3's LFO is not built |
+| `Osc3OscillatorSelfSyncLFODepth`: sync: out of scope | 15 | 18 | yes | done: as oscillator 1's |
 | `Osc2OscillatorPulseWidthEGDepth`: pulse width EG: not built | 14 | 27 | yes | done |
 | `Osc1OscillatorWaveShaperLFODepth`: wave shaper: out of scope | 14 | 20 | yes | done: see `Osc1OscillatorWaveShaper` |
 | `Osc3OscillatorSelfSyncEGDepth`: sync: out of scope | 14 | 19 | yes | done (after 0.11.8): measured (va-units-2026-12-14) and played |
@@ -127,7 +128,7 @@ parameter id.
 | `Osc1OscillatorWave`: controller box on the wave with a pulse width other than 128 or moving: not built | 11 | 16 | yes | done: wave box with PW != 128 or moving routed to sync kernels with dynamic pulse switch |
 | `Osc3OscillatorWaveShaper`: wave shaper: out of scope | 11 | 16 | yes | done: see `Osc1OscillatorWaveShaper` |
 | `Osc1OscillatorPitchEGDepthVelocitySensitivity`: velocity sensitivity: no measured law | 11 | 12 | yes | done: multiplicative ratio curve (`VEL_FEG`, same as filter EG depth) after `vel_curve` |
-| `BoxN ControllerSetCurveType`: controller box curve: measured at 17 points, the knob is between them | 10 | 18 | yes | open: since 0.11.4 a knob more than 2.5 from one of the mod wheel's 128 values; counted again, 26 parts (15 Performances), more than before as knob boxes on the newly measured curves now reach this check |
+| `BoxN ControllerSetCurveType`: controller box curve: measured at 17 points, the knob is between them | 10 | 18 | yes | done: straight between the wheel's values, as the reference |
 | `Osc2OscillatorPulseWidthVelocitySensitivity`: velocity sensitivity: no measured law | 10 | 17 | yes | done: adds `trunc(s * v' / 256)` after `vel_curve`, clamped to 0-255 |
 | `PartLfoLFODepth2`: part LFO: not built | 10 | 16 | yes | done: see `PartLfoLFODepth1` |
 | `Osc1OscillatorRingLevelVelocitySensitivity`: velocity sensitivity: no measured law | 10 | 13 | yes | done: adds `round(s * v' / 128)` after `vel_curve`, clamped to 0-255 |
@@ -149,7 +150,7 @@ parameter id.
 | `Filter2FilterType`: band-pass filters: not built | 6 | 7 | yes | done: see `Filter1FilterType` |
 | `Filter2FilterCutoffEGDepth`: EG depth (with its boxes) under 96: law measured 96-448 (it stops at 448) | 6 | 6 | yes | open |
 | `Osc2OscillatorSelfSyncPitchVelocitySensitivity`: velocity sensitivity: no measured law | 6 | 6 | yes | done: adds `trunc(s * v' * 192 / 32768)` after `vel_curve`, clamped to 0-192 |
-| `PartFilterResonanceWidth`: part offset: not built | 5 | 11 | yes | open |
+| `PartFilterResonanceWidth`: part offset: not built | 5 | 11 | yes | done: 4 raw steps a unit on filter 1 |
 | `PartLegatoSlope`: legato slope: measured at 0 only | 5 | 11 | yes | open |
 | `PartLfoLFODepth3`: part LFO: not built | 5 | 9 | yes | done: see `PartLfoLFODepth1` |
 | `PartLfoLFODestination1`: outside the engine's range 0-69 | 5 | 9 | yes | done: range extended to 0-88 (79-85, 87-88 implemented) |
@@ -174,23 +175,23 @@ parameter id.
 | `Osc2OscillatorOutSelect`: output to the amplifier: not built | 3 | 3 | yes | open |
 | `Osc3OscillatorOutSelect`: output to the amplifier: not built | 3 | 3 | yes | open |
 | `PartVelocitySensitivityOffset`: velocity curve: measured only at offset 64 | 3 | 3 | yes | done: see `PartVelocitySensitivityDepth` |
-| `PitchLFODelayTime`: pitch LFO delay over 96: not measured (law extrapolated past 5.3 s) | 3 | 3 | yes | open |
+| `PitchLFODelayTime`: pitch LFO delay over 96: not measured (law extrapolated past 5.3 s) | 3 | 3 | yes | done: the law holds to 127 |
 | `PartLfoLFODestination2`: outside the engine's range 0-69 | 2 | 6 | yes | done: see `PartLfoLFODestination1` |
 | `PartLfoLFODestination3`: outside the engine's range 0-69 | 2 | 6 | yes | done: see `PartLfoLFODestination1` |
-| `PartFilterCutoffFrequency`: the part's cutoff offset on filter 2: not measured | 2 | 5 | yes | open |
+| `PartFilterCutoffFrequency`: the part's cutoff offset on filter 2: not measured | 2 | 5 | yes | done: the part's offsets leave filter 2 alone |
 | `Osc3OscillatorPitchEGDepthVelocitySensitivity`: velocity sensitivity: no measured law | 2 | 4 | yes | done: multiplicative ratio curve (`VEL_FEG`, same as filter EG depth) after `vel_curve` |
-| `PartFEGDepth`: part FEG depth offset: law measured 56-80 | 2 | 4 | yes | open |
+| `PartFEGDepth`: part FEG depth offset: law measured 56-80 | 2 | 4 | yes | done: 32-96 |
 | `Osc3OscillatorSelfSyncPitchVelocitySensitivity`: velocity sensitivity: no measured law | 2 | 3 | yes | done: adds `trunc(s * v' * 192 / 32768)` after `vel_curve`, clamped to 0-192 |
 | `Osc3OscillatorWave`: controller box on the wave with a pulse width other than 128 or moving: not built | 2 | 3 | yes | done: see `Osc1OscillatorWave` |
 | `PartAEGSustainLevel`: part offset: not built | 2 | 3 | yes | done: adds `round((raw - 64) * 511 / 64)` (`511` at 127) clamped to 0-511 |
-| `Osc2OscillatorLFODelayTime`: oscillator LFO delay: not measured | 2 | 2 | yes | open |
-| `Osc2OscillatorLFOFadeInTime`: oscillator LFO fade-in: not measured | 2 | 2 | yes | open |
+| `Osc2OscillatorLFODelayTime`: oscillator LFO delay: not measured | 2 | 2 | yes | done: the pitch LFO's law |
+| `Osc2OscillatorLFOFadeInTime`: oscillator LFO fade-in: not measured | 2 | 2 | yes | done: the pitch LFO's law |
 | `Osc2OscillatorOutInvertEnable`: invert: not built | 2 | 2 | yes | open |
 | `Osc3OscillatorOutInvertEnable`: invert: not built | 2 | 2 | yes | open |
 | `Osc3OscillatorRingLevel`: ring: out of scope | 2 | 2 | yes | open |
 | `PartFEGReleaseTime`: part offset: not built | 2 | 2 | yes | done: adds `round((raw - 64) * 255 / 64)` (`255` at 127) clamped to 0-255 |
-| `PartFilterCutoffFrequency`: part cutoff offset: law measured 48-96 | 1 | 3 | yes | open |
-| `Osc1OscillatorLFODelayTime`: oscillator LFO delay: not measured | 1 | 2 | yes | open |
+| `PartFilterCutoffFrequency`: part cutoff offset: law measured 48-96 | 1 | 3 | yes | done: 16 raw steps a unit under 64, 1024 / 63 over it |
+| `Osc1OscillatorLFODelayTime`: oscillator LFO delay: not measured | 1 | 2 | yes | done: the pitch LFO's law |
 | `Filter1FilterCutoff`: HPF18 / HPF6: measured at cutoffs 340-960 | 1 | 1 | yes | open |
 | `KeyOnDelayTempoSyncSwitch`: key-on delay: not built | 1 | 1 | yes | done: see `KeyOnDelayTimeLength` |
 | `Osc1OscillatorLFOSpeed`: oscillator LFO speed over 320: audio rate, not built | 1 | 1 | yes | open |

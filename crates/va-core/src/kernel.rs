@@ -46,7 +46,7 @@ pub(crate) struct Ctl {
     pub freq: [f32; 3],
     /// Pulse widths and their LFO depths (raw), filter LFO depths (semitones).
     pub pw_raw: [f32; 3],
-    pub pw_depth: [f32; 2],
+    pub pw_depth: [f32; 3],
     pub lfo_cut: [f32; 2],
     pub level: f32,
     /// The saturators' scales; `sat`: any acts.
@@ -60,8 +60,8 @@ pub(crate) struct Ctl {
     pub time_vel: u8,
     pub raw_amp: [u8; 3],
     pub raw_feg: [u8; 3],
-    /// The pitch, filter, amplitude and oscillators 1-2's LFO speeds (cycles a frame).
-    pub lfo_rate: [f32; 5],
+    /// The pitch, filter, amplitude and oscillators 1-3's LFO speeds (cycles a frame).
+    pub lfo_rate: [f32; 6],
     pub lfo_amp: f32,
     /// The pan box: its raw steps (-64..64) and balance (1 at the center).
     pub pan_box: i32,
@@ -102,7 +102,7 @@ pub(crate) struct Ctl {
     pub raw_ring: [i16; 2],
     pub raw_noise: i16,
     pub raw_noise_tone: i16,
-    pub raw_lfo_speed: [i16; 5],
+    pub raw_lfo_speed: [i16; 6],
     /// Semitones per channel.
     pub bend: [f32; 16],
 }
@@ -554,8 +554,9 @@ fn osc_stage(l: &mut Lane, o: usize, s: &Sound, c: &Ctl, a: V, buf: &mut [V], mo
 fn noise_run(l: &mut Lane, c: &Ctl, buf: &mut [V]) {
     let mut lp = l.get(NLP);
     let k = splat(c.noise_c);
-    let hi = splat(c.noise_amp * c.noise_high);
-    let d = splat(c.noise_amp * (c.noise_low - c.noise_high));
+    let vel = l.get(VNOI);
+    let hi = vel * splat(c.noise_amp * c.noise_high);
+    let d = vel * splat(c.noise_amp * (c.noise_low - c.noise_high));
     let mut state = [0; W];
     state.copy_from_slice(&l.p.nrng[l.o..l.o + W]);
     for y in buf {
@@ -1196,7 +1197,7 @@ fn control_step<const SYNC: bool>(l: &mut Lane, s: &Sound, c: &Ctl, [f1, f2, o3]
     let mut lfo_pitch = [zero; 3];
     let mut lfo_cut = [zero; 2];
     let mut lfo_amp = zero;
-    let mut osc_lfo = [zero; 2];
+    let mut osc_lfo = [zero; 3];
     if s.plan.lfo.contains(&true) || s.plan.osc_lfo.contains(&true) || (SYNC && s.plan.mod_lfo) {
         let t = l.get(LT) + frames;
         l.set(LT, t);
@@ -1204,7 +1205,7 @@ fn control_step<const SYNC: bool>(l: &mut Lane, s: &Sound, c: &Ctl, [f1, f2, o3]
             let (v, m) = lfo_step(l, &s.lfo[0], c.lfo_rate[0], c.n, LP0, LR0, t);
             lfo_pitch = c.lfo_pitch.map(|depth| v * m * splat(depth));
         }
-        for o in 0..2 {
+        for o in 0..3 {
             if s.plan.osc_lfo[o] {
                 let (v, m) = lfo_step(l, &s.osc_lfo[o], c.lfo_rate[3 + o], c.n, LO1 + o, LOR1 + o, t);
                 osc_lfo[o] = v * m;
@@ -1252,7 +1253,7 @@ fn control_step<const SYNC: bool>(l: &mut Lane, s: &Sound, c: &Ctl, [f1, f2, o3]
     let osc_eg = |l: &Lane, o: usize| l.get(OE1 + 4 * o);
     let velocity = |bit: u8| SYNC && s.osc_mod_vel_mask & bit != 0;
     for o in 0..3 {
-        let by_lfo = o < 2 && s.plan.osc_lfo[o];
+        let by_lfo = s.plan.osc_lfo[o];
         let moved = o == 2 || by_lfo || s.plan.osc_eg[o] || velocity(8);
         if s.plan.osc[o] != Wave::Pulse || !moved {
             continue;
@@ -1277,7 +1278,7 @@ fn control_step<const SYNC: bool>(l: &mut Lane, s: &Sound, c: &Ctl, [f1, f2, o3]
     // each oscillator's sync pitch S (0-192), and its wave shaper's mix and drive
     let mut sync = [zero; 3];
     for o in 0..if SYNC { 3 } else { 0 } {
-        let by_lfo = o < 2 && s.plan.osc_lfo[o];
+        let by_lfo = s.plan.osc_lfo[o];
         if s.plan.sync[o] {
             let mut x = splat(c.sync[o]);
             if velocity(2) {

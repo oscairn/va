@@ -15,7 +15,7 @@ enum Param : uint16_t {
     kParamCount
 };
 constexpr uint32_t kMaxVoices = 64;
-constexpr int kTabN = 2048, kLevels = 41, kSources = 18, kDests = 60, kCurveCount = 146;
+constexpr int kTabN = 2048, kLevels = 41, kSources = 22, kDests = 61, kCurveCount = 219;
 constexpr float kTabPeak = 1.281f;
 // The destinations the tests name (crates/va-core/src/sound.rs `dest`).
 enum Dest : uint8_t { DPitchDepth1, DPitchDepth2, DOscLevel1, DOscLevel2, DCutoff, DFegDepth, DReso, DFegAttack, DFegDecay,
@@ -32,7 +32,7 @@ struct Gap { uint32_t param; char why[200]; };
 enum class Wave : uint8_t { Off, Saw, Pulse };
 struct PlanDesc {
     Wave osc[3];
-    bool oscLfo[2], sync[3], shaper[3], oscEg[3], pitchEg, fm[2], ring[2], mod3, noise, folder, modEg, modLfo, waveBox;
+    bool oscLfo[3], sync[3], shaper[3], oscEg[3], pitchEg, fm[2], ring[2], mod3, noise, folder, modEg, modLfo, waveBox;
     uint8_t filter[2];
     bool lfo[3];
     uint8_t boxes;

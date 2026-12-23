@@ -108,19 +108,17 @@ fn oscillators(s: &mut Sound, q: &Patch, sr: f64, m: &ModelParams, curve: &[f64;
         s.shaper_eg[n] = SHAPER_EG.at_raw(get(Osc1OscillatorWaveShaperEGDepth));
         // Pulse width EG depth (va-osc-eg-2026-12-16; osc 3 verified 2026-12-17): 2 * (depth - 128) raw PW steps at EG level 1.
         s.pw_eg[n] = (2 * (get(Osc1OscillatorPulseWidthEGDepth) - 128)) as f32;
-        if n < 2 {
-            s.shaper_lfo[n] = SHAPER_LFO.at_raw(get(Osc1OscillatorWaveShaperLFODepth));
-            s.pw_depth[n] = (get(Osc1OscillatorPulseWidthLFODepth) - 128) as f32;
-            let first = [
-                Osc1OscillatorLFOWave,
-                Osc1OscillatorLFOSpeed,
-                Osc1OscillatorLFOKeyOnReset,
-                Osc1OscillatorLFOPhase,
-                Osc1OscillatorLFODelayTime,
-                Osc1OscillatorLFOFadeInTime,
-            ];
-            s.osc_lfo[n] = lfo(q, first.map(|p| osc(n, p)), sr);
-        }
+        s.shaper_lfo[n] = SHAPER_LFO.at_raw(get(Osc1OscillatorWaveShaperLFODepth));
+        s.pw_depth[n] = (get(Osc1OscillatorPulseWidthLFODepth) - 128) as f32;
+        let first = [
+            Osc1OscillatorLFOWave,
+            Osc1OscillatorLFOSpeed,
+            Osc1OscillatorLFOKeyOnReset,
+            Osc1OscillatorLFOPhase,
+            Osc1OscillatorLFODelayTime,
+            Osc1OscillatorLFOFadeInTime,
+        ];
+        s.osc_lfo[n] = lfo(q, first.map(|p| osc(n, p)), sr);
         let d = get(Osc1OscillatorPitch) - 504;
         let cents = f64::from(PITCH_CENTS.at_raw(d.abs())).copysign(f64::from(d));
         // PartDetune (0-255, neutral 128; verified 2026-12-17): integer cents trunc((raw - 128) * 50 / 127) clamped to [-50, +50].
@@ -232,6 +230,7 @@ fn lfos(s: &mut Sound, q: &Patch, sr: f64) {
         AmplitudeLFOSpeed,
         Osc1OscillatorLFOSpeed,
         Osc2OscillatorLFOSpeed,
+        Osc3OscillatorLFOSpeed,
     ]
     .map(|p| q.get(p) as i16);
 }
@@ -296,12 +295,15 @@ fn amplitude_and_part(s: &mut Sound, q: &Patch, sr: f64, m: &ModelParams, curve:
     // source's gain puts tone 64 at level 511 at the reference's -2.68 dB under a full-scale sine (RMS, U N_l511 against CAL_a)
     s.noise_sel = q.get(NoiseGeneratorOutSelect) != 0;
     s.noise_gain = m.noise_gain;
+    s.vel_noise = level_velocity_law(sensitivity(q, NoiseGeneratorOutLevelVelocitySensitivity), curve);
 }
 
 fn filters(s: &mut Sound, q: &Patch, sr: f64, m: &ModelParams, curve: &[f64; 128]) {
     s.rate_ratio = (44100.0 / sr) as f32;
-    s.cut_offset = part_cutoff_offset(q) as i16;
-    s.feg_off_steps = part_feg_offset(q) as f32;
+    s.cut_offset = part_cutoff_offset(q.get(PartFilterCutoffFrequency));
+    s.res_offset = part_res_offset(q.get(PartFilterResonanceWidth));
+    s.feg_off_steps = part_feg_offset(q.get(PartFEGDepth)).into();
+    s.base = [Filter1FilterCutoff, Filter1FilterResonance].map(|p| q.get(p) as i16);
     for f in 0..2 {
         let get = |first| q.get(flt(f, first));
         let kind = get(Filter1FilterType);
@@ -311,7 +313,7 @@ fn filters(s: &mut Sound, q: &Patch, sr: f64, m: &ModelParams, curve: &[f64; 128
             kind: if kind < FILTER_TYPES { kind as u8 } else { 0 },
             cut: cut_semi(i32::from(s.stored[dest::CUTOFFS[f]])),
             feg: (FEG_SEMIS_PER_STEP * depth.clamp(-192.0, 192.0)) as f32,
-            res: get(Filter1FilterResonance) as f32,
+            res: s.stored[dest::RESOS[f]].into(),
             key_follow: m.key_follow_semis[get(Filter1FilterCutoffKeyFollow).min(5) as usize],
         };
         let sens = |first| sensitivity(q, flt(f, first));
@@ -351,7 +353,7 @@ fn envelopes(s: &mut Sound, q: &Patch, sr: f64, m: &ModelParams) {
     ];
     s.part_eg_off = offsets.map(|p| part_eg_offset(q.get(p), 255) as i16);
     let time = |p, off: usize| (q.get(p) + i32::from(s.part_eg_off[off])).clamp(0, 255);
-    let sustain = |p, off| f64::from((q.get(p) + part_eg_offset(q.get(off), 511)).clamp(0, 511)) / 511.0;
+    let sustain = |p, off| part_sustain(q.get(p), q.get(off));
     let amp_release = time(AmplitudeEGReleaseTime, 2);
     let feg_release = time(FilterCutoffEGReleaseTime, 5);
     let amp = envelope(
@@ -371,6 +373,7 @@ fn envelopes(s: &mut Sound, q: &Patch, sr: f64, m: &ModelParams) {
         m,
     );
     s.amp = amp;
+    s.amp_sustain = q.get(AmplitudeEGSustainLevel) as i16;
     s.feg = feg;
     // Part pitch EG (va-osc-eg-2026-12-16): shares the filter EG's attack, decay and release laws (attack 128/160, decay 144/176, release 144/176).
     s.peg = envelope(

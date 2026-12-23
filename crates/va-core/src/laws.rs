@@ -53,13 +53,35 @@ fn log_between(law: &Law, first: usize, raw: i32) -> f64 {
     ((1.0 - u) * f64::from(law.y[i - 1]).ln_() + u * f64::from(law.y[i]).ln_()).exp_()
 }
 
-/// A part's EG time or sustain offset (raw 0-127, neutral 64) in raw steps; the top value is the whole range.
+/// A part's EG time or sustain offset (raw 0-127, neutral 64) in raw steps, rounded half away from zero; the top value is the whole
+/// range.
 pub(crate) fn part_eg_offset(raw: i32, range: i32) -> i32 {
     if raw == 127 {
-        range
-    } else {
-        (f64::from(raw - 64) * f64::from(range) / 64.0).round_() as i32
+        return range;
     }
+    let x = (raw - 64) * range;
+    (x + 32 * x.signum()) / 64
+}
+/// The amplitude EG's sustain (0..1) at raw `level` with the part's offset `raw`.
+pub(crate) fn part_sustain(level: i32, raw: i32) -> f64 {
+    f64::from((level + part_eg_offset(raw, 511)).clamp(0, 511)) / 511.0
+}
+/// The [`dest::OFFSET`] destination `d` at `base` with the part's cutoff and resonance offsets (steps).
+pub(crate) fn offset_dest(d: usize, base: i16, cutoff: i16, resonance: i16) -> i16 {
+    let steps = if d == dest::CUTOFF { cutoff } else { resonance };
+    (base + steps).clamp(DEST_DEFS[d].lo, DEST_DEFS[d].hi)
+}
+/// The part's filter offsets (raw 0-127, neutral 64) in raw cutoff, resonance and filter EG depth steps.
+pub(crate) const fn part_cutoff_offset(raw: i32) -> i16 {
+    // the controllers' 7-bit map (`curve_knot`) about its centre, x 2
+    let units = raw - 64;
+    (if units > 0 { units * 1024 / 63 } else { units * 16 }) as i16
+}
+pub(crate) const fn part_res_offset(raw: i32) -> i16 {
+    (PART_RES_PER_UNIT * (raw - 64)) as i16
+}
+pub(crate) const fn part_feg_offset(raw: i32) -> i16 {
+    (PART_FEG_STEPS_PER_UNIT * (raw - 64)) as i16
 }
 
 // Release laws (measured on sine probes at release 160 with sustain 140-511, on probe A, and at
@@ -78,11 +100,13 @@ const END_LOW_DB: f64 = -87.0;
 // The part's filter offsets (0-127, 64 none; va-round4 K3: a saw at key 60 through LPF24, the EG at full sustain and released at
 // once). FEG Depth adds 3 depth steps a unit to the EG's depth (1.60 semitones a unit on the earlier cutoff scale, 56-72 within 0.04; it scales with the EG
 // level: none at sustain 0, K0), as depth steps before the depth's stop; Filter Cutoff Frequency adds 16 raw cutoff steps a unit
-// (60-72 at 636 and 72 at 450 land on the static ladder's Hz within 0.3 semitone; 96 opens the filter). The performance's own
+// under 64 and 1024 / 63 over it (va-gaps-2026-12-23 D: 40-96 at cutoff 500 sound as the static 116-1018 within 0.01 dB); the
+// resonance 4 a unit (0-127 at resonance 128 as the static ones within 0.002 dB). Both stop at the parameter's range, and filter
+// 2 takes none of the three (within 0.002 dB). The performance's own
 // offsets add to the part's unit for unit (K3: 72 + 72 sounds as 80): the converter folds them into these.
 pub(crate) const FEG_SEMIS_PER_STEP: f64 = 0.5;
 pub(crate) const PART_FEG_STEPS_PER_UNIT: i32 = 3; // 1.5 semitones a unit (round 5, the semitone scale of fc: K3's PartFEGDepth=72 within 0.05 dB RMS)
-pub(crate) const PART_CUTOFF_PER_UNIT: i32 = 16;
+pub(crate) const PART_RES_PER_UNIT: i32 = 4;
 
 // Voltage drift (sines held 8 and 30 s, 4 voices a take; 16 short notes; noise through LPF24 at 636):
 // pitch = mean + static (uniform, sd as given) + amplitude x r(t), r linear between uniform knots in [-1, 1]
@@ -368,7 +392,8 @@ pub(crate) fn vel_curve(v: usize, depth: i32, offset: i32) -> f64 {
 }
 
 // Level velocity sensitivity (va-coverage-2026-11-22 G; extended to 1..511 in va-vkm-2026-12-16; confirmed identical on
-// Osc1/2/3 out level in 2026-12-17 across -255..+255 and levels 300/511, 0.105 dB RMS): the gain is the amplitude level
+// Osc1/2/3 out level in 2026-12-17 across -255..+255 and levels 300/511, 0.105 dB RMS; on the noise's out
+// level across 11 sensitivities 1..511 x 9 velocities, within 0.6 dB down to -24 dB): the gain is the amplitude level
 // law's at x = 511 - c u against its value at 511, where u = 127 - v' for a positive sensitivity s (raw - 256), or v'
 // for a negative one (v' after PartVelocitySensitivityDepth/Offset). Slope c by |s|: for |s| <= 128,
 // c = (|s| / 32) * scale; for |s| > 128, c = (512 / (256 - |s|)) * scale, with scale = 128/127 for s > 0 and 1 for s < 0
@@ -585,9 +610,9 @@ pub fn curve_knot(v: usize) -> f32 {
         512.0 + (v - 64) as f32 * (512.0 / 63.0)
     }
 }
-/// The curve of these box parameters; none if it was not measured.
+/// The curve of these box parameters; none if it was not measured. Parameter 2 shapes every type but 0.
 pub fn find_curve(bank: i32, kind: i32, p1: i32, p2: i32) -> Option<usize> {
-    let is = |c: &CurveDef| i32::from(c.kind) == kind && i32::from(c.p1) == p1 && (kind != 2 || i32::from(c.p2) == p2);
+    let is = |c: &CurveDef| i32::from(c.kind) == kind && i32::from(c.p1) == p1 && (kind == 0 || i32::from(c.p2) == p2);
     (bank == 0).then(|| CURVES.iter().position(is)).flatten()
 }
 /// Curve `id` at a source's value (0..1023). Control rate.
@@ -713,9 +738,10 @@ pub static DEST_DEFS: [DestDef; DESTS] = {
     // filter 1-2 saturator drive (146), 80 at a full box within 0-80 (+8 / +12 / -8 / -16 from 16 -> 26 / 31 / 6 / 0, +8 / +16 from 0 -> 10 / 20)
     d[SAT1] = def(80, 0, 80);
     d[SAT2] = def(80, 0, 80);
-    // oscillators 1-2 pulse width LFO depth (127), 127 at a full box within 1-255 (+16 / +32 / +64 / -32 from 128, -16 from 160)
+    // the oscillators' pulse width LFO depth (127), 127 at a full box within 1-255 (+16 / +32 / +64 / -32 from 128, -16 from 160)
     d[PW_LFO1] = def(127, 1, 255);
     d[PW_LFO2] = def(127, 1, 255);
+    d[PW_LFO3] = def(127, 1, 255);
     d
 };
 
@@ -737,7 +763,7 @@ pub(crate) fn box_dest(d: i32) -> Option<(Unit, &'static [usize])> {
         r::PITCH_DEPTH => (Unit::Osc, &dest::PITCH_DEPTH),
         r::OSC_LEVEL => (Unit::Osc, &dest::OSC_LEVEL),
         r::PW => (Unit::Osc, &dest::PW),
-        r::PW_LFO => (Unit::Osc, &[PW_LFO1, PW_LFO2]),
+        r::PW_LFO => (Unit::Osc, &dest::PW_LFO),
         r::FREQ => (Unit::Osc, &[FREQ1, FREQ2, FREQ3]),
         r::WAVE => (Unit::Osc, &[WAVE1, WAVE2, WAVE3]),
         r::SYNC => (Unit::Osc, &[SYNC1, SYNC2, SYNC3]),

@@ -3,7 +3,11 @@
 //! run each sound's kernel. Audio thread: no allocation, no locks, no libm.
 use crate::compile::{box_raw, compile};
 use crate::kernel::*;
-use crate::laws::{curve_knot, release_age_rates, DEST_DEFS, FEG_SEMIS_PER_STEP, SAT_DRIVES};
+use crate::laws::{
+    curve_knot, offset_dest, part_cutoff_offset, part_eg_offset, part_feg_offset, part_res_offset, part_sustain,
+    release_age_rates, DEST_DEFS, FEG_SEMIS_PER_STEP, SAT_DRIVES,
+};
+use crate::params::id;
 use crate::patch::{Patch, Wave};
 use crate::simd::*;
 use crate::sound::dest::{SAT1, SAT2};
@@ -94,10 +98,12 @@ struct Part {
     /// Its own random source, so that its notes draw the same whatever other sounds play beside it.
     rng: u32,
     knob: [f32; 8],
-    /// Its ribbon, switch 1, switch 2, foot controller 2, foot switch: 0..1024.
-    panel: [f32; 5],
-    /// Each destination's value before the boxes (the patch's, until set from outside).
+    /// Its [`PANEL_SOURCES`] (ribbon, switches 1-2, foot controller 2, foot switch, motion sequence lanes 1-4): 0..1024.
+    panel: [f32; 9],
+    /// Each destination's value before the boxes (the patch's, until set from outside), the part's offset in it.
     dest: [i16; DESTS],
+    /// The [`dest::OFFSET`] destinations without the part's offset, which a later offset starts from.
+    base: [i16; 2],
     /// Modulations, in box output units (+-8192 a full box).
     modulation: [f32; DESTS],
     /// A destination set or modulated from outside: the boxes' path runs.
@@ -215,6 +221,7 @@ impl Core {
         };
         p.knob = new.knob;
         p.dest = new.stored;
+        p.base = new.base;
         p.mono = new.mono;
         p.live = p.modulation.iter().any(|&x| x != 0.0);
         p.requiet = true;
@@ -526,12 +533,15 @@ impl Core {
             p.requiet = true;
         }
     }
-    /// A sound's ribbon (source 6), switch 1-2 (16-17), foot controller 2 (4) or foot switch (5) now, 0..1 (as a 7-bit controller);
-    /// other sources are ignored. They rest at 0 (foot controller 2 at the top); [`Core::install`] keeps them.
+    /// A sound's ribbon (source 6), switch 1-2 (16-17), foot controller 2 (4) or foot switch (5) now, 0..1 (as a 7-bit controller), or
+    /// a motion sequence lane (18-21), 0..1 (as a knob); other sources are ignored. They rest at 0 (foot controller 2 at the top); [`Core::install`] keeps them.
     pub fn set_panel(&mut self, sound: usize, source: usize, value: f32) {
         let k = PANEL_SOURCES.iter().position(|&s| s == source);
         if let (Some(p), Some(k)) = (self.parts.get_mut(sound), k) {
-            p.panel[k] = seven_bit(value);
+            p.panel[k] = match source {
+                18.. => (value.clamp(0.0, 1.0) * 1023.0 + 0.5) as i32 as f32,
+                _ => seven_bit(value),
+            };
             p.requiet = true;
         }
     }
@@ -542,11 +552,35 @@ impl Core {
             return;
         };
         let v = match dest {
-            CUTOFF => value + i32::from(p.sound.cut_offset),
             FEG_DEPTH | FEG_DEPTH2 => value - 256,
             _ => value,
         };
         p.dest[dest] = v.clamp(i32::from(def.lo), i32::from(def.hi)) as i16;
+        if let Some(k) = dest::OFFSET.iter().position(|&d| d == dest) {
+            p.base[k] = p.dest[dest];
+            p.offset_destinations();
+        }
+        p.live = true;
+        p.requiet = true;
+    }
+    /// Sets one of the part's offsets (its raw patch parameter, `PartFilterCutoffFrequency`, `PartFilterResonanceWidth`,
+    /// `PartFEGDepth` or an amplitude EG one; others are ignored) to a patch's raw value (0-127, neutral 64) until the next install.
+    /// Sounding voices follow at the next render, as a scene's change does; nothing is recompiled.
+    pub fn set_part_offset(&mut self, sound: usize, param: usize, raw: i32) {
+        let Some(p) = self.parts.get_mut(sound) else { return };
+        let raw = raw.clamp(0, 127);
+        let s = &mut p.sound;
+        match param {
+            id::PartFilterCutoffFrequency => s.cut_offset = part_cutoff_offset(raw),
+            id::PartFilterResonanceWidth => s.res_offset = part_res_offset(raw),
+            id::PartFEGDepth => s.feg_off_steps = f32::from(part_feg_offset(raw)),
+            id::PartAEGAttackTime => s.offset_amp_time(0, raw),
+            id::PartAEGDecayTime => s.offset_amp_time(1, raw),
+            id::PartAEGReleaseTime => s.offset_amp_time(2, raw),
+            id::PartAEGSustainLevel => s.amp.sustain = part_sustain(s.amp_sustain.into(), raw) as f32,
+            _ => return,
+        }
+        p.offset_destinations();
         p.live = true;
         p.requiet = true;
     }
@@ -733,9 +767,38 @@ fn bend_source(bend: f32) -> f32 {
     (((bend + 1.0) * 512.0) as i32 as f32).min(1023.0)
 }
 /// The box sources of `Part::panel`.
-const PANEL_SOURCES: [usize; 5] = [6, 16, 17, 4, 5];
+const PANEL_SOURCES: [usize; 9] = [6, 16, 17, 4, 5, 18, 19, 20, 21];
+
+impl Sound {
+    /// The part's offset (raw 0-127) of the amplitude EG's attack (0), decay (1) or release (2): the time's laws from the tables.
+    fn offset_amp_time(&mut self, which: usize, raw: i32) {
+        let t = law_tables();
+        self.part_eg_off[which] = part_eg_offset(raw, 255) as i16;
+        let time = eg_index(self.stored[AMP_TIMES[which]], self.part_eg_off[which]);
+        let tables = [&t.inv_tau_attack, &t.inv_tau_amp_decay, &t.inv_tau_amp_release];
+        let rate = -self.inv_sr_ln2 * tables[which][time];
+        match which {
+            0 => self.amp.la = rate,
+            1 => self.amp.ld = rate,
+            _ => {
+                self.amp.lr_low = rate * (self.amp.lr_low / self.amp.lr);
+                self.amp.lr = rate;
+                let age = release_age_rates(time as i32, self.ageing, self.inv_sr_ln2);
+                self.amp_age = age.is_some();
+                self.amp_rel_age = age.unwrap_or_default();
+            }
+        }
+    }
+}
 
 impl Part {
+    /// Filter 1's cutoff and resonance: their base with the part's offsets.
+    fn offset_destinations(&mut self) {
+        for (&d, &base) in dest::OFFSET.iter().zip(&self.base) {
+            self.dest[d] = offset_dest(d, base, self.sound.cut_offset, self.sound.res_offset);
+        }
+    }
+
     /// The box sources now: the channel's controllers and the sound's own panel.
     fn sources(&self, channel: &[f32; SOURCES]) -> [f32; SOURCES] {
         let mut src = *channel;
@@ -819,14 +882,12 @@ impl Part {
             if s.plan.lfo[o] && s.lfo[o].reset {
                 f[LP0 + o][i] = s.lfo[o].phase0;
             }
+            if s.plan.osc_lfo[o] && s.osc_lfo[o].reset {
+                f[LO1 + o][i] = s.osc_lfo[o].phase0;
+            }
             if s.osc_reset & 1 != 0 {
                 f[PH1 + o][i] = 0.0;
                 f[PS1 + o][i] = 0.0;
-            }
-        }
-        for o in 0..2 {
-            if s.plan.osc_lfo[o] && s.osc_lfo[o].reset {
-                f[LO1 + o][i] = s.osc_lfo[o].phase0;
             }
         }
         if s.plan.mod_eg {
@@ -859,6 +920,7 @@ impl Part {
         for n in 0..3 {
             f[VO1 + n][i] = s.vel_osc[n][v];
         }
+        f[VNOI][i] = s.vel_noise[v];
         for n in 0..2 {
             f[VSAT1 + n][i] = f32::from(s.vel_sat[n][v]);
             f[VFM1 + n][i] = f32::from(s.vel_fm[n][v]);
@@ -1011,8 +1073,11 @@ impl Part {
                 f[LR0 + n][i] = bipolar(rng);
             }
         }
-        for n in 0..2 {
+        // (oscillator 3's from the noise's seed: the sound's random sequence is not advanced)
+        let mut own = p.nrng[i].rotate_left(16) | 1;
+        for n in 0..3 {
             if s.plan.osc_lfo[n] {
+                let rng = if n == 2 { &mut own } else { &mut *rng };
                 f[LO1 + n][i] = lfo_phase(&s.osc_lfo[n], rng);
                 f[LOR1 + n][i] = bipolar(rng);
             }
@@ -1277,6 +1342,7 @@ impl Ctl {
                 s.lfo[2].rate,
                 s.osc_lfo[0].rate,
                 s.osc_lfo[1].rate,
+                s.osc_lfo[2].rate,
             ],
             lfo_amp: s.lfo_amp,
             uni_det: s.uni_mul.map(|m| m * f32::from(raw(UNI_DET))),
@@ -1358,6 +1424,7 @@ impl Ctl {
             // each oscillator's offset and the part's pitch
             self.freq[o] = (i32::from(raw[FREQ1 + o]) + i32::from(raw[PITCH])) as f32 * 0.01;
             self.pw_raw[o] = f32::from(raw[dest::PW[o]]);
+            self.pw_depth[o] = f32::from(raw[dest::PW_LFO[o]] - 128);
             if moved(WAVE1 + o) {
                 let wave = raw[WAVE1 + o];
                 self.wave[o] = wave as u8;
@@ -1372,7 +1439,6 @@ impl Ctl {
             let steps = f32::from(raw[dest::FEG_DEPTHS[f]]) + if f == 0 { s.feg_off_steps } else { 0.0 };
             self.feg_semis[f] = FEG_SEMIS_PER_STEP as f32 * steps.clamp(-192.0, 192.0);
             self.res[f] = f32::from(raw[dest::RESOS[f]]);
-            self.pw_depth[f] = f32::from(raw[PW_LFO1 + f] - 128);
             if moved(dest::LFO_CUT_DEPTHS[f]) {
                 self.lfo_cut[f] = f32::from(raw[dest::LFO_CUT_DEPTHS[f]] - 256) * s.lfo_cut_per_step;
             }
@@ -1422,8 +1488,9 @@ impl Ctl {
                 s.lfo_speed[1],
                 s.lfo_speed[2],
                 s.lfo_speed[3],
+                s.lfo_speed[4],
             ];
-            for (k, speed) in own.into_iter().enumerate().take(if all != 0 { 5 } else { 1 }) {
+            for (k, speed) in own.into_iter().enumerate().take(if all != 0 { 6 } else { 1 }) {
                 let speed = (i32::from(speed) + all).clamp(0, 415);
                 self.raw_lfo_speed[k] = speed as i16;
                 self.set_lfo_speed(k, speed, sr);
@@ -1551,7 +1618,7 @@ impl Ctl {
                 }
                 80 => {
                     let steps = (d * (415.0 / 128.0)) as i32;
-                    for k in 0..5 {
+                    for k in 0..6 {
                         self.set_lfo_speed(k, i32::from(self.raw_lfo_speed[k]) + steps, sr);
                     }
                 }
