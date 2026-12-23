@@ -171,7 +171,6 @@ def check_files(dist, manifest, bad):
             bad(f"licenseFiles: {row['file']} not in {dist}")
         elif sha256(path) != row['sha256']:
             bad(f"licenseFiles: {row['file']}: sha256 mismatch")
-    check_init(dist, manifest, bad)
 
 
 def check_init(dist, manifest, bad):
@@ -484,6 +483,7 @@ def main():
         check_object('', manifest, 'manifest', problems.append)
         check_claims(manifest, problems.append)
         check_files(dist, manifest, problems.append)
+        check_init(dist, manifest, problems.append)
         check_examples(dist, manifest, problems.append)
         check_layouts(dist, manifest, problems.append)
     if problems:
