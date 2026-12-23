@@ -12,21 +12,12 @@ use crate::sound::{dest, dest::*, refdest, Env, Lfo, DESTS, LFO_MAX_RATE};
 use crate::tables::law_tables;
 use core::f64::consts::PI;
 
+pub(crate) use va_dsp::math::{gain_db as gain, interpolate};
+
 /// A measured table: y at the knots x.
 pub(crate) struct Law {
     pub x: &'static [f32],
     pub y: &'static [f32],
-}
-
-/// Linear between knots, held at the ends.
-pub(crate) fn interpolate(xs: &[f32], ys: &[f32], x: f32) -> f32 {
-    if x <= xs[0] {
-        return ys[0];
-    }
-    match xs.iter().position(|&k| x <= k) {
-        Some(i) => ys[i - 1] + (ys[i] - ys[i - 1]) * (x - xs[i - 1]) / (xs[i] - xs[i - 1]),
-        None => ys[ys.len() - 1],
-    }
 }
 
 impl Law {
@@ -36,11 +27,6 @@ impl Law {
     pub(crate) fn at_raw(&self, raw: i32) -> f32 {
         self.at(raw as f32)
     }
-}
-
-/// The linear gain of a law's value in dB.
-pub(crate) fn gain(level_db: f32) -> f64 {
-    10f64.pow_(f64::from(level_db / 20.0))
 }
 /// The knots around `raw` (from the segment `first`) and the place between them, for a table read on a log scale.
 fn log_between(law: &Law, first: usize, raw: i32) -> f64 {
@@ -145,10 +131,7 @@ pub(crate) fn osc_level(level: i32) -> f32 {
 // Pulse width (W1 PW_*: harmonic n of a square at width w is |sin(pi n w)| / n, fitted within 0.03 dB): w = 0.01 + 0.98 raw / 256
 // (0-240 within 0.0005; 255 reads 0.99, here 0.986), 1 % to 99 %; the oscillator's LFO moves it by its depth - 128 raw steps at
 // LFO value 1 (W1 PM_*: 8.02 / 32.05 / 64.06 at depths 136 / 160 / 192).
-pub(crate) fn pulse_width(raw: f32) -> f32 {
-    let w = if raw >= 255.0 { 0.99 } else { 0.01 + 0.98 * raw / 256.0 };
-    w.clamp(0.01, 0.99)
-}
+pub(crate) use va_dsp::tuning::pulse_width;
 
 // LFOs (pitch, filter cutoff and amplitude share them; sine on oscillator 1 at key 60, pitch tracked; va-round2 L1/L2).
 // Speed, raw -> Hz: linear up to 64 (0.0042709 Hz a step, 0 at 0), log-frequency between knots above (every 8 from 80
