@@ -27,9 +27,9 @@ pass-band gain, time constants in seconds, levels in dB, cents.
 
 A sound's voice plan is data: `PlanDesc` (which oscillator waves, each filter's type, and the
 stage list in signal order). Each stage is a plain function over
-structure-of-arrays state (`kernel.rs`: `oscillators`, `filter_stage`, `control`, `amp`); a plan's
-kernel is those functions composed at compile time (one instance for each choice of the three oscillators' forms and of the
-filters present, and four with sync, FM, noise and the other rarer stages; chosen per sound by table lookup). A stage a plan lacks is not in its loops. The same
+structure-of-arrays state (`kernel.rs`: `oscillators`, `filter_stage`, `control`, `amp`); there are two
+kernels, one of the common stages and one with sync, FM, noise and the other rarer stages, chosen per sound. A kernel skips the stages a
+plan lacks once a control step, never inside a loop, and every sound shares the loops (docs/cost.md, "Shared loops"). The same
 description could drive another executor (a DSP or FPGA pipeline): the per-voice state layout is the
 field list in `kernel.rs`.
 

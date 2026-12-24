@@ -692,6 +692,9 @@ pub mod field {
         // its step); the zero's state
         L1 L2 L3 L4 LF DLF LQA DLQA LQB DLQB LFB DLFB LK DLK LPZ
         H1 H2 H3 H4 HF DHF HQA DHQA HQB DHQB HFB DHFB HK DHK HPZ
+        // each filter's cutoff (semitones) and resonance at the last step (NaN: none yet), and what they gave: F, q, q or c of B, F of B,
+        // k, gain
+        CSEMI1 CRES1 CF1 CQA1 CQB1 CFB1 CK1 CG1 CSEMI2 CRES2 CF2 CQA2 CQB2 CFB2 CK2 CG2
         // output gains
         GL DGL GR DGR
         // the amplitude, filter and pitch envelopes: level, stage, release end, low release
@@ -767,6 +770,9 @@ impl Pool {
         }
         for k in [VOL, VELG, VO1, VO2, VO3, VNOI, FADE, FRESH, VFEG, VFEG2] {
             self.f[k][i] = 1.0;
+        }
+        for k in [CSEMI1, CSEMI2] {
+            self.f[k][i] = f32::NAN;
         }
         self.voice[i] = 0xff;
         self.channel[i] = 0;

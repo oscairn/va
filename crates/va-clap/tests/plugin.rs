@@ -376,3 +376,35 @@ fn process_never_allocates() {
     assert_eq!(allocations, 0);
     assert!(host.ended > 500, "{} notes ended", host.ended);
 }
+
+/// A static filter keeps its coefficients from step to step; a sound loaded under a held note must not keep the old filter's.
+#[test]
+fn a_sound_loaded_under_a_note_computes_its_filters_again() {
+    use va_core::{engine::Core, patch::Patch, sound::ModelParams};
+    let sound = |kind: i32| {
+        let text = format!(
+            "vcore-patch/1 Osc1OscillatorOutLevel=300 Filter1FilterType={kind} Filter1FilterCutoff=600 Filter1FilterResonance=100 AmplitudeEGSustainLevel=256"
+        );
+        Patch::parse(&text).unwrap()
+    };
+    let play = |first: i32| {
+        let mut memory = Box::new_uninit();
+        let core = Core::new_in(&mut memory);
+        core.prepare(48000.0);
+        core.load(0, &sound(first), &ModelParams::default());
+        core.note_on(0, 0, 0, 48, 1.0);
+        core.set_gain(0, 1.0, 0.0);
+        core.render_mix(&mut [0.0; 128], &mut [0.0; 128]);
+        core.load(0, &sound(5), &ModelParams::default());
+        let mut left = [0.0f32; 128];
+        for _ in 0..800 {
+            left.fill(0.0);
+            core.render_mix(&mut left, &mut [0.0; 128]);
+        }
+        left
+    };
+    let (kept, changed) = (play(5), play(1));
+    let peak = kept.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+    let off = kept.iter().zip(&changed).fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+    assert!(peak > 1e-3 && off < 0.01 * peak, "{off} off at a peak of {peak}");
+}
