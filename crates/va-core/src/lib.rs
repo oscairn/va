@@ -22,25 +22,14 @@ mod data {
 pub mod engine;
 mod kernel;
 pub mod laws;
-mod math;
 pub mod params;
 pub mod patch;
-mod simd;
 pub mod sound;
 pub mod tables;
 
-/// The vector back end, and the voices it runs a lane.
-pub use simd::{IMPL, W};
+pub(crate) use va_dsp::math;
+pub(crate) use va_dsp::rng::{unit_rand, xorshift};
+pub(crate) use va_dsp::simd;
 
-/// The next state of a xorshift generator (never 0 from a state that is not).
-pub(crate) fn xorshift(r: &mut u32) -> u32 {
-    *r ^= *r << 13;
-    *r ^= *r >> 17;
-    *r ^= *r << 5;
-    *r
-}
-/// Uniform in [-1, 1), from a voice's xorshift state.
-#[inline(always)]
-pub(crate) fn unit_rand(r: &mut u32) -> f32 {
-    (xorshift(r) >> 8) as f32 * (2.0 / 16777216.0) - 1.0
-}
+/// The vector back end, and the voices it runs a lane.
+pub use va_dsp::simd::{IMPL, W};

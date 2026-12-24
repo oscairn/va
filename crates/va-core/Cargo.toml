@@ -9,13 +9,13 @@ rust-version.workspace = true
 [features]
 default = ["std"]
 # The standard library's math functions (for the laws, applied on the main thread). Without it: `libm`.
-std = []
-libm = ["dep:libm"]
+std = ["va-dsp/std"]
+libm = ["va-dsp/libm"]
 # One voice a lane, as on a target without a vector back end.
-scalar = []
+scalar = ["va-dsp/scalar"]
 
 [dependencies]
-libm = { version = "0.2", optional = true }
+va-dsp = { git = "https://github.com/oscairn/va-dsp.git", tag = "v0.1.0", default-features = false }
 
 [lints]
 workspace = true

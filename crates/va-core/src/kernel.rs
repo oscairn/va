@@ -8,7 +8,18 @@ use crate::simd::*;
 use crate::sound::{field::*, *};
 use crate::tables::{law_tables, HP_N, LEVELS, TAB_N};
 use crate::unit_rand;
-use core::f32::consts::{FRAC_PI_2, LN_2, PI};
+use core::f32::consts::{FRAC_PI_2, PI};
+use va_dsp::env::env_step_simd;
+pub(crate) use va_dsp::env::step_coef;
+use va_dsp::filter::{
+    hold_band, is_pole, is_section, resonant_peak as peak, Part, BAND, HIGH, KINDS, LOW, NONE, POLE_HIGH, POLE_LOW,
+};
+use va_dsp::lfo::lfo_eval_simd;
+use va_dsp::osc::{tab_read, wrap, Levels};
+use va_dsp::saturator::{saturate_amp_simd, saturate_filter_simd};
+use va_dsp::shaper::{shape_simd as shape, SHAPER_COEF};
+pub(crate) use va_dsp::simd::omexp;
+pub(crate) use va_dsp::Ftz;
 
 /// 22050 Hz in semitones re 1 Hz.
 pub(crate) const TOP_SEMI: f32 = 173.2756;
@@ -168,18 +179,17 @@ impl Lane<'_> {
 /// toward 1.5 and stops at 1; the decay goes toward the sustain; the release toward a target below zero chosen at note-off, so
 /// the level reaches exactly zero and stays.
 #[inline(always)]
-fn env_step(l: &mut Lane, first: usize, [ka, kd, kr, krl]: [V; 4], sustain: f32) {
-    let (lvl, st) = (l.get(first), l.get(first + 1));
-    let atk = lt(st, splat(0.5));
-    let dec = lt(st, splat(1.5));
-    let low = lt(splat(0.5), l.get(first + 3));
-    let t = sel(atk, splat(1.5), sel(dec, splat(sustain), splat(0.0) - l.get(first + 2)));
-    let k = sel(atk, ka, sel(dec, kd, sel(low, krl, kr)));
-    let lvl = fma(lvl - t, k, t);
-    let one = splat(1.0);
-    let hit = and0(atk, and0(ge(lvl, one), one)); // 1 where an attack reached the top
-    l.set(first, vmax(lvl - hit * (lvl - one), splat(0.0)));
-    l.set(first + 1, st + hit);
+fn env_step(l: &mut Lane, first: usize, steps: [V; 4], sustain: f32) {
+    let (lvl, st) = env_step_simd(
+        l.get(first),
+        l.get(first + 1),
+        l.get(first + 2),
+        l.get(first + 3),
+        steps,
+        sustain,
+    );
+    l.set(first, lvl);
+    l.set(first + 1, st);
 }
 impl EnvStep {
     #[inline(always)]
@@ -242,52 +252,14 @@ fn env_step_time_vel(l: &mut Lane, s: &Sound, c: &Ctl, which: Eg) {
     env_step(l, first, steps, e.sustain);
 }
 
-/// An envelope's coefficient over a control step, 2^x for x <= 0: exp2s's polynomial is 2e-4 off near x = 0, which made
-/// every envelope segment about 0.3 per second fast (long times far too short); a series in double for small |x|.
-pub(crate) fn step_coef(x: f32) -> f32 {
-    if x < -0.5 {
-        return exp2s(x);
-    }
-    let y = f64::from(x) * core::f64::consts::LN_2;
-    (1.0 + y
-        * (1.0 + y / 2.0 * (1.0 + y / 3.0 * (1.0 + y / 4.0 * (1.0 + y / 5.0 * (1.0 + y / 6.0 * (1.0 + y / 7.0)))))))
-        as f32
-}
-
 // ---- oscillators: band-limited tables ---------------------------------------------------------
-/// The two levels each voice of a lane reads over a step: its lower one's first sample, and the floats to the next level.
-#[derive(Clone, Copy)]
-struct Levels {
-    low: [*const f32; W],
-    stride: usize,
-}
-impl Levels {
-    #[inline(always)]
-    fn load(l: &Lane, c: &Ctl, o: usize) -> Levels {
-        let t = c.tab[o].0;
-        Levels {
-            low: core::array::from_fn(|i| t.wrapping_add(l.at(TB1 + 3 * o, i) as usize)),
-            stride: c.stride[o] as usize,
-        }
+#[inline(always)]
+fn load_levels(l: &Lane, c: &Ctl, o: usize) -> Levels {
+    let t = c.tab[o].0;
+    Levels {
+        low: core::array::from_fn(|i| t.wrapping_add(l.at(TB1 + 3 * o, i) as usize)),
+        stride: c.stride[o] as usize,
     }
-}
-/// The levels `t` at `x` samples: linear between samples, and between the upper (by `w`) and the lower level.
-///
-/// # Safety
-/// `t` is of a set of tables.rs, 0 <= x <= TAB_N (a level's guard sample and one more float follow it: `Tables`).
-#[inline(always)]
-unsafe fn tab_read(t: &Levels, x: V, w: V) -> V {
-    let fl = vfloor(x);
-    let fr = x - fl;
-    // SAFETY: the caller's
-    let ((a0, a1), (b0, b1)) = unsafe { gather2_pair(&t.low, t.stride, fl) };
-    let ya = fma(fr, a1 - a0, a0);
-    let yb = fma(fr, b1 - b0, b0);
-    fma(w, ya - yb, yb)
-}
-#[inline(always)]
-fn wrap(p: V) -> V {
-    p - and0(ge(p, splat(1.0)), splat(1.0))
 }
 
 const OFF: u8 = Wave::Off as u8;
@@ -313,7 +285,7 @@ impl<const O: u8> Osc<O> {
         let a = splat(c.osc[n]);
         Osc {
             n,
-            t: Levels::load(l, c, n),
+            t: load_levels(l, c, n),
             p: l.get(PH1 + n),
             inc: l.get(INC1 + 2 * n),
             dinc: l.get(DINC1 + 2 * n),
@@ -379,39 +351,6 @@ fn oscillators<const O1: u8, const O2: u8, const O3: u8>(l: &mut Lane, c: &Ctl, 
     o3.save(l);
 }
 
-// Shaper (va-units-2026-12-14 U, W; all 5 waves 2026-12-17): 5th-order polynomial + quadratic soft-clipper per wave, applied after
-// the sync window (when synced) and before ring modulation. A pulse is unaffected (0.0001 dB across widths). Its input is scaled
-// by -0.5 / SINE_PEAK to match the internal shaper scale.
-const SHAPER_COEF: [[f32; 7]; 5] = [
-    [1.814941, 0.048065, 0.000589, -0.060181, 97.125, 0.036316, 0.001068], // saw
-    [2.027344, -0.255280, 0.000555, 0.018433, 68.921875, 0.034851, 0.006561], // saw 2
-    [0.5, 0.0, 0.0, 0.0, 64.0, 0.0, 0.0625],                               // pulse (bypassed)
-    [2.027344, -0.255280, 0.000555, 0.018433, 68.921875, 0.034851, 0.006561], // triangle
-    [1.800781, 0.231689, 0.000160, 0.244507, 21.117188, 0.046539, 0.000702], // sine
-];
-/// `x` held within -1..1.
-#[inline(always)]
-fn unit(x: V) -> V {
-    vmax(vmin(x, splat(1.0)), splat(-1.0))
-}
-#[inline(always)]
-fn shape(v: V, mix: V, drive: V, k: &[f32; 7]) -> V {
-    let zero = splat(0.0);
-    let x = v * splat(-0.5 / SINE_PEAK);
-    let tx = drive * x;
-    let u = unit(splat(k[0]) * tx);
-    let u2 = u * u;
-    let p = fma(splat(k[1]), u2 - splat(0.0625), splat(1.0 / 256.0));
-    let q = fma(splat(k[3]), u2 * u2 - p, p * splat(0.0625));
-    let r = unit(fma(splat(k[2]), u2, u * q) * splat(256.0));
-    let w = unit(splat(k[4]) * r);
-    let aw = vmax(w, zero - w);
-    let s = vmax(vmin(fma(splat(0.883423), aw, splat(-0.317383)), splat(1.0)), zero);
-    let y = w - sel(lt(w, zero), zero - s * s, s * s);
-    let z = unit(fma(splat(k[6]), tx, unit(splat(k[5]) * y)) * splat(16.0));
-    unit(fma(mix, z - x, x)) * splat(-2.0 * SINE_PEAK)
-}
-
 /// The modulation of oscillators 1-2 by oscillator 3's table values `m`: the phase moved by fm x m, and the output crossfaded
 /// with its product with m over the sine table's peak by `ring` (1 - r + r m, va-units-2026-12-14 V, W).
 struct Modulation<'a> {
@@ -436,7 +375,7 @@ fn osc_run<const SYNC: bool, const PULSED: bool, const MOD: bool, const SHAPER: 
 ) {
     let get = |on: bool, k: usize| if on { l.get(k) } else { splat(0.0) };
     let (one, zero, size) = (splat(1.0), splat(0.0), splat(TAB_N as f32));
-    let t = Levels::load(l, c, o);
+    let t = load_levels(l, c, o);
     let (mut p, mut inc, mut w) = (l.get(PH1 + o), l.get(INC1 + 2 * o), l.get(TW1 + 3 * o));
     let (dinc, dw) = (l.get(DINC1 + 2 * o), l.get(DTW1 + 3 * o));
     let (mut pw, dpw) = (get(PULSED, PW1 + 2 * o), get(PULSED, DPW1 + 2 * o));
@@ -509,17 +448,6 @@ fn osc_run<const SYNC: bool, const PULSED: bool, const MOD: bool, const SHAPER: 
         l.set(SHK1 + 2 * o, drive);
     }
 }
-/// 2 x^2 to x = 0.5, then 1 - 2 (1 - x)^2, for x in 0..1.
-#[inline(always)]
-fn smooth_step(x: V) -> V {
-    let y = splat(1.0) - x;
-    sel(
-        lt(x, splat(0.5)),
-        splat(2.0) * x * x,
-        fma(splat(-2.0) * y, y, splat(1.0)),
-    )
-}
-
 /// Oscillator `o` of the sync kernels, its loop chosen once a step.
 #[inline(always)]
 fn osc_stage(l: &mut Lane, o: usize, s: &Sound, c: &Ctl, a: V, buf: &mut [V], modulation: Option<&Modulation>) {
@@ -725,36 +653,6 @@ fn oscillators_x(l: &mut Lane, s: &Sound, c: &Ctl, buf: &mut [V]) {
 }
 
 // ---- filters: the reference's sections (va-round5 F1: every type's response is these, within 0.001 dB) -------------------
-/// The parts of a filter: none, a state-variable section (low, high or band output) with a unit delay in its loop (lp += F bp;
-/// hp = x - lp - q bp; bp += F hp), or a one-pole (y += c (x - y); low or high output).
-type Part = u8;
-const NONE: Part = 0;
-const LOW: Part = 1;
-const HIGH: Part = 2;
-const BAND: Part = 3;
-const POLE_LOW: Part = 4;
-const POLE_HIGH: Part = 5;
-/// Each type's two parts (the first with the resonance's q, the second at q = 1): thru, LPF24, LPF18, LPF12, LPF6, HPF24, HPF18,
-/// HPF12, HPF6, BPF12, BPF6.
-const KINDS: [(Part, Part); 11] = [
-    (NONE, NONE),
-    (LOW, LOW),
-    (LOW, POLE_LOW),
-    (LOW, NONE),
-    (POLE_LOW, NONE),
-    (HIGH, HIGH),
-    (HIGH, POLE_HIGH),
-    (HIGH, NONE),
-    (POLE_HIGH, NONE),
-    (BAND, BAND),
-    (BAND, NONE),
-];
-const fn is_section(p: Part) -> bool {
-    matches!(p, LOW | HIGH | BAND)
-}
-const fn is_pole(p: Part) -> bool {
-    matches!(p, POLE_LOW | POLE_HIGH)
-}
 
 /// Runs a filter whose fields start at `s` (L1 or H1): its coefficients ramped over the step.
 #[inline(always)]
@@ -849,94 +747,11 @@ fn filter_stage(kind: u8, l: &mut Lane, s: usize, buf: &mut [V]) {
     }
 }
 
-/// asin(x), 0 <= x <= 1: its series under 0.5 (relative 1e-4 there), pi/2 - acos above.
-#[inline(always)]
-fn asinv(x: V) -> V {
-    let x2 = x * x;
-    let p = fma(x2, splat(35.0 / 1152.0), splat(15.0 / 336.0));
-    let s = x * fma(x2, fma(x2, fma(x2, p, splat(3.0 / 40.0)), splat(1.0 / 6.0)), splat(1.0));
-    let small = lt(x, splat(0.5));
-    if all(small) {
-        return s;
-    }
-    sel(small, s, splat(FRAC_PI_2) - acosv(x))
-}
-/// -ln(1 - u) for 0 <= u < 1: its series under 0.25 (1e-7 relative), log2 above.
-#[inline(always)]
-fn nlog1m(u: V) -> V {
-    let p = (1..=8)
-        .rev()
-        .fold(splat(1.0 / 9.0), |p, k| fma(p, u, splat(1.0 / k as f32)));
-    let small = lt(u, splat(0.25));
-    if all(small) {
-        return u * p;
-    }
-    sel(small, u * p, log2v(splat(1.0) - u) * splat(-LN_2))
-}
-/// 1 - e^-x for x >= 0: its series under 0.25, exp2 above.
-#[inline(always)]
-pub(crate) fn omexp(x: V) -> V {
-    let one = splat(1.0);
-    let p = (2..=7).rev().fold(one, |p, k| one - x * splat(1.0 / k as f32) * p);
-    let small = lt(x, splat(0.25));
-    if all(small) {
-        return x * p;
-    }
-    sel(small, x * p, one - exp2v(x * splat(-core::f32::consts::LOG2_E)))
-}
-/// sinh(x) and sin(x) for small x >= 0 (series), asinh(x) (series under 0.5, log above).
-#[inline(always)]
-fn sinhv(x: V) -> V {
-    let x2 = x * x;
-    x * fma(
-        x2,
-        fma(x2, fma(x2, splat(1.0 / 5040.0), splat(1.0 / 120.0)), splat(1.0 / 6.0)),
-        splat(1.0),
-    )
-}
-#[inline(always)]
-fn sinv(x: V) -> V {
-    cosv(splat(FRAC_PI_2) - x)
-}
-#[inline(always)]
-fn asinhv(x: V) -> V {
-    let x2 = x * x;
-    let s = x * fma(
-        x2,
-        fma(x2, fma(x2, splat(-5.0 / 112.0), splat(3.0 / 40.0)), splat(-1.0 / 6.0)),
-        splat(1.0),
-    );
-    sel(lt(x, splat(0.5)), s, log2v(x + vsqrt(x2 + splat(1.0))) * splat(LN_2))
-}
-/// A section's F and q (at 44.1 kHz) -> the F and q at the prepared rate with the same poles in seconds (z' = z^a, a = 44100 / rate),
-/// written in small quantities so that low cutoffs keep their precision: r = sqrt(1 - qF) the poles' radius, 1 - r, and
-/// s2 = (F^2 - (1 - r)^2) / 4r = sin^2(theta / 2) of the pole angle (negative: real poles, -sinh^2).
+/// A section's F and q (at 44.1 kHz) -> the F and q at the prepared rate with the same poles in seconds (`va_dsp::filter::match_poles`).
 #[inline(never)]
 #[cfg_attr(target_os = "linux", link_section = ".text.hot.va")]
 fn match_poles(f: V, q: V, a: f32) -> (V, V) {
-    let (zero, one, a) = (splat(0.0), splat(1.0), splat(a));
-    let u = vmin(q * f, splat(0.999));
-    let r = vsqrt(one - u);
-    let om = u / (one + r);
-    let s2 = vmin((f * f - om * om) / (splat(4.0) * r), one);
-    let sig = splat(0.5) * nlog1m(u) * a; // the poles' decay a sample at the new rate
-    let complex = lt(zero, s2);
-    let mut h = a * asinv(vsqrt(vmax(s2, zero)));
-    let mut sh = sinv(vmin(h, splat(FRAC_PI_2)));
-    if !all(complex) {
-        // (only a damping well over 1 gives real poles)
-        h = a * asinhv(vsqrt(vmax(zero - s2, zero)));
-        sh = sel(complex, sh, sinhv(h));
-    }
-    let s2n = sh * sh;
-    let omn = omexp(sig);
-    let rn = one - omn;
-    let f2 = vmax(
-        fma(omn, omn, sel(complex, splat(4.0), splat(-4.0)) * rn * s2n),
-        splat(1e-12),
-    );
-    let f = vsqrt(f2);
-    (f, omn * (one + rn) / f)
+    va_dsp::filter::match_poles(f, q, a)
 }
 /// The two table levels and their crossfade for log2(increment) `lg`: u = tab_u - 4 lg (u = 4 log2(F / f0));
 /// level floor(u) + 1 weighs u - floor(u). The weight ramps over the step unless the pair changed.
@@ -975,30 +790,9 @@ fn lfo_step(l: &mut Lane, o: &Lfo, rate: f32, n: usize, phase: usize, random: us
             }
         }
     }
-    let quarter = ph + splat(0.25);
-    let tri = one - splat(4.0) * vabs(quarter - vfloor(quarter) - splat(0.5));
-    let v = match o.wave {
-        0 => ph + ph - and0(ge(ph, splat(0.5)), splat(2.0)),
-        1 => sel(lt(ph, splat(0.5)), one, splat(-1.0)),
-        2 => tri,
-        3 => {
-            // sin(pi/2 x) on the triangle: odd polynomial, 2e-6
-            let x2 = tri * tri;
-            let p = fma(x2, fma(x2, splat(-4.6817e-3), splat(7.96926e-2)), splat(-0.645964));
-            tri * fma(x2, p, splat(FRAC_PI_2))
-        }
-        _ => l.get(random),
-    };
-    let r = one - vmin(vmax((t - splat(o.delay)) * splat(o.fade_rate), splat(0.0)), one);
-    (v, one - r * r)
+    lfo_eval_simd(o.wave, ph, l.get(random), t, o.delay, o.fade_rate)
 }
 
-/// A band-pass section's F and q held where it stays stable once mapped to the prepared rate.
-#[inline(always)]
-fn hold_band(f: V, q: V) -> (V, V) {
-    let f = vmin(f, splat(1.98));
-    (f, vmin(q, (splat(3.98) - f * f) / (splat(2.0) * vmax(f, splat(1e-6)))))
-}
 /// A table of the laws at `x` within 0..=top, linear between its entries.
 #[inline(always)]
 fn table_at(t: &[f32], x: V, floor: V) -> V {
@@ -1392,18 +1186,12 @@ fn control_step<const SYNC: bool>(l: &mut Lane, s: &Sound, c: &Ctl, [f1, f2, o3]
 /// One filter saturator stage: s = z / sqrt(1 + z^2), y = (s + 0.25 s^2 - m) / gi with z = gi * x and 5 Hz DC removal.
 #[inline(never)]
 fn saturate_filter(l: &mut Lane, scale: usize, dc: usize, k: f32, buf: &mut [V]) {
-    let (k, one, quarter) = (splat(k), splat(1.0), splat(0.25));
+    let k = splat(k);
     let gi = l.get(scale);
-    let inv = one / vmax(gi, splat(1e-30));
-    let active = lt(splat(0.0), gi);
+    let inv = splat(1.0) / vmax(gi, splat(1e-30));
     let mut m = l.get(dc);
     for y in buf {
-        let x = *y;
-        let z = gi * x;
-        let s = z * vrsqrt(fma(z, z, one));
-        let e = quarter * s * s;
-        m = fma(k, e - m, m);
-        *y = sel(active, (s + (e - m)) * inv, x);
+        (*y, m) = saturate_filter_simd(*y, gi, inv, m, k);
     }
     l.set(dc, m);
 }
@@ -1416,22 +1204,12 @@ fn saturate(l: &mut Lane, s: &Sound, c: &Ctl, buf: &mut [V]) {
     if c.sat_ca == 0.0 {
         return;
     }
-    // DC tracked in buffer units (sg = s / gi, q = alpha * s * sg) so a fast decay to 0 never divides m by a tiny gi.
-    let (k, one) = (splat(s.sat_k), splat(1.0));
+    let k = splat(s.sat_k);
     let gi = l.get(SATC);
-    let inv = one / vmax(gi, splat(1e-30));
-    let (al, lim, nlim) = (splat(0.116133), splat(5.333333), splat(-5.333333));
+    let inv = splat(1.0) / vmax(gi, splat(1e-30));
     let mut m = l.get(SDCA);
     for y in buf {
-        let x = *y;
-        let z0 = gi * x;
-        let z = vmin(vmax(z0, nlim), lim);
-        let rs = vrsqrt(fma(z, z, one));
-        let s = z * rs;
-        let sg = sel(lt(vabs(z0), lim), x * rs, s * inv);
-        let q = al * s * sg;
-        m = fma(k, q - m, m);
-        *y = sg + (q - m);
+        (*y, m) = saturate_amp_simd(*y, gi, inv, m, k);
     }
     l.set(SDCA, m);
 }
@@ -1567,58 +1345,6 @@ pub(crate) fn kernel_for(s: &Sound) -> Kernel {
 impl From<Wave> for usize {
     fn from(w: Wave) -> usize {
         w as usize
-    }
-}
-
-/// Denormals flushed to zero while it lives (speed only: no result relies on denormals).
-pub(crate) struct Ftz(#[allow(dead_code)] u64);
-impl Ftz {
-    pub(crate) fn new() -> Ftz {
-        #[cfg(target_arch = "aarch64")]
-        // SAFETY: sets FPCR's FZ bit; `drop` puts the register back
-        unsafe {
-            let old: u64;
-            core::arch::asm!("mrs {}, fpcr", out(reg) old, options(nomem, nostack));
-            core::arch::asm!("msr fpcr, {}", in(reg) old | 1 << 24, options(nomem, nostack));
-            Ftz(old)
-        }
-        #[cfg(target_arch = "x86_64")]
-        // SAFETY: sets MXCSR's FTZ and DAZ bits; `drop` puts the register back
-        unsafe {
-            let mut old = 0u32;
-            core::arch::asm!("stmxcsr [{}]", in(reg) &mut old, options(nostack));
-            let new = old | 0x8040;
-            core::arch::asm!("ldmxcsr [{}]", in(reg) &new, options(nostack));
-            Ftz(old.into())
-        }
-        #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
-        Ftz(0)
-    }
-}
-impl Drop for Ftz {
-    fn drop(&mut self) {
-        #[cfg(target_arch = "aarch64")]
-        // SAFETY: the register as `new` found it
-        unsafe {
-            core::arch::asm!("msr fpcr, {}", in(reg) self.0, options(nomem, nostack))
-        }
-        #[cfg(target_arch = "x86_64")]
-        // SAFETY: the register as `new` found it
-        unsafe {
-            let old = self.0 as u32;
-            core::arch::asm!("ldmxcsr [{}]", in(reg) &old, options(nostack));
-        }
-    }
-}
-
-/// The damping's resonant peak: 1 / (q sqrt(1 - q^2 / 4)) under q = sqrt 2, else 1 (no peak); no damping: no bound.
-fn peak(q: f32) -> f32 {
-    if q >= core::f32::consts::SQRT_2 {
-        1.0
-    } else if q < 1e-4 {
-        1e30
-    } else {
-        1.0 / (q * lane0(vsqrt(splat(1.0 - q * q * 0.25))))
     }
 }
 
