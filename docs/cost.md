@@ -72,6 +72,48 @@ before the next; the drift's knots advance a lane at a time. The output is the s
 | first-level instruction misses, hosted, 8 held in 1 / 5 sounds | 192 / 719 | 128 / 373 | |
 | first-level data read misses, the same | 1,923 / 3,248 | 1,810 / 3,282 | |
 
+### Shared loops, kept filter coefficients, the A53's schedule
+
+- The 108 plain kernels, one for each choice of oscillators and filters, are one: each oscillator runs its own loop, shared by every
+  sound. Several sounds playing together no longer bring a copy each.
+- A filter keeps its coefficients and gain while its lane's cutoffs and resonance are the last step's (before: computed every step).
+- Linux arm64 builds are scheduled for the Cortex-A53 (`.cargo/config.toml`). Releases before were built for a generic core; the
+  instruction set is the same arm64 baseline.
+
+The output is the same bit for bit (`vcbench bench` prints its hash). `cg.sh` in one container, both with the A53's schedule:
+
+| case | before (38ec6ee) | after | |
+|---|---|---|---|
+| 8 held | 77,549 | 67,653 | -13 % |
+| hosted, 8 held | 78,632 | 69,584 | -12 % |
+| hosted, 8 held over 5 sounds | 213,257 | 190,937 | -10 % |
+| hosted, 8 held over 8 sounds | 339,841 | 304,129 | -11 % |
+| first-level instruction misses, hosted, 8 held in 1 / 5 sounds | 224 / 958 | 178 / 649 | |
+| first-level data read misses, the same | 1,805 / 3,181 | 1,972 / 3,492 | |
+| the plugin's text, bytes | 1,606,120 | 1,203,864 | -25 % |
+
+On the device (Cortex-A53, `vcbench bench`, one run, µs per 128-frame block; runs differ by about 4 %), the build as released before
+(generic) against this one:
+
+| sound | 8 voices, before | after | a voice, before | after |
+|---|---|---|---|---|
+| probe A | 89.4 | 72.2 | 11.40 | 9.46 |
+| 3 oscillators, pulse width LFO, saturators | 151.4 | 120.8 | 20.70 | 15.60 |
+| sync, FM, 3 LFOs, 16 boxes | 154.0 | 139.5 | 19.69 | 17.48 |
+| LP24 + HP24 moving | 91.0 | 85.3 | 12.03 | 11.25 |
+| noise | 117.1 | 92.3 | 14.86 | 11.43 |
+| unison 4 | 83.7 | 68.3 | 10.20 | 9.17 |
+| the first five together | 347.0 | 298.1 | 17.34 | 13.71 |
+
+With the A53's schedule on both sides, the moving filters and the sync sound cost the same as before a voice: they gain from the schedule only.
+
+On an Apple silicon Mac, which the change is not for, it costs a little (8 voices, µs a block, the same in three runs of each to 0.2): probe A
+3.9 to 4.1, moving filters 3.9 to 4.3, sync 5.6 to 5.7, the first five together 13.6 to 13.9; noise gains, 4.9 to 4.8.
+
+Tried on the device and dropped: four frames of an oscillator or a saturator unrolled (oscillators 27 to 36 µs, saturators 20 to 43),
+prefetching the tables 2 or 4 frames ahead (slower on every sound), two lanes' filter loops interleaved (no gain, and 1,149 instruction
+misses over 5 sounds), one lane at a time (no difference).
+
 ## Hosted cost (the plugin through CLAP)
 
 `tools/hostbench.cpp` (C++, built by `cg.sh`) drives the built plugin as the host does: a sound-context snapshot of probe A loaded, 128-frame blocks at
