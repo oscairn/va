@@ -711,6 +711,9 @@ impl Audio {
         }
     }
     /// A slot from frame `from` to `to`: its notes' chokes begin in the core, it renders, and the notes that are done end.
+    // The engine's step loop is inlined here: with the rest of a step's code (`control` in va-core's kernel.rs, docs/cost.md).
+    #[inline(never)]
+    #[cfg_attr(target_os = "linux", link_section = ".text.hot.va")]
     fn render(&mut self, s: &Shared, slot: usize, from: u32, to: u32) {
         let mine = self.live_in[slot];
         if to <= from || mine == 0 {
