@@ -95,6 +95,10 @@ TEST(oscairn_is_built_in_without_assets_and_missing_models_fall_back) {
 TEST(item_choice_sets_gets_refuses_invalid_and_persists_state) {
     AssetsHost assets({anxItem()});
     Inst a(true, &assets.host);
+    Inst bare;
+    oscairn_memory_t with{}, without{};
+    CHECK(a.memory->current(a.p, &with) && bare.memory->current(bare.p, &without));
+    CHECK(with.shared_bytes > without.shared_bytes);  // the model list is declared
     clap_param_info_t info{};
     CHECK(a.params->get_info(a.p, kModel, &info));
     CHECK(info.min_value == 0 && info.max_value == 1 && info.default_value == 0);

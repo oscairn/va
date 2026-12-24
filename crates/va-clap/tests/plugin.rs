@@ -8,7 +8,10 @@ use oscairn_clap_sys::clap_sys::{
     audio_buffer::clap_audio_buffer, events::*, factory::plugin_factory::*, host::clap_host, plugin::clap_plugin,
     process::*, stream::clap_istream, version::CLAP_VERSION,
 };
-use oscairn_clap_sys::{ids, oscairn_plugin_sound_contexts, oscairn_plugin_voice_budget, oscairn_voice_budget_context};
+use oscairn_clap_sys::{
+    ids, oscairn_memory, oscairn_plugin_memory, oscairn_plugin_sound_contexts, oscairn_plugin_voice_budget,
+    oscairn_voice_budget_context,
+};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::ffi::{c_char, c_void, CStr, CString};
@@ -311,6 +314,26 @@ fn every_plan_plays_as_it_did() {
         host.play(&std::fs::read_to_string(&patch).unwrap());
         compare(&mut host, &format!("plan-{}", patch.file_stem().unwrap().display()), 84);
     }
+}
+
+#[test]
+fn a_null_extension_id_is_no_extension() {
+    let host = Host::new();
+    assert!(unsafe { (*host.plugin).get_extension.unwrap()(host.plugin, std::ptr::null()) }.is_null());
+}
+
+#[test]
+fn the_declared_memory_has_the_engine_and_the_tables() {
+    let host = Host::new();
+    let table: &oscairn_plugin_memory = host.extension(ids::OSCAIRN_EXT_MEMORY);
+    let mut declared: oscairn_memory = unsafe { std::mem::zeroed() };
+    assert!(unsafe { table.current.unwrap()(host.plugin, &mut declared) });
+    let known = size_of::<va_core::engine::Core>() + size_of_val(va_core::tables::band_tables());
+    assert!(
+        declared.shared_bytes > known as u64,
+        "{} of {known}",
+        declared.shared_bytes
+    );
 }
 
 #[test]

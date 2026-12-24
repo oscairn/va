@@ -184,3 +184,13 @@ fn shipped_models_load_and_bad_ones_are_refused() {
         assert!(model::parse(&bad).is_err(), "taken: {bad}");
     }
 }
+
+/// What tools/release/selfcheck.py asks of it at a release: 1 to 1000 bytes of printable text.
+#[test]
+fn the_sound_changes_fit_the_manifest() {
+    let conf = read("tools/release/release.conf");
+    let line = conf.lines().find_map(|l| l.strip_prefix("SOUND_CHANGES=\"")).unwrap();
+    let text = line.strip_suffix('"').unwrap();
+    assert!((1..=1000).contains(&text.len()), "{} bytes", text.len());
+    assert!(text.bytes().all(|b| matches!(b, b' '..=b'~')));
+}

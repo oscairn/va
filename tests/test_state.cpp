@@ -133,10 +133,11 @@ TEST(memory_is_declared) {
     Inst a(false);
     oscairn_memory_t m{};
     CHECK(a.memory->estimate(a.p, kRate, 4096, &m));
-    CHECK(m.shared_bytes > 0 && m.context_bytes > 0 && m.asset_bytes == 0);
+    // the waveforms: four sets of 41 levels and a sine, 2049 floats each
+    CHECK(m.shared_bytes > (4 * 41 + 1) * 2049 * sizeof(float) && m.context_bytes > 0 && m.asset_bytes == 0);
     a.p->activate(a.p, kRate, 1, 4096);
     oscairn_memory_t c{};
-    CHECK(a.memory->current(a.p, &c) && c.shared_bytes > 0);
+    CHECK(a.memory->current(a.p, &c) && c.shared_bytes == m.shared_bytes);
     a.p->deactivate(a.p);
 }
 

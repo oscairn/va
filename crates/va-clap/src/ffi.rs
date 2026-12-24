@@ -596,6 +596,9 @@ unsafe extern "C" fn get_extension(_: *const clap_plugin, id: *const c_char) -> 
     fn table<T>(t: &'static T) -> *const c_void {
         (t as *const T).cast()
     }
+    if id.is_null() {
+        return core::ptr::null();
+    }
     let id = unsafe { CStr::from_ptr(id) };
     let tables: [(&[&CStr], *const c_void); 11] = [
         (&[CLAP_EXT_AUDIO_PORTS], table(&AUDIO_PORTS)),
@@ -1043,13 +1046,17 @@ static BUDGET: oscairn_plugin_voice_budget = oscairn_plugin_voice_budget {
     importance: Some(budget_importance),
 };
 
-// Everything is allocated with the instance; a context is declared at the size of its patch.
-unsafe extern "C" fn memory_estimate(_: *const clap_plugin, _: f64, _: u32, out: *mut oscairn_memory) -> bool {
+// Everything is allocated with the instance, but for the tables, which the process's first instance builds and the others share (each
+// declares them); a context is declared at the size of its patch.
+unsafe extern "C" fn memory_estimate(p: *const clap_plugin, _: f64, _: u32, out: *mut oscairn_memory) -> bool {
     let Some(out) = (unsafe { out.as_mut() }) else {
         return false;
     };
     *out = oscairn_memory {
-        shared_bytes: (size_of::<Plugin>() + size_of::<va_core::engine::Core>()) as u64,
+        shared_bytes: (size_of::<Plugin>()
+            + size_of::<va_core::engine::Core>()
+            + va_core::tables::BYTES
+            + unsafe { this(p) }.model_list_bytes()) as u64,
         context_bytes: size_of::<va_core::patch::Patch>() as u64,
         asset_bytes: 0,
     };
