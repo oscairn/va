@@ -17,7 +17,7 @@ it. New parameters go at the end.
 - Every parameter is automatable (`CLAP_PARAM_IS_AUTOMATABLE`). A stepped parameter also carries
   `CLAP_PARAM_IS_STEPPED` and takes whole numbers (`params_info`, `crates/va-clap/src/ffi.rs`).
 - A parameter with a `dest` also carries `CLAP_PARAM_IS_MODULATABLE` (ids 14-37, 40-43,
-  45-66, 68-78): a `CLAP_EVENT_PARAM_MOD` adds raw steps to the destination together with its boxes.
+  45-66, 68-78, 90-109): a `CLAP_EVENT_PARAM_MOD` adds raw steps to the destination together with its boxes.
 - The CLAP `module` string of every parameter is empty (`params_info` leaves it zeroed). The grouping a
   user sees comes from the `oscairn.ui` hints (`ui_hint`), not from the parameter list.
 - A value event is clamped to the range and rounded for a stepped parameter (`sound::clamp`); a value
@@ -129,6 +129,26 @@ model. See [models.md](models.md).
 | 87 | Motion Lane 2 | none | 0 | 1 | 0 | no | 0..1, the lane's value / 1023 | none | No | The part's motion sequence lane 2 as controller box source 19, as the host computes it (`set_panel`); 0 is a lane that is off, and it is not saved. |
 | 88 | Motion Lane 3 | none | 0 | 1 | 0 | no | 0..1, the lane's value / 1023 | none | No | The part's motion sequence lane 3 as controller box source 20, as the host computes it (`set_panel`); 0 is a lane that is off, and it is not saved. |
 | 89 | Motion Lane 4 | none | 0 | 1 | 0 | no | 0..1, the lane's value / 1023 | none | No | The part's motion sequence lane 4 as controller box source 21, as the host computes it (`set_panel`); 0 is a lane that is off, and it is not saved. |
+| 90 | Pitch EG Attack | none | 0 | 255 | 0 | no | raw steps of `PitchEGAttackTime` | none | No | Controller box destination: the pitch EG's attack time. |
+| 91 | Pitch EG Release | none | 0 | 255 | 115 | no | raw steps of `PitchEGReleaseTime` | none | No | Controller box destination: the pitch EG's release time. |
+| 92 | Osc 1 Pulse Width EG Depth | none | 1 | 255 | 128 | no | raw steps of `Osc1OscillatorPulseWidthEGDepth` | none | No | Controller box destination: oscillator 1's pulse width EG depth (2 (depth - 128) raw width steps at the oscillator EG's top). |
+| 93 | Osc 2 Pulse Width EG Depth | none | 1 | 255 | 128 | no | raw steps of `Osc2OscillatorPulseWidthEGDepth` | none | No | Controller box destination: oscillator 2's pulse width EG depth (2 (depth - 128) raw width steps at the oscillator EG's top). |
+| 94 | Osc 3 Pulse Width EG Depth | none | 1 | 255 | 128 | no | raw steps of `Osc3OscillatorPulseWidthEGDepth` | none | No | Controller box destination: oscillator 3's pulse width EG depth (2 (depth - 128) raw width steps at the oscillator EG's top). |
+| 95 | Osc 1 Wave Shaper EG Depth | none | 1 | 255 | 128 | no | raw steps of `Osc1OscillatorWaveShaperEGDepth` | none | No | Controller box destination: oscillator 1's wave shaper EG depth (2 (depth - 128) shaper steps at the oscillator EG's top). |
+| 96 | Osc 2 Wave Shaper EG Depth | none | 1 | 255 | 128 | no | raw steps of `Osc2OscillatorWaveShaperEGDepth` | none | No | Controller box destination: oscillator 2's wave shaper EG depth (2 (depth - 128) shaper steps at the oscillator EG's top). |
+| 97 | Osc 3 Wave Shaper EG Depth | none | 1 | 255 | 128 | no | raw steps of `Osc3OscillatorWaveShaperEGDepth` | none | No | Controller box destination: oscillator 3's wave shaper EG depth (2 (depth - 128) shaper steps at the oscillator EG's top). |
+| 98 | Osc 1 Wave Shaper LFO Depth | none | 1 | 255 | 128 | no | raw steps of `Osc1OscillatorWaveShaperLFODepth` | none | No | Controller box destination: oscillator 1's wave shaper LFO depth (depth - 128 shaper steps at the oscillator LFO's peak). |
+| 99 | Osc 2 Wave Shaper LFO Depth | none | 1 | 255 | 128 | no | raw steps of `Osc2OscillatorWaveShaperLFODepth` | none | No | Controller box destination: oscillator 2's wave shaper LFO depth (depth - 128 shaper steps at the oscillator LFO's peak). |
+| 100 | Osc 3 Wave Shaper LFO Depth | none | 1 | 255 | 128 | no | raw steps of `Osc3OscillatorWaveShaperLFODepth` | none | No | Controller box destination: oscillator 3's wave shaper LFO depth (depth - 128 shaper steps at the oscillator LFO's peak). |
+| 101 | Wave Folder | none | 0 | 255 | 0 | no | raw steps of `ModifierWaveFolder` | none | No | Controller box destination: the modifier's wave folder depth (a sound whose patch has no folder and no box on it plays without it: the plan is chosen at load). |
+| 102 | Wave Folder EG Depth | none | 1 | 255 | 128 | no | raw steps of `ModifierWaveFolderEGDepth` | none | No | Controller box destination: the wave folder's EG depth. |
+| 103 | Wave Folder LFO Depth | none | 1 | 255 | 128 | no | raw steps of `ModifierWaveFolderLFODepth` | none | No | Controller box destination: the wave folder's LFO depth. |
+| 104 | Wave Folder Texture | none | 0 | 255 | 128 | no | raw steps of `ModifierWaveFolderTexture` | none | No | Controller box destination: the wave folder's texture. |
+| 105 | Modifier LFO Speed | none | 0 | 415 | 208 | no | raw steps of `ModifierLFOSpeed` | none | No | Controller box destination: the modifier LFO's speed. |
+| 106 | Part LFO Speed | none | 0 | 63 | 32 | no | raw steps of `PartLfoLFOSpeed` | none | No | Controller box destination: the part LFO's speed. |
+| 107 | Part LFO Depth 1 | none | 0 | 127 | 0 | no | raw steps of `PartLfoLFODepth1` | none | No | Controller box destination: the part LFO's depth on its destination 1 (a slot whose depth is 0 in the patch, with no box on it, stays off). |
+| 108 | Part LFO Depth 2 | none | 0 | 127 | 0 | no | raw steps of `PartLfoLFODepth2` | none | No | Controller box destination: the part LFO's depth on its destination 2 (a slot whose depth is 0 in the patch, with no box on it, stays off). |
+| 109 | Part LFO Depth 3 | none | 0 | 127 | 0 | no | raw steps of `PartLfoLFODepth3` | none | No | Controller box destination: the part LFO's depth on its destination 3 (a slot whose depth is 0 in the patch, with no box on it, stays off). |
 
 The knobs, the ribbon and the switches are what the reference's controller boxes read (box sources 8-15 = knobs 1-8). A change takes
 effect at the next control step of the core (at most 16 frames). Whatever the boxes add, the cutoff stops at the
@@ -148,7 +168,7 @@ parameter's range. They stand for the raw `Part...` parameters named in the tabl
 patch text or a state saved before they were parameters shows them as they are. A value event moves sounding voices at the next
 control step, as the reference's scene recall does; nothing is recompiled. They are not box destinations and take no modulation.
 
-## Controller box destinations (ids 14-37, 40-43, 45-66)
+## Controller box destinations (ids 14-37, 40-43, 45-66, 68-78, 90-109)
 
 Every destination the core's boxes move is also a parameter, flagged `CLAP_PARAM_IS_MODULATABLE`, so that a converter can map a
 plain source-to-destination box onto the host's control tree with a host-side curve instead of an in-engine box. Its value is
@@ -191,6 +211,17 @@ the sound slot until the host changes it; a modulation for one note (a note id o
 | 63 | Noise Level | `NoiseGeneratorOutLevel` (a sound with no noise and no box on its level plays without it: the plan is chosen at load) | 0-511 | 511 |
 | 64 | Noise Tone | `NoiseGeneratorTone` | 0-127 | 127 |
 | 65, 66 | Osc 1 / Osc 2 Ring Level | `Osc1OscillatorRingLevel`, `Osc2...` (the output crossfaded with its product with oscillator 3's waveform; a sound with no ring and no box on it plays without it) | 0-255 | 255 |
+| 90, 91 | Pitch EG Attack / Release | `PitchEGAttackTime`, `PitchEGReleaseTime` | 0-255 | 255 |
+| 92-94 | Osc 1-3 Pulse Width EG Depth | `Osc1OscillatorPulseWidthEGDepth`, `Osc2...`, `Osc3...` (moved in half steps) | 1-255 | 127 |
+| 95-97 | Osc 1-3 Wave Shaper EG Depth | `Osc1OscillatorWaveShaperEGDepth`, `Osc2...`, `Osc3...` (moved in half steps) | 1-255 | 127 |
+| 98-100 | Osc 1-3 Wave Shaper LFO Depth | `Osc1OscillatorWaveShaperLFODepth`, `Osc2...`, `Osc3...` | 1-255 | 127 |
+| 101 | Wave Folder | `ModifierWaveFolder` (a sound with no folder and no box on it plays without it: the plan is chosen at load) | 0-255 | 255 |
+| 102 | Wave Folder EG Depth | `ModifierWaveFolderEGDepth` (moved in half steps) | 1-255 | 127 |
+| 103 | Wave Folder LFO Depth | `ModifierWaveFolderLFODepth` | 1-255 | 127 |
+| 104 | Wave Folder Texture | `ModifierWaveFolderTexture` | 0-255 | 255 |
+| 105 | Modifier LFO Speed | `ModifierLFOSpeed` | 0-415 | 415 |
+| 106 | Part LFO Speed | `PartLfoLFOSpeed` | 0-63 | 64 |
+| 107-109 | Part LFO Depth 1-3 | `PartLfoLFODepth1`, `...2`, `...3` (a slot at depth 0 with no box on it stays off: the plan is chosen at load) | 0-127 | 128 |
 
 For a linear box (curve Standard 5) both paths give the same result: the ABI test plays the mod wheel at 127 through a box of
 ratio +8 on the cutoff and a modulation of 127.875 steps, bit for bit the same. In-engine boxes stay for what a host curve does

@@ -95,12 +95,9 @@ static void testCoverage() {
     p = plain(); p.set(Osc1OscillatorPitchLFODepth, 300); p.set(PitchLFOWave, 3);
     CHECK(notCovered(p, g, 64) == 0 && describe(p).lfo[0]);  // the pitch LFO: measured laws
     p.set(PitchLFOSpeed, 330);
-    CHECK(notCovered(p, g, 64) == 1 && g[0].param == PitchLFOSpeed);  // audio rate: not built
+    CHECK(notCovered(p, g, 64) == 0);  // audio rate: shorter control steps (testAudioRateLfo)
     p = plain(); p.set(Box1ControllerSetRatio, 0); p.set(Box1ControllerSetPolarity, 0); p.set(PartAssignableKnob1Value, 1023);
-    // the depth with its boxes under 96 (-192 steps), on filter 1 and on filter 2 (its box switch is on)
-    CHECK(notCovered(p, g, 64) == 2 && g[0].param == Filter1FilterCutoffEGDepth && g[1].param == Filter2FilterCutoffEGDepth);
-    p.set(Filter2FilterControllerBox1Switch, 0);
-    CHECK(notCovered(p, g, 64) == 1 && g[0].param == Filter1FilterCutoffEGDepth);
+    CHECK(notCovered(p, g, 64) == 0);  // the EG depth with its boxes stops at 64 (testFegDepthUnder96)
     p.set(Box1ControllerSetRatio, 255);  // past +192 steps it stops at 448, as the reference; high-cutoff resonance is covered
     CHECK(notCovered(p, g, 64) == 0);
     p = plain(); p.set(Filter1FilterCutoffLFODepth, 280); p.set(FilterCutoffLFOWave, 3);
@@ -128,9 +125,10 @@ static void testCoverage() {
     CHECK(notCovered(p, g, 64) == 1 && g[0].param == Box3ControllerSetCurveType);
     p.set(Box3ControllerSetCurveType, 0); p.set(Box3ControllerSetDestination, 402);
     CHECK(notCovered(p, g, 64) == 1 && g[0].param == Box3ControllerSetDestination);
-    // classified: an effect's parameter or a send is the host's; a box on a unit out of scope says so
+    // classified: an effect's parameter or a send is the host's
     for (int d : {1, 34, 50, 51, 356, 369}) { p.set(Box3ControllerSetDestination, d); CHECK(notCovered(p, g, 64) == 1 && std::strstr(g[0].why, "the host's")); }
-    for (int d : {132, 406}) { p.set(Box3ControllerSetDestination, d); CHECK(notCovered(p, g, 64) == 1 && std::strstr(g[0].why, "out of scope")); }
+    for (int d : {56, 126, 132, 133, 403, 406, 407, 408, 409}) { p.set(Box3ControllerSetDestination, d); CHECK(notCovered(p, g, 64) == 0); }
+    p.set(Box3ControllerSetDestination, 410); CHECK(notCovered(p, g, 64) == 1 && g[0].param == Box3ControllerSetDestination);  // the folder's type
     p.set(Box3ControllerSetRatio, 128);  // ratio 0 drives nothing, whatever the destination
     CHECK(notCovered(p, g, 64) == 0);
     CHECK(keySounds(probeA(), 84, 100) && keySounds(probeA(), 96, 1) && !keySounds(probeA(), 60, 100) && !keySounds(probeA(), 97, 100));
@@ -1280,8 +1278,8 @@ static void testBoxDestinations() {
         readPatch(("vcore-patch/1 " + lfo + box + "Box1ControllerSetDestination=119 Box1ControllerSetRatio=136 PitchLFOSpeed=150").c_str(), q, e, sizeof e);
         q.set(Filter1FilterResonance, 0);
         CHECK(notCovered(q, g, 64) == 0);
-        q.set(AmplitudeLFOSpeed, 300);  // +51: past 320, audio rate
-        CHECK(notCovered(q, g, 64) == 1 && g[0].param == AmplitudeLFOSpeed);
+        q.set(AmplitudeLFOSpeed, 300);  // +51: past 320, audio rate (built)
+        CHECK(notCovered(q, g, 64) == 0);
     }
     // the filter LFO's depth (144): +16 from 256 sounds as the static depth 304 (span 192: the reference's swings at +16 / +32 fall
     // between its static depths 256-320 / 320-384 where 304 / 352 predict them)
@@ -1957,8 +1955,13 @@ static void testRing() {
     Gap g[64];
     Patch p = plain(); p.set(Osc1OscillatorRingLevel, 100); p.set(Osc2OscillatorRingLevel, 255); p.set(Osc1OscillatorSelfSyncPitch, 64);
     CHECK(notCovered(p, g, 64) == 0 && describe(p).ring[0] && describe(p).ring[1] && describe(p).mod3);
-    p.set(Osc3OscillatorRingLevel, 10); p.set(Osc3OscillatorOutLevel, 300);  // reported where oscillator 3 sounds
-    CHECK(notCovered(p, g, 64) == 1 && g[0].param == Osc3OscillatorRingLevel);
+    p.set(Osc3OscillatorOutLevel, 300);
+    CHECK(notCovered(p, g, 64) == 0);
+    // oscillator 3's own ring level has no effect, as in the reference (0 and 255 play the same)
+    std::vector<float> plainRing, ring255;
+    renderSine("OSCReset=1 Osc3OscillatorWave=0 Osc3OscillatorOutLevel=400", 60, plainRing, R, 8192);
+    renderSine("OSCReset=1 Osc3OscillatorWave=0 Osc3OscillatorOutLevel=400 Osc3OscillatorRingLevel=255", 60, ring255, R, 8192);
+    CHECK(plainRing == ring255);
 }
 
 // Wave shaper on sine and square (va-units-2026-12-14 U, W): sine harmonics match the reference takes across 32-255, acts before out
@@ -2751,7 +2754,7 @@ static void testFilterLfoWaves() {
             CHECK(notCovered(flfoPatch(w, 150, 384), g, 64) == 0);
         }
         Patch bad = flfoPatch(0, 330, 304);
-        CHECK(notCovered(bad, g, 64) == 1 && g[0].param == FilterCutoffLFOSpeed);
+        CHECK(notCovered(bad, g, 64) == 0);  // audio rate: built
         bad = flfoPatch(0, 150, 304); bad.set(FilterCutoffLFODelayTime, 16);
         CHECK(notCovered(bad, g, 64) == 0);
         bad.set(FilterCutoffLFODelayTime, 127);
@@ -3109,8 +3112,9 @@ static void testKeyControllerSets() {
     }
     {
         Patch p = base();
-        p.set(PartKeyControllerSet1Switch, 1); p.set(PartKeyControllerSet1Destination, 56);
+        p.set(PartKeyControllerSet1Switch, 1); p.set(PartKeyControllerSet1Destination, 51);
         Gap g[16]; CHECK(notCovered(p, g, 16) == 1 && g[0].param == PartKeyControllerSet1Destination);
+        for (int d : {36, 52, 56, 57, 58}) { p.set(PartKeyControllerSet1Destination, d); CHECK(notCovered(p, g, 16) == 0); }
     }
 }
 
@@ -3288,7 +3292,7 @@ static void testAmpLfoWavesAndFilterLfoEnv() {
     const double T = 1.0 / 5.0048;  // speed 208
     // All 5 waves covered
     Gap g[64];
-    for (int w = 0; w <= 4; ++w) CHECK(notCovered(makeAmp(w, 192), g, 64) == 0);
+    for (int w = 0; w <= 4; ++w) CHECK(notCovered(makeAmp(w, 192), g, 64) == 0 && notCovered(makeAmp(w, 192, 8), g, 64) == 0);
     // Wave 0: falling sawtooth (1 - 2 ph), depth +64 -> 0 to -12.04 dB
     {
         const auto x = render(makeAmp(0, 192), 72, int(0.6 * sr));
@@ -3563,11 +3567,11 @@ static void testBatch4() {
         };
         // First half-cycle (+1): panned right -> L down ~52.68 dB (kPanDb[61])
         CHECK(std::fabs((rms(l, 1000, 4000) - rms(r, 1000, 4000)) + 52.68) < 0.2);
-        // Host destination (0-55) reported as host's; modifier (86) as out of scope; random speed reported
+        // Host destination (0-55) reported as host's; the folder's texture (86) and the random speed play
         p.set(PartLfoLFODestination1, 2); CHECK(notCovered(p, g, 64) == 1 && std::strstr(g[0].why, "the host's"));
-        p.set(PartLfoLFODestination1, 86); CHECK(notCovered(p, g, 64) == 1 && std::strstr(g[0].why, "out of scope"));
+        p.set(PartLfoLFODestination1, 86); CHECK(notCovered(p, g, 64) == 0);
         p.set(PartLfoLFODestination1, 87); p.set(PartLfoPartLFORandomSpeedDepth, 16);
-        CHECK(notCovered(p, g, 64) == 1 && g[0].param == PartLfoPartLFORandomSpeedDepth);
+        CHECK(notCovered(p, g, 64) == 0);
         // Depth ratio 64 halves modulation relative to 127
         Sound s; p.set(PartLfoPartLFORandomSpeedDepth, 0); p.set(Filter1PartLFODestination1DepthRatio, 64);
         core->compile(s, p);
@@ -3855,8 +3859,244 @@ void testBatch5() {
     }
 }
 
+// Audio-rate LFOs against the reference (va-anx-gaps-2026-12-24 LP, LA: a sine at key 60, the LFO a sine or triangle with key-on
+// reset): the first sidebands' levels re the carrier (a Hann window of 0.5 s from 0.3 s after the note's start). Above speed 320 the control steps shorten to 1/16 of the LFO's cycle, and every
+// LFO's output passes the reference's one-pole smoother (1020 Hz: the sidebands at 947 and 1357 Hz fall 2.7 and 4.4 dB under an
+// unsmoothed LFO's, the engine's within 0.2 dB of the reference's).
+static void testAudioRateLfo() {
+    const double f0 = 440 * std::exp2(-9 / 12.0), sr = 44100;
+    struct Case { const char* extra; double hz, lo, hi; };
+    const Case cases[] = {
+        {"Osc1OscillatorPitchLFODepth=284 PitchLFOWave=3 PitchLFOKeyOnReset=1 PitchLFOSpeed=400", 947.5, -55.21, -55.23},
+        {"Osc1OscillatorPitchLFODepth=284 PitchLFOWave=3 PitchLFOKeyOnReset=1 PitchLFOSpeed=415", 1356.6, -60.07, -60.10},
+        {"AmplitudeLevelLFODepth=64 AmplitudeLFOWave=2 AmplitudeLFOKeyOnReset=1 AmplitudeLFOSpeed=415", 1356.6, -15.66, -15.69},
+        {"Osc1OscillatorPitchLFODepth=284 PitchLFOWave=3 PitchLFOKeyOnReset=1 PitchLFOSpeed=336", 161.4, -37.26, -37.19},
+    };
+    for (const Case& c : cases) {
+        std::vector<float> L, R;
+        renderSine(c.extra, 60, L, R, 44100);
+        const double carrier = dftDb(L, 13230, 22050, f0 / sr);
+        const double lo = dftDb(L, 13230, 22050, std::fabs(f0 - c.hz) / sr) - carrier, hi = dftDb(L, 13230, 22050, (f0 + c.hz) / sr) - carrier;
+        std::printf("audio-rate LFO %s: sidebands %.1f / %.1f dB (reference %.1f / %.1f)\n", c.extra + std::strlen(c.extra) - 3, lo, hi, c.lo, c.hi);
+        CHECK(std::fabs(lo - c.lo) < 0.3 && std::fabs(hi - c.hi) < 0.3);
+    }
+    // the fastest LFO on a resonant filter stays bounded (per-step values at 16 frames would alias and gain without bound)
+    std::vector<float> L, R;
+    renderSine("Filter1FilterType=1 Filter1FilterCutoff=500 Filter1FilterResonance=209 Filter1FilterCutoffLFODepth=388 FilterCutoffLFOWave=3 FilterCutoffLFOSpeed=415", 48, L, R, 44100);
+    float peak = 0; for (float x : L) peak = std::max(peak, std::fabs(x));
+    std::printf("filter LFO at 415, resonance 209: peak %.2f\n", peak);
+    CHECK(std::isfinite(peak) && peak < 2.f);
+}
+
+// Oscillator invert and output select against the reference (va-anx-gaps-2026-12-24 I, S): an inverted oscillator is negated in the
+// mix (a saw and a square at 400 sum to their difference); an oscillator sent to the amplifier passes neither filter, the filter
+// saturator nor the filter out level (a saw through LPF24 at 300 with out level 96 sounds as the saw alone) but the amplitude level.
+static void testInvertAndOutSelect() {
+    std::vector<float> a, b, x, y, R;
+    const char* saw = "Osc1OscillatorWave=0 OSCReset=1 ";
+    renderSine((std::string(saw) + "Osc1OscillatorOutLevel=400 Osc2OscillatorWave=2 Osc2OscillatorOutLevel=400").c_str(), 60, a, R, 22050);
+    renderSine((std::string(saw) + "Osc1OscillatorOutLevel=400 Osc2OscillatorWave=2 Osc2OscillatorOutLevel=400 Osc2OscillatorOutInvertEnable=1").c_str(), 60, b, R, 22050);
+    renderSine((std::string(saw) + "Osc1OscillatorOutLevel=400").c_str(), 60, x, R, 22050);
+    renderSine((std::string(saw) + "Osc1OscillatorOutLevel=0 Osc2OscillatorWave=2 Osc2OscillatorOutLevel=400").c_str(), 60, y, R, 22050);
+    double d = 0, e = 0;
+    for (size_t i = 0; i < a.size(); ++i) { const double want = 2 * double(x[i]) - a[i]; d += (b[i] - want) * (b[i] - want); e += want * want; }  // b = x - y, a = x + y
+    std::printf("invert: the difference within %.1e relative\n", std::sqrt(d / e));
+    CHECK(e > 0 && d < 1e-8 * e);
+    renderSine((std::string(saw) + "Osc1OscillatorOutInvertEnable=1").c_str(), 60, b, R, 22050);
+    renderSine(saw, 60, a, R, 22050);
+    d = 0; for (size_t i = 0; i < a.size(); ++i) d += double(a[i] + b[i]) * (a[i] + b[i]);
+    CHECK(d < 1e-10);  // alone: the same wave, negated
+    // the ring modulator sees the inverted oscillator 3, and a carrier sent to the amplifier keeps its ring products
+    renderSine("Osc1OscillatorRingLevel=255 Osc3OscillatorWave=0 Osc3OscillatorOctave=4 Osc3OscillatorOutLevel=0", 60, a, R, 22050);
+    renderSine("Osc1OscillatorRingLevel=255 Osc3OscillatorWave=0 Osc3OscillatorOctave=4 Osc3OscillatorOutLevel=0 Osc3OscillatorOutInvertEnable=1", 60, b, R, 22050);
+    d = 0; e = 0; for (size_t i = 0; i < a.size(); ++i) { d += double(a[i] + b[i]) * (a[i] + b[i]); e += double(a[i]) * a[i]; }
+    CHECK(e > 0 && d < 1e-8 * e);
+    // output select: through a dark filter with out level 96 and saturated, the routed saw is the saw alone; the amplitude level applies
+    const std::string dark = "Filter1FilterType=1 Filter1FilterCutoff=300 Filter1FilterOutLevel=96 Filter1FilterSaturatorDrive=70 ";
+    for (const char* lvl : {"AmplitudeLevel=511 ", "AmplitudeLevel=300 "}) {
+        renderSine((std::string(saw) + lvl).c_str(), 60, a, R, 22050);
+        renderSine((std::string(saw) + lvl + dark + "Osc1OscillatorOutSelect=1").c_str(), 60, b, R, 22050);
+        d = 0; e = 0; for (size_t i = 0; i < a.size(); ++i) { d += double(a[i] - b[i]) * (a[i] - b[i]); e += double(a[i]) * a[i]; }
+        std::printf("output to the amplifier (%s): %.1e relative to the saw alone\n", lvl, std::sqrt(d / e));
+        CHECK(e > 0 && d < 1e-8 * e);
+    }
+    // beside an oscillator through the filter: with the routed one inverted and not, half the difference is the routed one alone
+    const std::string both = std::string(saw) + dark + "Osc2OscillatorWave=2 Osc2OscillatorOutLevel=400 Osc2OscillatorOutSelect=1 ";
+    renderSine(both.c_str(), 60, a, R, 22050);
+    renderSine((both + "Osc2OscillatorOutInvertEnable=1").c_str(), 60, b, R, 22050);
+    renderSine((std::string(saw) + "Osc1OscillatorOutLevel=0 Osc2OscillatorWave=2 Osc2OscillatorOutLevel=400").c_str(), 60, y, R, 22050);
+    d = 0; e = 0; for (size_t i = 0; i < a.size(); ++i) { const double got = 0.5 * (double(a[i]) - b[i]); d += (got - y[i]) * (got - y[i]); e += double(y[i]) * y[i]; }
+    std::printf("output to the amplifier beside a filtered oscillator: %.1e relative\n", std::sqrt(d / e));
+    CHECK(e > 0 && d < 1e-6 * e);
+    Patch p; Gap g[64]; char err[200];
+    CHECK(readPatch("vcore-patch/1 Osc1OscillatorOutSelect=1 Osc1OscillatorOutInvertEnable=1 Osc2OscillatorOutInvertEnable=1", p, err, sizeof err) && notCovered(p, g, 64) == 0);
+}
+
+// Boxes on the pitch EG's attack (120) and release (121), against the reference (va-anx-gaps-2026-12-24 B: half a box sounds as 128
+// steps more, as the filter EG's; the engine's 127.5 lands on 227): attack and release 100 + half a box as the static 227.
+static void testPitchEgBoxes() {
+    const std::string peg = "OSCReset=1 Osc1OscillatorPitchEGDepth=400 PitchEGDecayTime=255 PitchEGSustainLevel=511 AmplitudeEGReleaseTime=200 ";
+    const std::string box = "PartAssignableKnob1Value=1023 Box1ControllerSetSwitch=1 Box1ControllerSetSource=8 Box1ControllerSetPolarity=0 Box1ControllerSetRatio=160 ";
+    for (const char* d : {"120", "121"}) {
+        const std::string which = std::string(d) == "120" ? "PitchEGAttackTime=" : "PitchEGReleaseTime=";
+        std::vector<float> a, b, R;
+        renderSine((peg + box + "Box1ControllerSetDestination=" + d + " " + which + "100").c_str(), 60, a, R, 44100);
+        renderSine((peg + which + "227").c_str(), 60, b, R, 44100);
+        double e = 0, n = 0; for (size_t i = 0; i < a.size(); ++i) { e += double(a[i] - b[i]) * (a[i] - b[i]); n += double(b[i]) * b[i]; }
+        std::printf("box on the pitch EG (%s) +32: %.1e relative to the static 227\n", d, std::sqrt(e / n));
+        CHECK(n > 0 && e < 1e-6 * n);
+        Patch p; Gap g[64]; char err[200];
+        CHECK(readPatch(("vcore-patch/1 " + peg + box + "Box1ControllerSetDestination=" + d).c_str(), p, err, sizeof err) && notCovered(p, g, 64) == 0);
+    }
+}
+
+// Boxes on the depths and speeds that follow (va-anx-gaps-2026-12-24 B, W, M, P): a box sounds exactly as the static value the
+// reference's sounds as. The knob is at its top (a curve value of 1024): ratio r moves by span x r / 64 toward zero.
+static void testDepthBoxes() {
+    struct Case { int dest, ratio; const char *extra, *param; int stored, moved; };
+    const char* oeg = "Osc1OscillatorWave=2 Osc1OscillatorPulseWidth=40 Osc1OscillatorEGSustainLevel=511 ";
+    const char* fold = "ModifierWaveFolderTexture=128 ModifierEGDecayTime=255 ModifierEGSustainLevel=511 ModifierLFOWave=3 ModifierLFOKeyOnReset=1 ";
+    const char* foldLfo = "ModifierWaveFolder=64 ModifierWaveFolderLFODepth=192 ModifierLFOWave=3 ModifierLFOKeyOnReset=1 ";
+    const char* fold64 = "ModifierWaveFolder=64 ModifierEGDecayTime=255 ModifierEGSustainLevel=511 ModifierLFOWave=3 ModifierLFOSpeed=176 ModifierLFOKeyOnReset=1 ";
+    const char* plfo = "Osc1OscillatorWave=0 Filter1FilterType=1 Filter1FilterCutoff=500 PartLfoLFOWave=6 PartLfoLFOSpeed=36 PartLfoLFOKeyOnReset=1 PartLfoLFODestination1=87 ";
+    const char* plfo20 = "Osc1OscillatorWave=0 Filter1FilterType=1 Filter1FilterCutoff=500 PartLfoLFOWave=6 PartLfoLFOKeyOnReset=1 PartLfoLFODestination1=87 PartLfoLFODepth1=20 ";
+    const Case cases[] = {
+        {126, 34, oeg, "Osc1OscillatorPulseWidthEGDepth", 100, 167}, {132, 34, "Osc1OscillatorEGSustainLevel=511 ", "Osc1OscillatorWaveShaperEGDepth", 100, 167},
+        {133, 32, "Osc1OscillatorWaveShaper=128 Osc1OscillatorLFOWave=3 Osc1OscillatorLFOKeyOnReset=1 ", "Osc1OscillatorWaveShaperLFODepth", 128, 191},
+        {406, 16, fold, "ModifierWaveFolder", 64, 127}, {406, 16, fold, "ModifierWaveFolder", 0, 63}, {406, -8, fold, "ModifierWaveFolder", 64, 33},
+        {407, 34, fold64, "ModifierWaveFolderEGDepth", 100, 167}, {408, 32, fold64, "ModifierWaveFolderLFODepth", 128, 191},
+        {409, 32, fold64, "ModifierWaveFolderTexture", 64, 191}, {403, 8, foldLfo, "ModifierLFOSpeed", 176, 227},
+        {57, 16, plfo, "PartLfoLFODepth1", 20, 52}, {57, 16, plfo, "PartLfoLFODepth1", 0, 32}, {56, 16, plfo20, "PartLfoLFOSpeed", 36, 52},
+    };
+    for (const Case& c : cases) {
+        const std::string head = std::string("OSCReset=1 ") + c.extra + c.param + "=";
+        const std::string box = " PartAssignableKnob1Value=1023 Box1ControllerSetSwitch=1 Box1ControllerSetSource=8 Box1ControllerSetPolarity=0 Box1ControllerSetDestination=" +
+                                std::to_string(c.dest) + " Box1ControllerSetRatio=" + std::to_string(128 + c.ratio);
+        std::vector<float> a, b, z, R;
+        renderSine((head + std::to_string(c.stored) + box).c_str(), 48, a, R, 44100);
+        renderSine((head + std::to_string(c.moved)).c_str(), 48, b, R, 44100);
+        renderSine((head + std::to_string(c.stored)).c_str(), 48, z, R, 44100);
+        double e = 0, n = 0, m = 0;
+        for (size_t i = 0; i < a.size(); ++i) { e += double(a[i] - b[i]) * (a[i] - b[i]); m += double(a[i] - z[i]) * (a[i] - z[i]); n += double(b[i]) * b[i]; }
+        std::printf("box on %d %+d, %d: %.1e relative to the static %d (moved %.1e)\n", c.dest, c.ratio, c.stored, std::sqrt(e / n), c.moved, std::sqrt(m / n));
+        CHECK(n > 0 && e < 1e-8 * n && m > 1e-5 * n);
+        Patch p; Gap g[64]; char err[200];
+        CHECK(readPatch(("vcore-patch/1 " + head + std::to_string(c.stored) + box).c_str(), p, err, sizeof err) && notCovered(p, g, 64) == 0);
+    }
+}
+
+// A routed oscillator's release is not cut short by a filter path that is quiet: with the filters' out levels at their lowest it rings as without.
+static void testRoutedRelease() {
+    int first = 0;
+    for (const char* out : {"32", "64"}) {
+        auto c = std::make_unique<Core>(); c->prepare(44100);
+        Patch p; char err[200];
+        CHECK(readPatch((std::string("vcore-patch/1 VoltageDrift=0 Osc1OscillatorWave=0 Osc1OscillatorOutSelect=1 Osc2OscillatorOutLevel=0 Osc3OscillatorOutLevel=0 AmplitudeEGAttackTime=0 "
+                         "AmplitudeEGSustainLevel=511 AmplitudeEGReleaseTime=130 Filter1FilterType=1 Filter1FilterCutoff=300 Filter2FilterType=1 Filter2FilterOutLevel=") + out + " Filter1FilterOutLevel=" + out).c_str(), p, err, sizeof err));
+        c->load(0, p); c->noteOn(0, 0, 0, 60, 1.f);
+        std::vector<float> L(44100), R(44100);
+        c->render(L.data(), R.data(), 4410); c->noteOff(0);
+        std::fill(L.begin(), L.end(), 0.f);
+        c->render(L.data(), R.data(), 44100);
+        int last = 0; float peak = 0; for (int i = 0; i < 44100; ++i) { peak = std::max(peak, std::fabs(L[size_t(i)])); if (std::fabs(L[size_t(i)]) > 2e-5f) last = i; }
+        std::printf("routed release, filter out level %s: over -94 dBFS until %d frames, from %.3f\n", out, last, peak);
+        if (!first) first = last;
+        CHECK(peak > 0.01f && last > 2000 && last < 44000 && std::abs(last - first) < 200);
+    }
+}
+
+// The part LFO's random speed: each cycle runs at 1 + depth / 128 x a new uniform value in [-1, 1) times the rate (the platform's part
+// LFO, as measured on it; va-anx-gaps-2026-12-24 P_rnd64, P_rnd127). A square on the pan: its cycles' lengths.
+static void testPartLfoRandomSpeed() {
+    for (int depth : {0, 64, 127}) {
+        std::vector<float> L, R;
+        renderSine(("PartLfoLFOWave=6 PartLfoLFOSpeed=63 PartLfoLFOKeyOnReset=1 PartLfoLFODestination1=79 PartLfoLFODepth1=127 PartLfoPartLFORandomSpeedDepth=" + std::to_string(depth)).c_str(), 96, L, R, 44100 * 40);
+        // the side switches at each half cycle: windows of 1 ms
+        std::vector<double> rates; int start = -1; bool right = true;
+        for (size_t i = 0; i + 44 <= L.size(); i += 44) {
+            double l = 0, r = 0; for (size_t k = i; k < i + 44; ++k) { l += L[k] * L[k]; r += R[k] * R[k]; }
+            const bool now = r > l;
+            if (now && !right) { if (start >= 0) rates.push_back(44100.0 / (double(i) - start)); start = int(i); }
+            right = now;
+        }
+        const double nominal = std::exp2(-4.26258 + 0.124591 * 63), a = depth / 128.0;
+        double lo = 1e9, hi = 0; for (double x : rates) { lo = std::min(lo, x / nominal); hi = std::max(hi, x / nominal); }
+        std::printf("part LFO random speed %d: %zu cycles at %.3f-%.3f of the rate\n", depth, rates.size(), lo, hi);
+        CHECK(rates.size() > 100 && lo > 1 - a - 0.03 && hi < 1 + a + 0.05);
+        CHECK(depth == 0 || (lo < 1 - 0.8 * a && hi > 1 + 0.8 * a));
+    }
+}
+
+// The filter EG's depth down to its end (64: -192 steps) and the part's offset of it, against the reference's harmonics of a saw at key 36
+// (dB re the fundamental, resonance 0; va-anx-gaps-2026-12-24 E, G). On filter 2 as on filter 1; a box past 64 stops there.
+static void testFegDepthUnder96() {
+    struct Case { const char* extra; int h[3]; double ref[3], tolerance; };
+    const char* low = "FilterCutoffEGDecayTime=0 FilterCutoffEGSustainLevel=51 ";
+    const char* full = "FilterCutoffEGDecayTime=255 FilterCutoffEGSustainLevel=511 Filter1FilterType=1 Filter1FilterCutoff=400 ";
+    const Case cases[] = {
+        {"Filter1FilterType=1 Filter1FilterCutoff=760 Filter1FilterCutoffEGDepth=64", {4, 6, 10}, {-12.30, -16.31, -22.29}, 0.25},
+        {"Filter1FilterType=1 Filter1FilterCutoff=760 Filter1FilterCutoffEGDepth=80", {4, 6, 10}, {-12.27, -16.25, -22.08}, 0.25},
+        {"Filter1FilterType=1 Filter1FilterCutoff=760 Filter1FilterCutoffEGDepth=128", {4, 6, 10}, {-12.20, -16.09, -21.61}, 0.25},
+        {"Filter2FilterType=1 Filter2FilterCutoff=760 Filter2FilterCutoffEGDepth=64", {4, 6, 10}, {-12.30, -16.31, -22.29}, 0.25},
+        {"Filter1FilterType=1 Filter1FilterCutoff=760 Filter1FilterCutoffEGDepth=96 PartAssignableKnob1Value=1023 Box1ControllerSetSwitch=1 Box1ControllerSetSource=8 Box1ControllerSetPolarity=0 "
+         "Box1ControllerSetDestination=143 Box1ControllerSetRatio=96", {4, 6, 10}, {-12.30, -16.31, -22.29}, 0.25},
+        {"PartFEGDepth=32", {2, 2, 2}, {-29.86, -29.86, -29.86}, 0.35},
+        {"PartFEGDepth=64", {2, 4, 8}, {-17.21, -45.31, -74.95}, 0.35},
+        {"PartFEGDepth=110", {4, 12, 24}, {-11.92, -21.71, -28.51}, 0.35},
+        {"PartFEGDepth=126", {4, 12, 24}, {-11.89, -21.42, -27.47}, 0.35},
+    };
+    for (const Case& c : cases) {
+        const std::string x = std::string("OSCReset=1 Osc1OscillatorWave=0 Osc1OscillatorOutLevel=511 ") + (std::strncmp(c.extra, "Part", 4) ? low : full) + c.extra;
+        double h[24]; harmonics(x.c_str(), 36, h, 24);
+        for (int k = 0; k < 3; ++k) {
+            const double got = h[c.h[k] - 1] - h[0];
+            if (!(std::fabs(got - c.ref[k]) < c.tolerance)) { std::printf("EG depth, %s: harmonic %d at %+.2f dB (reference %+.2f)\n", c.extra, c.h[k], got, c.ref[k]); ++failures; }
+        }
+        Patch p; Gap g[64]; char err[200];
+        CHECK(readPatch(("vcore-patch/1 " + x).c_str(), p, err, sizeof err) && notCovered(p, g, 64) == 0);
+    }
+}
+
+// HPF18 and HPF6 under cutoff 340 and over 960: a saw's harmonic 32 re the filter at thru, against the reference (va-anx-gaps-2026-12-24 H).
+static void testHighPassEnds() {
+    struct Case { int type, cutoff, key; double ref; };
+    const Case cases[] = {{6, 0, 24, -0.54}, {6, 100, 24, -1.01}, {6, 200, 24, -1.62}, {6, 300, 24, -2.36}, {6, 1000, 60, -15.2}, {6, 1023, 60, -17.7},
+                          {8, 0, 24, -0.21}, {8, 100, 24, -0.39}, {8, 200, 24, -0.62}, {8, 300, 24, -0.90}, {8, 1000, 60, -4.5}, {8, 1023, 60, -5.2}};
+    const std::string saw = "OSCReset=1 Osc1OscillatorWave=0 Osc1OscillatorOutLevel=511 ";
+    for (const Case& c : cases) for (int f = 1; f <= 2; ++f) {
+        const std::string n = "Filter" + std::to_string(f) + "Filter", x = saw + n + "Type=" + std::to_string(c.type) + " " + n + "Cutoff=" + std::to_string(c.cutoff);
+        double thru[32], h[32]; harmonics(saw.c_str(), c.key, thru, 32); harmonics(x.c_str(), c.key, h, 32);
+        const double got = h[31] - thru[31];
+        if (!(std::fabs(got - c.ref) < 0.08)) { std::printf("filter %d type %d at %d: %+.2f dB (reference %+.2f)\n", f, c.type, c.cutoff, got, c.ref); ++failures; }
+        Patch p; Gap g[64]; char err[200];
+        CHECK(readPatch(("vcore-patch/1 " + x).c_str(), p, err, sizeof err) && notCovered(p, g, 64) == 0);
+    }
+}
+
+// The part LFO on the wave folder's texture (86): depth 32 as a square plays the textures 64 steps either side of the patch's
+// (the reference's second harmonic swings 8.9 dB; va-anx-gaps-2026-12-24 P).
+static void testPartLfoTexture() {
+    const std::string x = "OSCReset=1 Osc1OscillatorWave=0 Filter1FilterType=1 Filter1FilterCutoff=500 ModifierWaveFolder=64 ModifierEGDecayTime=255 ModifierEGSustainLevel=511 ";
+    const std::string lfo = "PartLfoLFOWave=6 PartLfoLFOSpeed=36 PartLfoLFOKeyOnReset=1 PartLfoLFODestination1=86 PartLfoLFODepth1=32 ";
+    const double half = 0.5 / std::exp2(-4.26258 + 0.124591 * 36);
+    std::vector<float> R, moved, still[2];
+    renderSine((x + lfo).c_str(), 48, moved, R, 88200);
+    renderSine((x + "ModifierWaveFolderTexture=192").c_str(), 48, still[0], R, 88200);
+    renderSine((x + "ModifierWaveFolderTexture=64").c_str(), 48, still[1], R, 88200);
+    double h2[2];
+    for (int k = 0; k < 2; ++k) {
+        const size_t from = size_t((k + 0.3) * half * 44100), n = 8192;
+        h2[k] = dftDb(moved, from, n, 2 * 130.8128 / 44100);
+        CHECK(std::fabs(h2[k] - dftDb(still[k], from, n, 2 * 130.8128 / 44100)) < 0.05);
+    }
+    std::printf("part LFO on the texture: second harmonic swings %.2f dB (reference 8.9)\n", std::fabs(h2[0] - h2[1]));
+    CHECK(std::fabs(std::fabs(h2[0] - h2[1]) - 8.9) < 0.4);
+    Patch p; Gap g[64]; char err[200];
+    CHECK(readPatch(("vcore-patch/1 " + x + lfo).c_str(), p, err, sizeof err) && notCovered(p, g, 64) == 0);
+}
+
 int main() {
-    testText(); testCoverage(); testCutoffAgainstReference(); testFilterTypes(); testCalibration(); testOscLevel(); testAlias(); testReleaseThreshold(); testQuietEnd(); testLongSegment(); testBoxLaw(); testPitchDepthKnots(); testCurves();testFegDepthZero(); testTimeLaws(); testDrift(); testVoiceLifetime(); testPitchLfo(); testBoxDestinations(); testAgeing(); testPressureSource(); testWaveBox(); testWaves(); testSaturators(); testVelocitySensitivity(); testPanBox(); testPanModulation(); testKeyFollow(); testOutLevel(); testPortamento(); testPortamentoBox(); testMonoAndSingle(); testUnison(); testUnisonNotes(); testStatistics(); testSync(); testFm(); testNoise(); testRing(); testWaveShaper(); testOscEg(); testBoxSatAndPwLfo(); testFilterLfoWaves(); testKeyControllerSets(); testOscLevelVelocitySensitivity(); testOscReset(); testHpfResonance(); testAmpLfoWavesAndFilterLfoEnv(); testBatch3(); testBatch4(); testBatch5();
+    testText(); testCoverage(); testCutoffAgainstReference(); testFilterTypes(); testCalibration(); testOscLevel(); testAlias(); testReleaseThreshold(); testQuietEnd(); testLongSegment(); testBoxLaw(); testPitchDepthKnots(); testCurves();testFegDepthZero(); testTimeLaws(); testDrift(); testVoiceLifetime(); testPitchLfo(); testBoxDestinations(); testAgeing(); testPressureSource(); testWaveBox(); testWaves(); testSaturators(); testVelocitySensitivity(); testPanBox(); testPanModulation(); testKeyFollow(); testOutLevel(); testPortamento(); testPortamentoBox(); testMonoAndSingle(); testUnison(); testUnisonNotes(); testStatistics(); testSync(); testFm(); testNoise(); testRing(); testWaveShaper(); testOscEg(); testBoxSatAndPwLfo(); testFilterLfoWaves(); testKeyControllerSets(); testOscLevelVelocitySensitivity(); testOscReset(); testHpfResonance(); testAmpLfoWavesAndFilterLfoEnv(); testBatch3(); testBatch4(); testBatch5(); testDepthBoxes(); testRoutedRelease(); testPartLfoRandomSpeed(); testPartLfoTexture(); testFegDepthUnder96(); testHighPassEnds(); testAudioRateLfo(); testInvertAndOutSelect(); testPitchEgBoxes();
     std::printf("%s: %d failure(s)\n", failures ? "FAILED" : "ok", failures);
     return failures ? 1 : 0;
 }

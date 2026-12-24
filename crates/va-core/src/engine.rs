@@ -4,8 +4,8 @@
 use crate::compile::{box_raw, compile};
 use crate::kernel::*;
 use crate::laws::{
-    curve_knot, offset_dest, part_cutoff_offset, part_eg_offset, part_feg_offset, part_res_offset, part_sustain,
-    release_age_rates, DEST_DEFS, FEG_SEMIS_PER_STEP, SAT_DRIVES,
+    curve_knot, dest_of_raw, fold_ctl, fold_texture, offset_dest, part_cutoff_offset, part_eg_offset, part_feg_offset,
+    part_res_offset, part_sustain, raw_span, release_age_rates, DEST_DEFS, FEG_SEMIS_PER_STEP, SAT_DRIVES,
 };
 use crate::params::id;
 use crate::patch::{Patch, Wave};
@@ -129,6 +129,10 @@ struct Part {
     age_idx: u8,
     lfo_phase: f64,
     lfo_time: f32,
+    /// The part LFO's cycle now: its random speed's draw (-1..1).
+    lfo_draw: f32,
+    /// The frames of its control steps now: [`SUB`], fewer while one of its LFOs runs at audio rate (`step_frames`).
+    sub: u8,
 }
 
 /// The engine. Zeroed memory is a valid (not yet reset) engine: see [`Core::new_in`].
@@ -351,6 +355,7 @@ impl Core {
         if lfo.slots != 0 && (lfo.reset == 1 || (lfo.reset == 2 && !key_held)) {
             p.lfo_phase = f64::from(lfo.phase0);
             p.lfo_time = 0.0;
+            p.draw_lfo_speed();
         }
         let from = p.pitch_now(slots);
         let note = Note {
@@ -551,11 +556,7 @@ impl Core {
         let (Some(p), Some(def)) = (self.parts.get_mut(sound), DEST_DEFS.get(dest)) else {
             return;
         };
-        let v = match dest {
-            FEG_DEPTH | FEG_DEPTH2 => value - 256,
-            _ => value,
-        };
-        p.dest[dest] = v.clamp(i32::from(def.lo), i32::from(def.hi)) as i16;
+        p.dest[dest] = dest_of_raw(dest, value).clamp(i32::from(def.lo), i32::from(def.hi)) as i16;
         if let Some(k) = dest::OFFSET.iter().position(|&d| d == dest) {
             p.base[k] = p.dest[dest];
             p.offset_destinations();
@@ -586,11 +587,11 @@ impl Core {
     }
     /// Adds `steps` raw steps to a destination, summed with its boxes' outputs before their stop; kept across installs.
     pub fn modulate_destination(&mut self, sound: usize, dest: usize, steps: f32) {
-        let (Some(p), Some(def)) = (self.parts.get_mut(sound), DEST_DEFS.get(dest)) else {
+        let Some(p) = self.parts.get_mut(sound).filter(|_| dest < DESTS) else {
             return;
         };
         if !steps.is_nan() {
-            p.modulation[dest] = (steps * 8192.0 / f32::from(def.span)).clamp(-16384.0, 16384.0);
+            p.modulation[dest] = (steps * 8192.0 / raw_span(dest)).clamp(-16384.0, 16384.0);
             p.live = true;
             p.requiet = true;
         }
@@ -736,22 +737,29 @@ impl Core {
         }
         let mut at = 0;
         while any && at < frames {
-            let n = (frames - at).min(SUB);
+            let window = (frames - at).min(SUB);
             for (i, p) in self.parts.iter_mut().enumerate().filter(busy) {
-                let mut acc = [[splat(0.0); SUB]; 2];
-                p.step(n, i, self.sr, &self.src, &mut acc);
-                let mut sum = [[0f32; SUB]; 2];
-                for (sum, acc) in sum.iter_mut().zip(&acc) {
-                    for (sum, &x) in sum.iter_mut().zip(&acc[..n]) {
-                        *sum = hsum(x);
+                // (a sound with an audio-rate LFO takes the window in shorter steps)
+                let mut done = 0;
+                while done < window {
+                    let n = (window - done).min(usize::from(p.sub));
+                    let mut acc = [[splat(0.0); SUB]; 2];
+                    p.step(n, i, self.sr, &self.src, &mut acc);
+                    let mut sum = [[0f32; SUB]; 2];
+                    for (sum, acc) in sum.iter_mut().zip(&acc) {
+                        // (all of them, whatever `n`: a fixed count is cheaper)
+                        for (sum, &x) in sum.iter_mut().zip(acc) {
+                            *sum = hsum(x);
+                        }
                     }
-                }
-                out(i, at, &sum[0][..n], &sum[1][..n]);
-                if p.ending && p.reap(&mut self.slots) {
-                    self.changes = self.changes.wrapping_add(1);
+                    out(i, at + done, &sum[0][..n], &sum[1][..n]);
+                    if p.ending && p.reap(&mut self.slots) {
+                        self.changes = self.changes.wrapping_add(1);
+                    }
+                    done += n;
                 }
             }
-            at += n;
+            at += window;
         }
         drop(ftz);
         for (_, p) in self.parts.iter_mut().enumerate().filter(busy) {
@@ -1248,21 +1256,38 @@ impl Part {
         if core::mem::take(&mut self.requiet) {
             quiet_ends(&mut self.pool, &self.sound, &self.ctl);
         }
+        self.sub = step_frames(&self.sound, &mut self.ctl);
     }
 
     /// One control step of `n` frames, added into `out`.
+    #[inline(never)]
     #[cfg_attr(target_os = "linux", link_section = ".text.hot.va")]
     fn step(&mut self, n: usize, index: usize, sr: f64, src: &[[f32; SOURCES]; 16], out: &mut [[V; SUB]; 2]) {
         let (s, c) = (&self.sound, &mut self.ctl);
         c.set_length(s, n);
         if s.part_lfo.slots != 0 {
-            c.part_lfo(s, &mut self.lfo_phase, &mut self.lfo_time, index, sr);
+            let cycle = self.lfo_phase as i64;
+            let speed = 1.0 + s.part_lfo.random * self.lfo_draw;
+            c.part_lfo(s, &mut self.lfo_phase, &mut self.lfo_time, speed, index, sr);
+            self.sub = step_frames(s, c); // (the part LFO may move the LFOs' speeds: the next step's length)
+            if self.lfo_phase as i64 != cycle {
+                self.draw_lfo_speed();
+            }
         }
+        let (s, c) = (&self.sound, &mut self.ctl);
         let Some(kernel) = s.kernel else { return };
         if self.split {
             self.render_split(kernel, sr, &src[usize::from(self.channel)], out);
         } else {
             kernel(&mut self.pool, s, c, out);
+        }
+    }
+
+    /// The part LFO's next cycle's speed, if it is random (nothing is drawn otherwise).
+    #[inline(never)]
+    fn draw_lfo_speed(&mut self) {
+        if self.sound.part_lfo.random != 0.0 {
+            self.lfo_draw = unit_rand(&mut self.rng);
         }
     }
 
@@ -1292,6 +1317,33 @@ impl Part {
     }
 }
 
+/// An LFO's speed in cycles a frame.
+fn lfo_rate(raw: i32, sr: f64) -> f32 {
+    let hz = law_tables().lfo_hz[raw.clamp(0, 415) as usize];
+    (hz * (1.0 / sr) as f32).min(LFO_MAX_RATE)
+}
+
+/// The frames of a control step: [`SUB`], or as few as keep the sound's fastest running LFO within 1/[`LFO_STEPS`] cycle a step.
+/// The LFOs are computed at the control steps with linear ramps between, so an audio-rate LFO (the reference's speeds above 320:
+/// up to 1357 Hz) needs steps of a few frames, and the smoother on their output (`Ctl::lfo_smooth`); every other sound keeps its 16.
+#[inline(never)]
+fn step_frames(s: &Sound, c: &mut Ctl) -> u8 {
+    let mut rate = if s.plan.mod_lfo { c.mod_lfo_rate } else { 0.0 };
+    for k in 0..3 {
+        if s.plan.lfo[k] {
+            rate = rate.max(c.lfo_rate[k]);
+        }
+        if s.plan.osc_lfo[k] {
+            rate = rate.max(c.lfo_rate[3 + k]);
+        }
+    }
+    c.lfo_smooth = rate > 1.0 / (LFO_STEPS * SUB as f32);
+    if !c.lfo_smooth {
+        return SUB as u8;
+    }
+    ((1.0 / LFO_STEPS / rate) as u8).max(1)
+}
+
 /// An EG time's raw value with the part's offset, as an index of the tables.
 fn eg_index(raw: i16, offset: i16) -> usize {
     (i32::from(raw) + i32::from(offset)).clamp(0, 255) as usize
@@ -1313,6 +1365,7 @@ impl Ctl {
         *self = Ctl {
             amp_lg: [s.amp.la, s.amp.ld, s.amp.lr, s.amp.lr_low],
             feg_lg: [s.feg.la, s.feg.ld, s.feg.lr, s.feg.lr_low],
+            peg_lg: [s.peg.la, s.peg.ld, s.peg.lr, s.peg.lr_low],
             amp_age: s.amp_age.then_some(s.amp_rel_age),
             feg_age: s.feg_age.then_some(s.feg_rel_age),
             cut: s.flt.map(|f| f.cut),
@@ -1345,6 +1398,10 @@ impl Ctl {
                 s.osc_lfo[2].rate,
             ],
             lfo_amp: s.lfo_amp,
+            mod_lfo_rate: s.folder.lfo.rate,
+            plfo_rate: s.part_lfo.rate,
+            plfo_depth: core::array::from_fn(|k| raw(PLFO_DEPTH1 + k) as u8),
+            lfo_lg: (-core::f64::consts::TAU * LFO_SMOOTH_HZ / sr * core::f64::consts::LOG2_E) as f32,
             uni_det: s.uni_mul.map(|m| m * f32::from(raw(UNI_DET))),
             uni_level: s.uni_gain[uni],
             bal: [1.0; 2],
@@ -1357,13 +1414,25 @@ impl Ctl {
         self.raw_lfo_speed[0] = raw(LFO_SPEED);
         self.raw_lfo_speed[1..].copy_from_slice(&s.lfo_speed);
         self.set_sync(s, &s.stored);
-        self.shaper = core::array::from_fn(|o| f32::from(raw(SHAPER1 + o)));
+        self.set_shapes(&s.stored);
+        if s.plan.folder {
+            self.fold = fold_ctl(s.folder.kind, &s.stored);
+        }
         for o in 0..2 {
             self.fm[o] = t.fm_idx[raw(FM1 + o) as usize];
             self.ring[o] = t.ring_mix[raw(RING1 + o) as usize];
         }
         if s.plan.noise {
             self.set_noise(s, raw(NOISE), raw(NOISE_TONE), sr);
+        }
+    }
+    /// The wave shapers, and what the oscillators' EGs and LFOs add to them and to the pulse widths.
+    fn set_shapes(&mut self, raw: &[i16; DESTS]) {
+        for o in 0..3 {
+            self.shaper[o] = f32::from(raw[SHAPER1 + o]);
+            self.pw_eg[o] = f32::from(raw[PW_EG1 + o]);
+            self.shaper_eg[o] = f32::from(raw[SHAPER_EG1 + o]);
+            self.shaper_lfo[o] = f32::from(raw[SHAPER_LFO1 + o] - 128);
         }
     }
     fn set_sync(&mut self, s: &Sound, raw: &[i16; DESTS]) {
@@ -1387,6 +1456,7 @@ impl Ctl {
     fn set_raw_times(&mut self, s: &Sound, raw: &[i16; DESTS]) {
         self.raw_amp = core::array::from_fn(|k| eg_index(raw[AMP_TIMES[k]], s.part_eg_off[k]) as u8);
         self.raw_feg = core::array::from_fn(|k| eg_index(raw[FEG_TIMES[k]], s.part_eg_off[3 + k]) as u8);
+        self.raw_peg = [raw[PEG_ATTACK] as u8, s.raw_peg_d, raw[PEG_RELEASE] as u8];
     }
     /// The raw values the part LFO moves.
     fn set_raw_values(&mut self, raw: &[i16; DESTS]) {
@@ -1396,6 +1466,7 @@ impl Ctl {
         self.raw_ring = [raw[RING1], raw[RING2]];
         self.raw_noise = raw[NOISE];
         self.raw_noise_tone = raw[NOISE_TONE];
+        self.raw_texture = raw[FOLD_TEXTURE];
     }
     fn set_pan(&mut self, steps: i32) {
         let far = law_tables().pan_far[steps.unsigned_abs() as usize];
@@ -1407,8 +1478,7 @@ impl Ctl {
         };
     }
     fn set_lfo_speed(&mut self, k: usize, raw: i32, sr: f64) {
-        let hz = law_tables().lfo_hz[raw.clamp(0, 415) as usize];
-        self.lfo_rate[k] = (hz * (1.0 / sr) as f32).min(LFO_MAX_RATE);
+        self.lfo_rate[k] = lfo_rate(raw, sr);
     }
 
     /// The constants at the destinations' raw values `raw` (tables: no libm).
@@ -1431,7 +1501,10 @@ impl Ctl {
                 let (tab, stride) = wave_table(wave.into(), wave != 2 || s.plan.osc[o] != Wave::Pulse);
                 (self.tab[o], self.stride[o]) = (Table(tab), stride);
             }
-            self.shaper[o] = f32::from(raw[SHAPER1 + o]);
+        }
+        self.set_shapes(raw);
+        if s.plan.folder {
+            self.fold = fold_ctl(s.folder.kind, raw);
         }
         for f in 0..2 {
             self.cut[f] = t.cut_semi[raw[dest::CUTOFFS[f]] as usize];
@@ -1471,6 +1544,13 @@ impl Ctl {
         }
         if s.part_lfo.slots != 0 {
             self.set_raw_values(raw);
+            self.plfo_depth = core::array::from_fn(|k| raw[PLFO_DEPTH1 + k] as u8);
+            if moved(PLFO_SPEED) {
+                self.plfo_rate = t.part_lfo_hz[raw[PLFO_SPEED] as usize] * (1.0 / sr) as f32;
+            }
+        }
+        if s.plan.mod_lfo && moved(MOD_LFO_SPEED) {
+            self.mod_lfo_rate = lfo_rate(raw[MOD_LFO_SPEED].into(), sr);
         }
         if s.plan.noise && (moved(NOISE) || moved(NOISE_TONE)) {
             self.set_noise(s, raw[NOISE], raw[NOISE_TONE], sr);
@@ -1546,6 +1626,14 @@ impl Ctl {
             feg,
             &s.feg,
         );
+        // the pitch EG: the filter EG's laws, no part offsets and no ageing
+        if moved(PEG_ATTACK) {
+            self.peg_lg[0] = k * t.inv_tau_attack[raw[PEG_ATTACK] as usize];
+        }
+        if moved(PEG_RELEASE) {
+            self.peg_lg[2] = k * t.inv_tau_feg_release[raw[PEG_RELEASE] as usize];
+            self.peg_lg[3] = self.peg_lg[2] * (s.peg.lr_low / s.peg.lr);
+        }
     }
 
     /// The envelopes' coefficients over a step of `n` frames; computed again only when the length changes.
@@ -1556,6 +1644,7 @@ impl Ctl {
         let frames = n as f32;
         self.n = n;
         self.rn = 1.0 / frames;
+        self.lfo_keep = step_coef(self.lfo_lg * frames);
         let step = |lg: [f32; 4]| {
             let [attack, decay, release, release_low] = lg.map(|x| step_coef(x * frames));
             EnvStep {
@@ -1587,7 +1676,7 @@ impl Ctl {
             }
         }
         if s.plan.pitch_eg {
-            self.peg = of(&s.peg);
+            self.peg = step(self.peg_lg);
         }
         if s.plan.mod_eg {
             self.mod_eg = of(&s.folder.eg);
@@ -1596,15 +1685,16 @@ impl Ctl {
 
     /// The part LFO's destinations at its value now; then the LFO moves on by the step.
     #[inline(never)]
-    fn part_lfo(&mut self, s: &Sound, phase: &mut f64, time: &mut f32, index: usize, sr: f64) {
+    fn part_lfo(&mut self, s: &Sound, phase: &mut f64, time: &mut f32, speed: f32, index: usize, sr: f64) {
         let t = law_tables();
         let seed = (index as u32).wrapping_mul(2654435761).wrapping_add(1);
         let w = part_lfo_value(&s.part_lfo, *phase, *time, seed);
-        *phase += f64::from(s.part_lfo.rate) * self.n as f64;
+        *phase += f64::from(self.plfo_rate * speed) * self.n as f64;
         *time += self.n as f32 * (1.0 / sr) as f32;
         let at = |raw: i16, steps: f32, top: i32| (i32::from(raw) + steps as i32).clamp(0, top) as usize;
         for slot in &s.part_lfo.slot[..usize::from(s.part_lfo.slots)] {
-            let d = f32::from(slot.depth) * w;
+            let depth = self.plfo_depth[usize::from(slot.from)];
+            let d = f32::from(depth) * w;
             let oscs = slot.osc_ratio.into_iter().enumerate().filter(|&(_, r)| r > 0.0);
             let filters = slot
                 .flt_ratio
@@ -1613,7 +1703,7 @@ impl Ctl {
                 .filter(|&(f, r)| s.flt[f].kind != 0 && r > 0.0);
             match slot.dest {
                 79 => {
-                    let steps = part_lfo_pan_steps(slot.depth) * w + if w >= 0.0 { 0.5 } else { -0.5 };
+                    let steps = part_lfo_pan_steps(depth) * w + if w >= 0.0 { 0.5 } else { -0.5 };
                     self.set_pan((steps as i32).clamp(-64, 64));
                 }
                 80 => {
@@ -1633,6 +1723,9 @@ impl Ctl {
                 }),
                 84 => self.set_noise_tone(at(self.raw_noise_tone, d, 127), sr),
                 85 => self.noise_amp = t.noise_level[at(self.raw_noise, d * 4.0, 511)] * s.noise_gain,
+                86 if s.plan.folder => {
+                    self.fold.tex = fold_texture(at(self.raw_texture, d * 2.0, 255));
+                }
                 87 => filters.for_each(|(f, r)| {
                     self.cut[f] = t.cut_semi[at(self.raw_cut[f], d * 8.0 * r, 1023)];
                 }),

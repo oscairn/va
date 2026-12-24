@@ -2,7 +2,7 @@
 //! The voices of one sound rendered for one control step of at most [`SUB`] frames: the control values once,
 //! with linear ramps between, then each stage's loop over a lane of `W` voices. One kernel per plan
 //! ([`kernel_for`]): a stage a plan lacks is not in its loops. No allocation, no locks, no libm.
-use crate::laws::{folder_coef, SAT_DRIVES};
+use crate::laws::{folder_coef, FoldCtl, SAT_DRIVES};
 use crate::patch::Wave;
 use crate::simd::*;
 use crate::sound::{field::*, *};
@@ -47,6 +47,7 @@ pub(crate) struct Ctl {
     /// The amplitude and filter envelopes' log2 coefficients a frame (attack, decay, release, low release).
     pub amp_lg: [f32; 4],
     pub feg_lg: [f32; 4],
+    pub peg_lg: [f32; 4],
     /// Each filter's cutoff, EG move at level 1 (semitones) and resonance.
     pub cut: [f32; 2],
     pub feg_semis: [f32; 2],
@@ -71,8 +72,21 @@ pub(crate) struct Ctl {
     pub time_vel: u8,
     pub raw_amp: [u8; 3],
     pub raw_feg: [u8; 3],
+    pub raw_peg: [u8; 3],
     /// The pitch, filter, amplitude and oscillators 1-3's LFO speeds (cycles a frame).
     pub lfo_rate: [f32; 6],
+    /// The modifier LFO's speed (cycles a frame), and the wave folder's constants.
+    pub mod_lfo_rate: f32,
+    pub fold: FoldCtl,
+    /// The part LFO's speed (cycles a frame) and depths.
+    pub plfo_rate: f32,
+    pub plfo_depth: [u8; 3],
+    /// The LFOs' smoother: its log2 coefficient a frame, and the fraction of the old value a step keeps (`set_length`).
+    pub lfo_lg: f32,
+    pub lfo_keep: f32,
+    /// Whether it runs: only at the short steps of an audio-rate LFO. The reference smooths every LFO (a slow square's edge takes 365 us
+    /// from 10 to 90 %), but the ramp over a 16-frame step (290 us) already stands for that; both together would take 555.
+    pub lfo_smooth: bool,
     pub lfo_amp: f32,
     /// The pan box: its raw steps (-64..64) and balance (1 at the center).
     pub pan_box: i32,
@@ -91,6 +105,10 @@ pub(crate) struct Ctl {
     pub sync_eg: [f32; 3],
     pub sync_lfo: [f32; 3],
     pub shaper: [f32; 3],
+    /// What each oscillator's EG adds to its pulse width and its wave shaper at EG 1, and its LFO to the wave shaper at LFO 1.
+    pub pw_eg: [f32; 3],
+    pub shaper_eg: [f32; 3],
+    pub shaper_lfo: [f32; 3],
     /// Oscillators 1-2's phase modulation (cycles a unit of oscillator 3's table value) and ring level (0-1), and raw.
     pub fm: [f32; 2],
     pub ring: [f32; 2],
@@ -113,6 +131,7 @@ pub(crate) struct Ctl {
     pub raw_ring: [i16; 2],
     pub raw_noise: i16,
     pub raw_noise_tone: i16,
+    pub raw_texture: i16,
     pub raw_lfo_speed: [i16; 6],
     /// Semitones per channel.
     pub bend: [f32; 16],
@@ -236,7 +255,7 @@ fn env_step_time_vel(l: &mut Lane, s: &Sound, c: &Ctl, which: Eg) {
             (&t.inv_tau_amp_decay, &t.inv_tau_amp_release),
         ),
         Eg::Filter => (&s.feg, FENV, VFEGT, c.raw_feg, feg),
-        Eg::Pitch => (&s.peg, PENV, VPEGT, [s.raw_peg_a, s.raw_peg_d, s.raw_peg_r], feg),
+        Eg::Pitch => (&s.peg, PENV, VPEGT, c.raw_peg, feg),
     };
     let k = -s.inv_sr_ln2 * c.n as f32;
     let low_ratio = e.lr_low / e.lr;
@@ -282,7 +301,7 @@ struct Osc<const O: u8> {
 impl<const O: u8> Osc<O> {
     #[inline(always)]
     fn load(l: &Lane, c: &Ctl, s: &Sound, n: usize) -> Self {
-        let a = splat(c.osc[n]);
+        let a = splat(c.osc[n] * s.osc_sign[n]);
         Osc {
             n,
             t: load_levels(l, c, n),
@@ -499,7 +518,7 @@ fn noise_run(l: &mut Lane, c: &Ctl, buf: &mut [V]) {
 /// The modifier's wave folder (verified 2026-12-17: 0.025-0.48 dB RMS across types 0-1 and texture, pre-filter after the
 /// oscillators' high-pass).
 #[inline(never)]
-fn wave_folder_run(l: &mut Lane, s: &Sound, buf: &mut [V]) {
+fn wave_folder_run(l: &mut Lane, s: &Sound, c: &Ctl, buf: &mut [V]) {
     const IN_SCALE: f32 = -0.0625 / SINE_PEAK;
     const OUT_SCALE: f32 = -16.0 * SINE_PEAK;
     const PRE_GAIN: f32 = 1.259_948_7;
@@ -515,7 +534,8 @@ fn wave_folder_run(l: &mut Lane, s: &Sound, buf: &mut [V]) {
         q: f32,
         s: f32,
     }
-    let fl = &s.folder;
+    let (fl, fold) = (&s.folder, &c.fold);
+    let [tex_a, tex_b, tex_c, tex_d] = fold.tex;
     let (ty_a, ty_b) = if fl.kind != 0 {
         (0.905_365, 0.90625)
     } else {
@@ -525,11 +545,11 @@ fn wave_folder_run(l: &mut Lane, s: &Sound, buf: &mut [V]) {
     let half = |x: f32| x.clamp(-1.0, 0.0);
     let mut voices: [Voice; W] = core::array::from_fn(|i| {
         let vel = if fl.has_vel { l.at(VFOLD, i) as i32 } else { 0 };
-        let d = (i32::from(fl.depth) + vel).clamp(0, 255);
+        let d = (fold.depth + vel).clamp(0, 255);
         let fc = folder_coef(fl.kind, d);
         let eg = if s.plan.mod_eg { l.at(MVO, i) } else { 0.0 };
         let lfo = if s.plan.mod_lfo { l.at(MLV, i) } else { 0.0 };
-        let depth = half((half(fc.dpt + fl.eg_dpt * eg) + fl.lfo_dpt * lfo) * 2.0);
+        let depth = half((half(fc.dpt + fold.eg_dpt * eg) + fold.lfo_dpt * lfo) * 2.0);
         let mix = if d == 255 {
             -0.5
         } else {
@@ -542,7 +562,7 @@ fn wave_folder_run(l: &mut Lane, s: &Sound, buf: &mut [V]) {
             mix: fc.mix,
             slope: fc.slope,
             gain: fc.gain,
-            wet: half((half(mix + fl.eg_mix * eg) + fl.lfo_mix * lfo) * 4.0),
+            wet: half((half(mix + fold.eg_mix * eg) + fold.lfo_mix * lfo) * 4.0),
             q: q as f32,
             s: (q >> 9) as f32 * (1.0 / 128.0),
         }
@@ -554,11 +574,11 @@ fn wave_folder_run(l: &mut Lane, s: &Sound, buf: &mut [V]) {
                 continue;
             }
             let x = *out * IN_SCALE;
-            v.s0 = unit(v.s0 + fl.tex_a * (v.s0 - x));
+            v.s0 = unit(v.s0 + tex_a * (v.s0 - x));
             let hp = unit(x - v.s0);
-            v.s1 = unit(v.s1 + fl.tex_b * (v.s1 - hp));
-            let t = unit(fl.tex_c * v.s1);
-            let u = unit((x + fl.tex_d * (x - t)) * PRE_GAIN);
+            v.s1 = unit(v.s1 + tex_b * (v.s1 - hp));
+            let t = unit(tex_c * v.s1);
+            let u = unit((x + tex_d * (x - t)) * PRE_GAIN);
             let au = u.abs();
             let v15 = ((au * au - au) * -65536.0) as i32 as f32 * (1.0 / 32768.0);
             let wi = ((v15 * v.q) as i32 as u32) << 10 & 0x00ff_ff00;
@@ -593,11 +613,15 @@ fn high_pass(l: &mut Lane, k: V, buf: &mut [V]) {
 }
 
 /// The sync kernels' sources: oscillator 3 first when it modulates (its table values in m, at any out level), then 1-2 reading it;
-/// the noise; the sound's high-pass; the wave folder.
+/// the noise; the sound's high-pass; the wave folder. `amp`: the oscillators routed to the amplifier (left untouched when none is).
 #[inline(never)]
-fn oscillators_x(l: &mut Lane, s: &Sound, c: &Ctl, buf: &mut [V]) {
+fn oscillators_x(l: &mut Lane, s: &Sound, c: &Ctl, buf: &mut [V], amp: &mut [V]) {
     let n = buf.len();
     buf.fill(splat(0.0));
+    let routed = s.osc_amp.contains(&true);
+    if routed {
+        amp.fill(splat(0.0));
+    }
     let level = |l: &Lane, o: usize| {
         let a = splat(c.osc[o]);
         if s.has_osc_vel {
@@ -608,10 +632,11 @@ fn oscillators_x(l: &mut Lane, s: &Sound, c: &Ctl, buf: &mut [V]) {
     };
     let mut m = [splat(0.0); SUB];
     if s.plan.mod3 {
-        osc_stage(l, 2, s, c, splat(1.0), &mut m[..n], None);
+        osc_stage(l, 2, s, c, splat(s.osc_sign[2]), &mut m[..n], None); // (inverted, it modulates inverted)
         if s.plan.sounds(2) {
             let a = level(l, 2);
-            for (y, &m) in buf.iter_mut().zip(&m) {
+            let to = if s.osc_amp[2] { &mut *amp } else { &mut *buf };
+            for (y, &m) in to.iter_mut().zip(&m) {
                 *y = fma(a, m, *y);
             }
         }
@@ -627,7 +652,7 @@ fn oscillators_x(l: &mut Lane, s: &Sound, c: &Ctl, buf: &mut [V]) {
         if !s.plan.sounds(o) {
             continue;
         }
-        let a = level(l, o);
+        let a = level(l, o) * splat(s.osc_sign[o]);
         let modulation = (o < 2 && (s.plan.fm[o] || s.plan.ring[o])).then(|| Modulation {
             m: &m,
             fm: depth(l, s.plan.fm[o], s.has_fm_vel, c.fm[o], c.fm_raw[o], VFM1 + o, &t.fm_idx),
@@ -641,14 +666,15 @@ fn oscillators_x(l: &mut Lane, s: &Sound, c: &Ctl, buf: &mut [V]) {
                 &t.ring_mix,
             ),
         });
-        osc_stage(l, o, s, c, a, buf, modulation.as_ref());
+        let to = if s.osc_amp[o] { &mut *amp } else { &mut *buf };
+        osc_stage(l, o, s, c, a, to, modulation.as_ref());
     }
     if s.plan.noise && !s.noise_sel {
         noise_run(l, c, buf);
     }
     high_pass(l, splat(s.hp_k), buf);
     if s.plan.folder {
-        wave_folder_run(l, s, buf);
+        wave_folder_run(l, s, c, buf);
     }
 }
 
@@ -791,6 +817,70 @@ fn lfo_step(l: &mut Lane, o: &Lfo, rate: f32, n: usize, phase: usize, random: us
         }
     }
     lfo_eval_simd(o.wave, ph, l.get(random), t, o.delay, o.fade_rate)
+}
+
+/// The LFOs of a step shortened for an audio-rate one (`Ctl::lfo_smooth`): the pitch, filter, amplitude and oscillators 1-3's values as
+/// `control_step` has them, through a one-pole smoother (the reference's, about 1 kHz). A step's output is that of its end value held all
+/// along, less what a jump within it (saw and square at half a cycle, square and random at the wrap; at most one, a step being at most
+/// 1/16 cycle) had not yet reached. Out of line: the kernels' code stays as small as without it.
+#[cold]
+#[inline(never)]
+fn lfos_smoothed(l: &mut Lane, s: &Sound, c: &Ctl, t: V, fresh: M) -> [V; 6] {
+    let (zero, one, half) = (splat(0.0), splat(1.0), splat(0.5));
+    let (keep, lg) = (splat(c.lfo_keep), splat(c.lfo_lg));
+    let lfos = [
+        &s.lfo[0],
+        &s.lfo[1],
+        &s.lfo[2],
+        &s.osc_lfo[0],
+        &s.osc_lfo[1],
+        &s.osc_lfo[2],
+    ];
+    const PHASE: [usize; 6] = [LP0, LP1, LP2, LO1, LO1 + 1, LO1 + 2];
+    const RANDOM: [usize; 6] = [LR0, LR1, LR2, LOR1, LOR1 + 1, LOR1 + 2];
+    const SMOOTH: [usize; 6] = [LS0, LS1, LS2, LSO1, LSO1 + 1, LSO1 + 2];
+    core::array::from_fn(|k| {
+        if !(if k < 3 { s.plan.lfo[k] } else { s.plan.osc_lfo[k - 3] }) {
+            return zero;
+        }
+        let (o, rate) = (lfos[k], c.lfo_rate[k]);
+        let (old, held) = (l.get(PHASE[k]), l.get(RANDOM[k]));
+        let (v, m) = lfo_step(l, o, rate, c.n, PHASE[k], RANDOM[k], t);
+        let (end, ph) = (old + splat(c.n as f32 * rate), l.get(PHASE[k]));
+        let wrapped = ge(end, one);
+        let crossed = ge(and0(lt(old, half), and0(ge(end, half), one)), half);
+        let (jump, since) = match o.wave {
+            0 => (and0(crossed, splat(-2.0)), ph - half),
+            1 => (
+                sel(crossed, splat(-2.0), and0(wrapped, splat(2.0))),
+                sel(crossed, ph - half, ph),
+            ),
+            4 => (and0(wrapped, l.get(RANDOM[k]) - held), ph),
+            _ => (zero, zero),
+        };
+        let (x, jump) = if k == 2 {
+            (lfo_amp_db(s, c, v, m), jump * lfo_amp_sign(s, c) * m)
+        } else {
+            (v * m, jump * m)
+        };
+        let mut y = fma(keep, l.get(SMOOTH[k]) - x, x);
+        if (0..W).any(|i| Lanes::of(jump).0[i] != 0.0) {
+            y = fma(jump, keep - exp2v(lg * since * splat(1.0 / rate.max(1e-30))), y);
+        }
+        let y = sel(fresh, x, y);
+        l.set(SMOOTH[k], y);
+        y
+    })
+}
+/// The amplitude LFO's depth, negative for the saw (it falls: 1 - 2 ph).
+#[inline(always)]
+fn lfo_amp_sign(s: &Sound, c: &Ctl) -> V {
+    splat(if s.lfo[2].wave == 0 { -c.lfo_amp } else { c.lfo_amp })
+}
+/// The amplitude LFO's move at value `v` and level `m`: dB = -depth (1 - value), as log2: the top is the level.
+#[inline(always)]
+fn lfo_amp_db(s: &Sound, c: &Ctl, v: V, m: V) -> V {
+    (v * lfo_amp_sign(s, c) - splat(c.lfo_amp.abs())) * m
 }
 
 /// A table of the laws at `x` within 0..=top, linear between its entries.
@@ -995,29 +1085,40 @@ fn control_step<const SYNC: bool>(l: &mut Lane, s: &Sound, c: &Ctl, [f1, f2, o3]
     if s.plan.lfo.contains(&true) || s.plan.osc_lfo.contains(&true) || (SYNC && s.plan.mod_lfo) {
         let t = l.get(LT) + frames;
         l.set(LT, t);
-        if s.plan.lfo[0] {
-            let (v, m) = lfo_step(l, &s.lfo[0], c.lfo_rate[0], c.n, LP0, LR0, t);
-            lfo_pitch = c.lfo_pitch.map(|depth| v * m * splat(depth));
-        }
-        for o in 0..3 {
-            if s.plan.osc_lfo[o] {
-                let (v, m) = lfo_step(l, &s.osc_lfo[o], c.lfo_rate[3 + o], c.n, LO1 + o, LOR1 + o, t);
-                osc_lfo[o] = v * m;
+        if c.lfo_smooth {
+            let [pitch, cut, amp, osc @ ..] = lfos_smoothed(l, s, c, t, fresh);
+            lfo_pitch = c.lfo_pitch.map(|depth| pitch * splat(depth));
+            lfo_cut = c.lfo_cut.map(|depth| cut * splat(depth));
+            (lfo_amp, osc_lfo) = (amp, osc);
+        } else {
+            // (each value kept, for the smoother to go on from if a box makes an LFO audio rate)
+            if s.plan.lfo[0] {
+                let (v, m) = lfo_step(l, &s.lfo[0], c.lfo_rate[0], c.n, LP0, LR0, t);
+                l.set(LS0, v * m);
+                lfo_pitch = c.lfo_pitch.map(|depth| v * m * splat(depth));
+            }
+            for o in 0..3 {
+                if s.plan.osc_lfo[o] {
+                    let (v, m) = lfo_step(l, &s.osc_lfo[o], c.lfo_rate[3 + o], c.n, LO1 + o, LOR1 + o, t);
+                    osc_lfo[o] = v * m;
+                    l.set(LSO1 + o, osc_lfo[o]);
+                }
+            }
+            if s.plan.lfo[1] {
+                let (v, m) = lfo_step(l, &s.lfo[1], c.lfo_rate[1], c.n, LP1, LR1, t);
+                l.set(LS1, v * m);
+                lfo_cut = c.lfo_cut.map(|depth| v * m * splat(depth));
+            }
+            // delay and fade-in reuse the pitch LFO's laws (verified 2026-12-17)
+            if s.plan.lfo[2] {
+                let (v, m) = lfo_step(l, &s.lfo[2], c.lfo_rate[2], c.n, LP2, LR2, t);
+                lfo_amp = lfo_amp_db(s, c, v, m);
+                l.set(LS2, lfo_amp);
             }
         }
         if SYNC && s.plan.mod_lfo {
-            let (v, m) = lfo_step(l, &s.folder.lfo, s.folder.lfo.rate, c.n, MLP, MLR, t);
+            let (v, m) = lfo_step(l, &s.folder.lfo, c.mod_lfo_rate, c.n, MLP, MLR, t);
             l.set(MLV, v * m);
-        }
-        if s.plan.lfo[1] {
-            let (v, m) = lfo_step(l, &s.lfo[1], c.lfo_rate[1], c.n, LP1, LR1, t);
-            lfo_cut = c.lfo_cut.map(|depth| v * m * splat(depth));
-        }
-        // amplitude: dB = -depth (1 - value): the top is the level; delay and fade-in reuse the pitch LFO's laws (verified 2026-12-17)
-        if s.plan.lfo[2] {
-            let (v, m) = lfo_step(l, &s.lfo[2], c.lfo_rate[2], c.n, LP2, LR2, t);
-            let v = if s.lfo[2].wave == 0 { zero - v } else { v }; // falling sawtooth (1 - 2 ph)
-            lfo_amp = (v * splat(c.lfo_amp) - splat(c.lfo_amp.abs())) * m;
         }
     }
     // drift: advance each oscillator's knot phase; a new uniform knot when it wraps
@@ -1060,7 +1161,7 @@ fn control_step<const SYNC: bool>(l: &mut Lane, s: &Sound, c: &Ctl, [f1, f2, o3]
             raw = fma(osc_lfo[o], splat(c.pw_depth[o]), raw);
         }
         if s.plan.osc_eg[o] {
-            raw = fma(osc_eg(l, o), splat(s.pw_eg[o]), raw);
+            raw = fma(osc_eg(l, o), splat(c.pw_eg[o]), raw);
         }
         let w = fma(raw, splat(0.98 / 256.0), splat(0.01));
         l.ramp(PW1 + 2 * o, vmax(vmin(w, splat(0.99)), splat(0.01)), fresh, rn);
@@ -1092,10 +1193,10 @@ fn control_step<const SYNC: bool>(l: &mut Lane, s: &Sound, c: &Ctl, [f1, f2, o3]
                 x = x + l.get(VSH1 + o);
             }
             if s.plan.osc_eg[o] {
-                x = fma(osc_eg(l, o), splat(s.shaper_eg[o]), x);
+                x = fma(osc_eg(l, o), splat(c.shaper_eg[o]), x);
             }
             if by_lfo {
-                x = fma(osc_lfo[o], splat(s.shaper_lfo[o]), x);
+                x = fma(osc_lfo[o], splat(c.shaper_lfo[o]), x);
             }
             let x = vmax(vmin(x, splat(255.0)), zero);
             let m = sel(ge(x, splat(254.5)), one, x * splat(1.0 / 256.0));
@@ -1163,6 +1264,13 @@ fn control_step<const SYNC: bool>(l: &mut Lane, s: &Sound, c: &Ctl, [f1, f2, o3]
         if c.sat_ca != 0.0 {
             l.set(SATC, splat(c.sat_ca) * l.get(AENV) * fg);
         }
+    }
+    if SYNC && s.osc_amp.contains(&true) {
+        // the gains below are the filtered path's: the routed oscillators' path takes them back out (fg is 0 only with a filter out
+        // level of 0, where the floor leaves the filtered path at -180 dB)
+        let fg = vmax(fg, splat(1e-9));
+        let k = splat(s.amp_route * c.level) / (lvl * fg);
+        l.ramp(AK, k, fresh, rn);
     }
     let mut g = l.get(AENV) * l.get(VOL) * l.get(VELG) * fade * lvl * splat(s.gain) * fg;
     if s.plan.lfo[2] {
@@ -1249,6 +1357,16 @@ fn model_invert(l: &mut Lane, buf: &mut [V]) {
     }
 }
 
+/// The oscillators routed to the amplifier added after the filters, at their path's gain (`AK`, ramped).
+fn add_routed(l: &mut Lane, buf: &mut [V], amp: &[V]) {
+    let (mut k, dk) = (l.get(AK), l.get(DAK));
+    for (y, &a) in buf.iter_mut().zip(amp) {
+        k = k + dk;
+        *y = fma(k, a, *y);
+    }
+    l.set(AK, k);
+}
+
 /// Renders a control step of every voice of a pool, added into `out` (left, right).
 pub(crate) type Kernel = fn(p: &mut Pool, s: &Sound, c: &Ctl, out: &mut [Buf; 2]);
 
@@ -1260,6 +1378,8 @@ fn run<const O1: u8, const O2: u8, const O3: u8, const F1: bool, const F2: bool,
     out: &mut [Buf; 2],
 ) {
     let mut bufs = [[splat(0.0); SUB]; BATCH];
+    let mut amps = [[splat(0.0); SUB]; BATCH]; // (the sync kernels' oscillators routed to the amplifier)
+    let routed = SYNC && s.osc_amp.contains(&true);
     let lanes = p.n.div_ceil(W);
     for first in (0..lanes).step_by(BATCH) {
         // each stage over a few lanes in turn: out-of-order cores overlap the lanes' recurrences
@@ -1271,13 +1391,18 @@ fn run<const O1: u8, const O2: u8, const O3: u8, const F1: bool, const F2: bool,
                 }
             };
         }
-        each!(|l, buf| if SYNC {
-            control_sync(l, s, c, [F1, F2, true]);
-            oscillators_x(l, s, c, buf);
+        if SYNC {
+            for (lane, (buf, amp)) in (first..lanes).zip(bufs.iter_mut().zip(&mut amps)) {
+                let l = &mut Lane::new(p, lane);
+                control_sync(l, s, c, [F1, F2, true]);
+                oscillators_x(l, s, c, &mut buf[..c.n], &mut amp[..c.n]);
+            }
         } else {
-            control(l, s, c, [F1, F2, O3 != OFF]);
-            oscillators::<O1, O2, O3>(l, c, s, buf);
-        });
+            each!(|l, buf| {
+                control(l, s, c, [F1, F2, O3 != OFF]);
+                oscillators::<O1, O2, O3>(l, c, s, buf);
+            });
+        }
         if F1 {
             each!(|l, buf| filter_stage(s.flt[0].kind, l, L1, buf));
             if c.sat && (c.sat_f1 != 0.0 || s.has_sat_vel) {
@@ -1286,6 +1411,11 @@ fn run<const O1: u8, const O2: u8, const O3: u8, const F1: bool, const F2: bool,
         }
         if F2 {
             each!(|l, buf| filter_stage(s.flt[1].kind, l, H1, buf));
+        }
+        if routed {
+            for (lane, (buf, amp)) in (first..lanes).zip(bufs.iter_mut().zip(&amps)) {
+                add_routed(&mut Lane::new(p, lane), &mut buf[..c.n], &amp[..c.n]);
+            }
         }
         if !SYNC && p.model_hp {
             each!(|l, buf| model_high_pass(l, buf));
@@ -1331,7 +1461,7 @@ static SYNC_KERNELS: ByFilters = by_filters!(SAW SAW SAW true);
 
 /// Whether a sound runs in the sync kernels.
 pub(crate) fn in_sync_kernel(s: &Sound) -> bool {
-    s.plan.sync_kernel() || s.osc_mod_vel_mask != 0
+    s.plan.sync_kernel() || s.osc_mod_vel_mask != 0 || s.osc_amp.contains(&true)
 }
 pub(crate) fn kernel_for(s: &Sound) -> Kernel {
     let [a, b, c] = s.plan.osc.map(usize::from);
@@ -1355,8 +1485,9 @@ impl From<Wave> for usize {
 /// falls in the release). The note ends as a whole: the sum over its voices. Once per render call after a change, never per step.
 #[inline(never)]
 pub(crate) fn quiet_ends(p: &mut Pool, s: &Sound, c: &Ctl) {
-    if s.nkboxes != 0 || s.part_lfo.slots != 0 {
-        // polyphonic aftertouch or the part LFO may raise the cutoff or the level during the release
+    if s.nkboxes != 0 || s.part_lfo.slots != 0 || s.osc_amp.contains(&true) {
+        // polyphonic aftertouch or the part LFO may raise the cutoff or the level during the release; an oscillator routed to the
+        // amplifier passes none of the gains below
         let n = p.n;
         p.f[QEND][..n].fill(0.0);
         return;

@@ -25,7 +25,7 @@ TEST(prepare_select_discard_lifecycle) {
     CHECK(std::strstr(msg, "line 1") != nullptr);
     CHECK_EQ(prepare(a, "x", "volume=1", msg, sizeof msg), CLAP_INVALID_ID);
     CHECK_EQ(prepare(a, "x", "pan=2", msg, sizeof msg), CLAP_INVALID_ID);
-    oscairn_sound_parameter_t bad{99, 1};
+    oscairn_sound_parameter_t bad{9999, 1};
     CHECK_EQ(a.contexts->prepare(a.p, "x", &bad, 1, nullptr, nullptr, msg, sizeof msg), CLAP_INVALID_ID);
     CHECK_EQ(prepare(a, std::string(64, 'n').c_str(), nullptr, msg, sizeof msg), CLAP_INVALID_ID);
     const uint32_t b = prepare(a, "b", "level=0.5");
