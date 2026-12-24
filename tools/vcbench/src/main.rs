@@ -10,6 +10,8 @@
 //! vcbench time [CPU]                                    thread-CPU and wall time per block for every case (also 8 held
 //!                                                       voices of "probeA-boxes": the LFOs, 16 boxes, moving controllers;
 //!                                                       and of "probeA-osc3" and "probeA-pwm")
+//! vcbench bench                                         µs a block at 0, 8, 16 and 32 voices of six sounds and of five
+//!                                                       together, rest + per voice, and a hash of each sound's output (equal hashes: the same bit for bit)
 //! vcbench check                                         NaN/Inf/subnormal check over random notes (exit 1 on failure)
 //! vcbench coverage PATCH                                what the patch uses that the core does not cover (exit 1 if any)
 //! ```
@@ -517,6 +519,94 @@ fn coverage(patch: &str) -> Result<ExitCode> {
     Ok(if n == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 
+/// The bench's sounds: probe A and the cost plans' features together.
+fn scenes() -> [(&'static str, String); 6] {
+    let plan = |text: &str| probe_a() + " " + text;
+    [
+        ("saw + pulse, LP24 + HP24 (probe A)", probe_a()),
+        (
+            "3 oscillators, pulse width LFO, saturators",
+            plan("Osc3OscillatorOutLevel=300 Filter1FilterSaturatorDrive=23 Filter2FilterSaturatorDrive=15 AmplitudeSaturatorDrive=8")
+                + PWM,
+        ),
+        (
+            "sync, FM, 3 LFOs, 16 boxes",
+            PROBE_A_BOXES.to_string()
+                + " Osc1OscillatorSelfSyncPitch=64 Osc1OscillatorSelfSyncEGDepth=320 Osc1OscillatorEGDecayTime=180 \
+                Osc1OscillatorSelfSyncLFODepth=288 Osc1OscillatorLFOWave=3 Osc1OscillatorLFOSpeed=150 Osc1OscillatorFMLevel=128 \
+                Osc3OscillatorOctave=4",
+        ),
+        (
+            "LP24 + HP24 moving, key follow, velocity",
+            plan("Filter1FilterType=1 Filter2FilterCutoff=300 Filter2FilterCutoffEGDepth=300 Filter1FilterCutoffKeyFollow=4 \
+                Filter1FilterCutoffVelocitySensitivity=300"),
+        ),
+        ("noise", plan("NoiseGeneratorOutLevel=300 NoiseGeneratorTone=40")),
+        ("unison 4", plan("Unison=2 UnisonDetune=6 UnisonSpread=3")),
+    ]
+}
+
+/// µs a block with `voices` engine voices held over the sounds in turn (a unison note's copies count), the best of 50 runs of 100
+/// blocks, and the output's hash.
+fn bench_cost(sounds: &[Patch], voices: usize) -> Result<(f64, u64)> {
+    let mut host = Host::new(&sounds[0], 48000.0);
+    for (k, patch) in sounds.iter().enumerate().skip(1) {
+        host.core().load(k, patch, &ModelParams::default());
+        host.core().set_gain(k, 1.0, 0.0);
+    }
+    let notes = voices / sounds[0].unison_voices() as usize;
+    for v in 0..notes {
+        let sound = v % sounds.len();
+        host.core().note_on(v, sound, sound as i32, 84 + (v % 13) as i32, 0.8);
+    }
+    let (mut best, mut hash) = (f64::MAX, 1469598103934665603u64);
+    for run in 0..60 {
+        let at = Instant::now();
+        for _ in 0..100 {
+            host.block(&[]);
+            std::hint::black_box(&host.left);
+        }
+        if run >= 10 {
+            best = best.min(at.elapsed().as_secs_f64() * 1e6 / 100.0);
+        }
+        hash = host
+            .samples()
+            .fold(hash, |h, x| (h ^ u64::from(x.to_bits())).wrapping_mul(1099511628211));
+    }
+    match host.core().voice_count() as usize {
+        n if n == voices => Ok((best, hash)),
+        n => Err(format!("{voices} voices asked, {n} sounding")),
+    }
+}
+
+fn bench() -> Result<ExitCode> {
+    println!("build {IMPL} W={W}, 48 kHz, {B}-frame blocks, µs a block (best of 50 x 100 blocks)");
+    println!("| sound | 0 | 8 | 16 | 32 voices | rest + per voice | output |\n|---|---|---|---|---|---|---|");
+    let mut cases = Vec::new();
+    for (name, text) in scenes() {
+        cases.push((name, vec![Patch::parse(&text).map_err(|e| format!("{name}: {e}"))?]));
+    }
+    let first = cases[..5].iter().map(|(_, p)| p[0].clone()).collect();
+    cases.push(("the first five together", first));
+    for (name, sounds) in cases {
+        let counts = [0usize, 8, 16, 32];
+        let (mut us, mut hash) = ([0.0; 4], 0);
+        for (u, &n) in us.iter_mut().zip(&counts) {
+            (*u, hash) = bench_cost(&sounds, n).map_err(|e| format!("{name}: {e}"))?;
+        }
+        println!(
+            "| {name} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} + {:.2} | {hash:016x} |",
+            us[0],
+            us[1],
+            us[2],
+            us[3],
+            us[0],
+            (us[3] - us[1]) / 24.0
+        );
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -524,6 +614,7 @@ fn main() -> ExitCode {
         ["render", patch, rate, seconds, out, ..] => render(patch, rate, seconds, out, &args[5..]),
         ["cg", _, _, _, ..] => cg(&args[1..]),
         ["time", ..] => time_all(args.get(1)),
+        ["bench"] => bench(),
         ["check"] => check(),
         ["coverage", patch] => coverage(patch),
         _ => Err("usage: see the head of tools/vcbench/src/main.rs".into()),
