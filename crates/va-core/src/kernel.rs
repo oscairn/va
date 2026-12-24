@@ -290,10 +290,28 @@ fn oscillators(l: &mut Lane, c: &Ctl, s: &Sound, buf: &mut [V]) {
         let a = if s.has_osc_vel { a * l.get(VO1 + o) } else { a };
         match s.plan.osc[o] {
             Wave::Off => {}
-            Wave::Saw => osc_run::<false, false, false, false>(l, o, c, a, buf, None),
-            Wave::Pulse => osc_run::<false, true, false, false>(l, o, c, a, buf, None),
+            Wave::Saw => osc_plain::<false>(l, o, c, a, buf),
+            Wave::Pulse => osc_plain::<true>(l, o, c, a, buf),
         }
     }
+}
+/// The plain kernel's loop, next to the other code of a step (see `control`).
+#[inline(never)]
+#[cfg_attr(target_os = "linux", link_section = ".text.hot.va")]
+fn osc_plain<const PULSED: bool>(l: &mut Lane, o: usize, c: &Ctl, a: V, buf: &mut [V]) {
+    osc_body::<false, PULSED, false, false>(l, o, c, a, buf, None);
+}
+/// The sync kernel's loops, out of the plain kernel's way.
+#[inline(never)]
+fn osc_run<const SYNC: bool, const PULSED: bool, const MOD: bool, const SHAPER: bool>(
+    l: &mut Lane,
+    o: usize,
+    c: &Ctl,
+    a: V,
+    buf: &mut [V],
+    modulation: Option<&Modulation>,
+) {
+    osc_body::<SYNC, PULSED, MOD, SHAPER>(l, o, c, a, buf, modulation);
 }
 
 /// The modulation of oscillators 1-2 by oscillator 3's table values `m`: the phase moved by fm x m, and the output crossfaded
@@ -310,8 +328,8 @@ struct Modulation<'a> {
 /// the master's phase p: 1 - d + d W, W 0 at the restart, rising as 2 x^2 then 1 - 2 (1 - x)^2 over the period's first and last
 /// quarter (x = 4 min(p, 1 - p)), 1 between; d the same curve of S / 4 (sync 1 and 2 fit at depths 0.108 and 0.462: 0.125 and 0.5;
 /// full from 4). The phase modulation comes before sync: the slave phase p R and the window both read the modulated master phase.
-#[inline(never)]
-fn osc_run<const SYNC: bool, const PULSED: bool, const MOD: bool, const SHAPER: bool>(
+#[inline(always)]
+fn osc_body<const SYNC: bool, const PULSED: bool, const MOD: bool, const SHAPER: bool>(
     l: &mut Lane,
     o: usize,
     c: &Ctl,
@@ -1312,6 +1330,7 @@ fn add_routed(l: &mut Lane, buf: &mut [V], amp: &[V]) {
 pub(crate) type Kernel = fn(p: &mut Pool, s: &Sound, c: &Ctl, out: &mut [Buf; 2]);
 
 /// `SYNC`: the sync kernel (with the sync, the modulation, the wave shaper, the noise and the wave folder).
+#[cfg_attr(target_os = "linux", link_section = ".text.hot.va")]
 fn run<const SYNC: bool>(p: &mut Pool, s: &Sound, c: &Ctl, out: &mut [Buf; 2]) {
     let [f1, f2] = s.plan.filter.map(|kind| kind != 0);
     let o3 = SYNC || s.plan.osc[2] != Wave::Off;
