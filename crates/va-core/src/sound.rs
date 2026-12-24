@@ -34,10 +34,13 @@ pub struct Env {
     pub threshold: f32,
 }
 
-/// The LFOs run at control rate: at most 1/16 cycle a 16-frame step (172 Hz at 44.1 kHz, about speed 340; the reference's
-/// speeds above 320 are audio rate, not covered). Faster, the per-step values alias and a resonant filter swept by them gains
-/// without bound (the fuzz test: +17 dBFS from a filter LFO at speed 408 and depth 388 with resonance 209).
-pub const LFO_MAX_RATE: f32 = 1.0 / 256.0;
+/// The LFOs run at control rate, a step at most 1/`LFO_STEPS` cycle: a sound whose LFO is faster than that over 16 frames (172 Hz
+/// at 44.1 kHz, about speed 340) takes shorter control steps (engine.rs `step_frames`), down to one frame, which bounds the rate.
+/// Faster, the per-step values would alias and a resonant filter swept by them gain without bound.
+pub const LFO_STEPS: f32 = 16.0;
+pub const LFO_MAX_RATE: f32 = 1.0 / LFO_STEPS;
+/// The corner of the one-pole smoother on the LFOs' output (Hz), run while an audio-rate LFO shortens the control steps (`Ctl::lfo_smooth`).
+pub const LFO_SMOOTH_HZ: f64 = 1020.0;
 
 /// One LFO's laws (pitch, filter cutoff or amplitude): per frame at the prepared rate.
 #[repr(C)]
@@ -84,7 +87,9 @@ pub mod dest {
         PW1 PW2 LFO_CUT_DEPTH LFO_SPEED FREQ1 FREQ2 FREQ3 PORTA PITCH LFO_ALL AMP_LFO UNI_DET UNI_SPREAD PAN
         WAVE1 WAVE2 WAVE3 MONO SYNC1 SYNC2 SYNC3 SYNC_EG1 SYNC_EG2 SYNC_EG3 SYNC_LFO1 SYNC_LFO2 SYNC_LFO3
         FM1 FM2 NOISE NOISE_TONE RING1 RING2 SHAPER1 SHAPER2 SHAPER3 SAT1 SAT2 PW_LFO1 PW_LFO2 OSC_LEVEL3
-        PW3 LFO_CUT_DEPTH2 PW_LFO3 COUNT
+        PW3 LFO_CUT_DEPTH2 PW_LFO3 PEG_ATTACK PEG_RELEASE PW_EG1 PW_EG2 PW_EG3 SHAPER_EG1 SHAPER_EG2 SHAPER_EG3
+        SHAPER_LFO1 SHAPER_LFO2 SHAPER_LFO3 FOLD FOLD_EG FOLD_LFO FOLD_TEXTURE MOD_LFO_SPEED PLFO_SPEED PLFO_DEPTH1 PLFO_DEPTH2
+        PLFO_DEPTH3 COUNT
     }
     /// Oscillator `n`'s out level, pitch LFO depth and pulse width.
     pub const OSC_LEVEL: [usize; 3] = [OSC_LEVEL1, OSC_LEVEL2, OSC_LEVEL3];
@@ -110,17 +115,25 @@ pub mod refdest {
     pub const PORTA: i32 = 52;
     pub const MONO: i32 = 53;
     pub const PITCH: i32 = 54;
+    pub const PLFO_SPEED: i32 = 56;
+    /// The part LFO's depth 1 (57), 2 and 3.
+    pub const PLFO_DEPTH: i32 = 57;
     pub const PAN: i32 = 118;
     pub const LFO_ALL: i32 = 119;
     pub const WAVE: i32 = 122;
     pub const FREQ: i32 = 123;
     pub const PITCH_DEPTH: i32 = 124;
+    pub const PEG_ATTACK: i32 = 120;
+    pub const PEG_RELEASE: i32 = 121;
     pub const PW: i32 = 125;
+    pub const PW_EG: i32 = 126;
     pub const PW_LFO: i32 = 127;
     pub const SYNC: i32 = 128;
     pub const SYNC_EG: i32 = 129;
     pub const SYNC_LFO: i32 = 130;
     pub const SHAPER: i32 = 131;
+    pub const SHAPER_EG: i32 = 132;
+    pub const SHAPER_LFO: i32 = 133;
     pub const FM: i32 = 134;
     pub const RING: i32 = 135;
     pub const OSC_LEVEL: i32 = 136;
@@ -141,6 +154,11 @@ pub mod refdest {
     pub const UNI_DET: i32 = 375;
     pub const UNI_SPREAD: i32 = 376;
     pub const PITCH_LFO_SPEED: i32 = 401;
+    pub const MOD_LFO_SPEED: i32 = 403;
+    pub const FOLD: i32 = 406;
+    pub const FOLD_EG: i32 = 407;
+    pub const FOLD_LFO: i32 = 408;
+    pub const FOLD_TEXTURE: i32 = 409;
 }
 
 /// A model's numbers (docs/models.md). The defaults are the built-in model's.
@@ -242,12 +260,13 @@ pub struct Target {
 #[derive(Clone, Copy, Default)]
 pub struct PartLfoSlot {
     pub dest: u8,
-    pub depth: u8,
+    /// Which of the three it is: its depth is `Ctl::plfo_depth`'s.
+    pub from: u8,
     pub osc_ratio: [f32; 3],
     pub flt_ratio: [f32; 2],
 }
 
-/// Part LFO (measured 2026-12-17): one oscillator per sound with up to 3 destination slots (79-88, except 86).
+/// Part LFO (measured 2026-12-17): one oscillator per sound with up to 3 destination slots (79-88).
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct PartLfo {
@@ -258,6 +277,8 @@ pub struct PartLfo {
     pub slope: u8,
     /// Cycles per frame.
     pub rate: f32,
+    /// Each cycle runs at 1 + `random` x a new uniform value in [-1, 1) times the rate (0: steady).
+    pub random: f32,
     pub phase0: f32,
     /// Seconds (hold < 0: infinite).
     pub delay: f32,
@@ -277,6 +298,7 @@ impl Default for PartLfo {
             cycle: 16,
             slope: 0,
             rate: 0.0,
+            random: 0.0,
             phase0: 0.0,
             delay: 0.0,
             fade_in: 0.0,
@@ -292,18 +314,9 @@ impl Default for PartLfo {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Folder {
-    pub depth: u8,
     pub kind: u8,
     pub has_vel: bool,
     pub vel: [i16; 128],
-    pub tex_a: f32,
-    pub tex_b: f32,
-    pub tex_c: f32,
-    pub tex_d: f32,
-    pub eg_dpt: f32,
-    pub lfo_dpt: f32,
-    pub eg_mix: f32,
-    pub lfo_mix: f32,
     pub eg: Env,
     pub lfo: Lfo,
 }
@@ -311,18 +324,9 @@ pub struct Folder {
 impl Default for Folder {
     fn default() -> Folder {
         Folder {
-            depth: 0,
             kind: 1,
             has_vel: false,
             vel: [0; 128],
-            tex_a: 0.0,
-            tex_b: 0.0,
-            tex_c: 0.0,
-            tex_d: 0.0,
-            eg_dpt: 0.0,
-            lfo_dpt: 0.0,
-            eg_mix: 0.0,
-            lfo_mix: 0.0,
             eg: Env::default(),
             lfo: Lfo::default(),
         }
@@ -340,12 +344,13 @@ pub struct Sound {
     pub(crate) kernel: Option<Kernel>,
     /// Linear output level of each oscillator (0 when off).
     pub osc: [f32; 3],
+    /// Each oscillator's polarity (-1: inverted): its output in the mix and as the FM and ring modulator.
+    pub osc_sign: [f32; 3],
     /// Pulse width 0..1.
     pub pw: [f32; 3],
     /// The pulse width's raw value (0..255), its LFO depth (raw steps at LFO 1) and EG depth (raw steps at EG 1).
     pub pw_raw: [f32; 3],
     pub pw_depth: [f32; 3],
-    pub pw_eg: [f32; 3],
     /// Each oscillator's band-limited table set.
     pub(crate) tab: [*const f32; 3],
     /// Floats from one level to the next (0: a one-level set, the sine).
@@ -471,6 +476,10 @@ pub struct Sound {
     pub unison: u8,
     /// The noise goes to the amplifier (not through the filters), and its calibration gain.
     pub noise_sel: bool,
+    /// Each oscillator's output goes to the amplifier (past the filters, their saturator and out levels: the sync kernels), and that
+    /// path's gain against the filtered one's static gains (the out levels, a high-pass taken as gain, the filter saturators').
+    pub osc_amp: [bool; 3],
+    pub amp_route: f32,
     pub noise_gain: f32,
     /// Self sync (`plan.sync[n]`): the slave runs at 2^(S / 48) times the oscillator's frequency and restarts at each of its
     /// periods, windowed by the master's phase (kernel.rs); S = (the sync pitch + (EG depth - 256) x the oscillator's EG + (LFO
@@ -481,9 +490,6 @@ pub struct Sound {
     pub sync_key: f32,
     pub sync_eg_step: f32,
     pub sync_lfo_step: f32,
-    /// Wave shaper EG depth (steps at EG 1) and LFO depth (steps at LFO 1).
-    pub shaper_eg: [f32; 3],
-    pub shaper_lfo: [f32; 3],
     pub osc_eg: [Env; 3],
     /// The sync kernels' one-pole high-pass (a frame).
     pub hp_k: f32,
@@ -545,10 +551,10 @@ impl Default for Sound {
             plan: PlanDesc::default(),
             kernel: None,
             osc: [0.0; 3],
+            osc_sign: [1.0; 3],
             pw: [0.0; 3],
             pw_raw: [0.0; 3],
             pw_depth: [0.0; 3],
-            pw_eg: [0.0; 3],
             tab: [core::ptr::null(); 3],
             stride: [0.0; 3],
             pitch: [0.0; 3],
@@ -627,14 +633,14 @@ impl Default for Sound {
             pan_mod: false,
             unison: 1,
             noise_sel: false,
+            osc_amp: [false; 3],
+            amp_route: 1.0,
             noise_gain: 0.0,
             sync_lg0: 0.0,
             sync_oct: 0.0,
             sync_key: 0.0,
             sync_eg_step: 0.0,
             sync_lfo_step: 0.0,
-            shaper_eg: [0.0; 3],
-            shaper_lfo: [0.0; 3],
             osc_eg: [Env::default(); 3],
             hp_k: 0.0,
             model_hp_k: 0.0,
@@ -690,8 +696,9 @@ pub mod field {
         GL DGL GR DGR
         // the amplitude, filter and pitch envelopes: level, stage, release end, low release
         AENV ASTG AEND ALOW FENV FSTG FEND FLOW PENV PSTG PEND PLOW
-        // the pitch, filter and amplitude LFOs' phase and random value; the frames since the note-on
-        LP0 LP1 LP2 LR0 LR1 LR2 LT
+        // the pitch, filter and amplitude LFOs' phase and random value; the frames since the note-on; each LFO's smoothed value
+        // (pitch, filter, amplitude, the oscillators')
+        LP0 LP1 LP2 LR0 LR1 LR2 LT LS0 LS1 LS2 LSO1 LSO2 LSO3
         // key; glide offset and rate; drift (static, knots A and B, knot phase); velocity's and the note's terms
         KEY GOFF GRATE DS1 DS2 DS3 DA1 DB1 DP1 DA2 DB2 DP2 DA3 DB3 DP3 DCUT DCUT2 VFEG VFEG2 VRES VRES2 VSAT1 VSAT2
         VFM1 VFM2 VAMPT VFEGT VPEGT VOL VELG VO1 VO2 VO3 VNOI FADE DFADE FRESH
@@ -707,6 +714,8 @@ pub mod field {
         PANM
         // the model's oscillator high-pass coefficient (0: off) and output inversion (0 or 1), latched at note-on
         MHPK MINV
+        // the gain of the oscillators routed to the amplifier (ramped)
+        AK DAK
         // released: the amplitude envelope level at or under which the note's output is below -96 dBFS (0: none)
         QEND
         VPEG1 VPEG2 VPEG3 VSYNC1 VSYNC2 VSYNC3 VSH1 VSH2 VSH3 VPW1 VPW2 VPW3 VRING1 VRING2

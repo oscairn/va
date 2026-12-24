@@ -136,23 +136,34 @@ pub(crate) use va_dsp::tuning::pulse_width;
 // LFOs (pitch, filter cutoff and amplitude share them; sine on oscillator 1 at key 60, pitch tracked; va-round2 L1/L2).
 // Speed, raw -> Hz: linear up to 64 (0.0042709 Hz a step, 0 at 0), log-frequency between knots above (every 8 from 80
 // to 320; at 16-step spacing the knots between were predicted within 4 %). Knots up to 320 from the pitch track (sine
-// fits, 2-20 s), above from the FM sidebands (336-415).
-const LFO_SPEED_X: [f32; 45] = [
+// fits, 2-20 s); above, a table (`LFO_FAST_UNITS`).
+const LFO_SPEED_X: [f32; 39] = [
     0.0, 16.0, 32.0, 48.0, 64.0, 80.0, 88.0, 96.0, 104.0, 112.0, 120.0, 128.0, 136.0, 139.0, 144.0, 150.0, 152.0,
     160.0, 168.0, 176.0, 184.0, 192.0, 200.0, 208.0, 216.0, 224.0, 225.0, 232.0, 240.0, 248.0, 256.0, 264.0, 272.0,
-    280.0, 288.0, 296.0, 304.0, 312.0, 320.0, 336.0, 352.0, 368.0, 384.0, 400.0, 415.0,
+    280.0, 288.0, 296.0, 304.0, 312.0, 320.0,
 ];
-const LFO_SPEED_Y: [f32; 45] = [
+const LFO_SPEED_Y: [f32; 39] = [
     0.0, 0.068341, 0.13669, 0.20503, 0.27337, 0.34697, 0.41532, 0.48366, 0.55199, 0.62034, 0.70446, 0.84114, 0.97782,
     1.0304, 1.1461, 1.2828, 1.3247, 1.6613, 2.0398, 2.3973, 2.8178, 3.5328, 4.2898, 5.0048, 6.3086, 7.9908, 8.2432,
-    9.6731, 11.944, 15.309, 18.673, 22.543, 29.272, 36.337, 43.066, 56.525, 69.983, 83.441, 107.67, 161.4, 258.47,
-    387.5, 602.8, 947.5, 1356.6,
+    9.6731, 11.944, 15.309, 18.673, 22.543, 29.272, 36.337, 43.066, 56.525, 69.983, 83.441, 107.67,
 ];
 static LFO_SPEED: Law = Law {
     x: &LFO_SPEED_X,
     y: &LFO_SPEED_Y,
 };
+// Speeds 321-415 (va-anx-gaps-2026-12-24 SP: a sine's pitch LFO at every speed, the rate from its FM): whole units of 44100 / 32768
+// Hz (every rate within 0.005 unit of one); the log-frequency line between the 16-step knots was 1-4 % off between them.
+const LFO_FAST_UNITS: [u16; 95] = [
+    82, 85, 87, 90, 92, 95, 97, 100, 102, 105, 107, 110, 112, 115, 117, 120, 122, 125, 127, 132, 136, 142, 146, 152,
+    156, 162, 168, 172, 178, 182, 188, 192, 198, 202, 208, 212, 218, 222, 228, 232, 238, 242, 248, 252, 260, 268, 280,
+    288, 300, 308, 320, 328, 340, 348, 360, 368, 380, 388, 400, 408, 420, 428, 440, 448, 460, 468, 480, 488, 500, 508,
+    528, 544, 568, 584, 608, 624, 648, 664, 688, 704, 728, 744, 768, 784, 808, 824, 848, 864, 888, 904, 928, 944, 968,
+    984, 1008,
+];
 pub(crate) fn lfo_hz(raw: i32) -> f64 {
+    if raw > 320 {
+        return f64::from(LFO_FAST_UNITS[(raw.min(415) - 321) as usize]) * (44100.0 / 32768.0);
+    }
     if raw <= 64 {
         f64::from(LFO_SPEED.at_raw(raw))
     } else {
@@ -661,6 +672,10 @@ pub static DEST_DEFS: [DestDef; DESTS] = {
     d[FEG_ATTACK] = def(255, 0, 255);
     d[FEG_DECAY] = def(255, 0, 255);
     d[FEG_RELEASE] = def(255, 0, 255);
+    // the pitch EG's: half a box (ratio 32) +128 as the filter EG's (va-anx-gaps-2026-12-24 B: attack 100 +32 sounds as 227-228,
+    // 228 -32 as 100-101, release 100 +32 as 228)
+    d[PEG_ATTACK] = def(255, 0, 255);
+    d[PEG_RELEASE] = def(255, 0, 255);
     d[AMP_ATTACK] = def(255, 0, 255);
     d[AMP_DECAY] = def(255, 0, 255);
     d[AMP_RELEASE] = def(255, 0, 255);
@@ -725,8 +740,44 @@ pub static DEST_DEFS: [DestDef; DESTS] = {
     d[PW_LFO1] = def(127, 1, 255);
     d[PW_LFO2] = def(127, 1, 255);
     d[PW_LFO3] = def(127, 1, 255);
+    // va-anx-gaps-2026-12-24 B, W: the oscillators' pulse width EG depth (126) and wave shaper EG depth (132), in half steps
+    // (`half_steps`): half a box sounds between the statics +63 and +64; the wave shaper LFO depth (133), 127 at a full box
+    let mut n = 0;
+    while n < 3 {
+        d[PW_EG1 + n] = def(254, -254, 254);
+        d[SHAPER_EG1 + n] = def(254, -254, 254);
+        d[SHAPER_LFO1 + n] = def(127, 1, 255);
+        d[PLFO_DEPTH1 + n] = def(128, 0, 127);
+        n += 1;
+    }
+    // M: the wave folder (406: +8 / +16 / +32 from 64 sound as 95 / 127 / 191, -8 as 33), its EG depth (407, in half steps: +-8, +16, +32
+    // between two statics each), LFO depth (408) and texture (409, as 406), the modifier LFO's speed (403: +8 / +16 from 176 run at
+    // 227's and 279's)
+    d[FOLD] = def(255, 0, 255);
+    d[FOLD_EG] = def(254, -254, 254);
+    d[FOLD_LFO] = def(127, 1, 255);
+    d[FOLD_TEXTURE] = def(255, 0, 255);
+    d[MOD_LFO_SPEED] = def(415, 0, 415);
+    // P: the part LFO's speed (56), 64 at a full box, and depths (57-59, above), 128
+    d[PLFO_SPEED] = def(64, 0, 63);
     d
 };
+/// The destinations held in half raw steps about 128: the EG depths of the pulse width, the wave shaper and the wave folder.
+fn half_steps(d: usize) -> bool {
+    matches!(d, PW_EG1..=SHAPER_EG3 | FOLD_EG)
+}
+/// A destination's value held for a patch's raw value.
+pub(crate) fn dest_of_raw(d: usize, raw: i32) -> i32 {
+    match d {
+        FEG_DEPTH | FEG_DEPTH2 => raw - 256,
+        d if half_steps(d) => 2 * (raw - 128),
+        _ => raw,
+    }
+}
+/// A destination's span in the patch's raw steps.
+pub(crate) fn raw_span(d: usize) -> f32 {
+    f32::from(DEST_DEFS[d].span) * if half_steps(d) { 0.5 } else { 1.0 }
+}
 
 /// What a box destination belongs to: its list's entries are oscillators 1-3's or filters 1-2's, or one of the whole sound's.
 #[derive(Clone, Copy, PartialEq)]
@@ -763,6 +814,20 @@ pub(crate) fn box_dest(d: i32) -> Option<(Unit, &'static [usize])> {
         r::FEG_ATTACK => (Unit::Sound, &[FEG_ATTACK]),
         r::FEG_DECAY => (Unit::Sound, &[FEG_DECAY]),
         r::FEG_RELEASE => (Unit::Sound, &[FEG_RELEASE]),
+        r::PW_EG => (Unit::Osc, &[PW_EG1, PW_EG2, PW_EG3]),
+        r::SHAPER_EG => (Unit::Osc, &[SHAPER_EG1, SHAPER_EG2, SHAPER_EG3]),
+        r::SHAPER_LFO => (Unit::Osc, &[SHAPER_LFO1, SHAPER_LFO2, SHAPER_LFO3]),
+        r::FOLD => (Unit::Sound, &[FOLD]),
+        r::FOLD_EG => (Unit::Sound, &[FOLD_EG]),
+        r::FOLD_LFO => (Unit::Sound, &[FOLD_LFO]),
+        r::FOLD_TEXTURE => (Unit::Sound, &[FOLD_TEXTURE]),
+        r::MOD_LFO_SPEED => (Unit::Sound, &[MOD_LFO_SPEED]),
+        r::PLFO_SPEED => (Unit::Sound, &[PLFO_SPEED]),
+        57 => (Unit::Sound, &[PLFO_DEPTH1]),
+        58 => (Unit::Sound, &[PLFO_DEPTH2]),
+        59 => (Unit::Sound, &[PLFO_DEPTH3]),
+        r::PEG_ATTACK => (Unit::Sound, &[PEG_ATTACK]),
+        r::PEG_RELEASE => (Unit::Sound, &[PEG_RELEASE]),
         r::AMP_ATTACK => (Unit::Sound, &[AMP_ATTACK]),
         r::AMP_DECAY => (Unit::Sound, &[AMP_DECAY]),
         r::AMP_RELEASE => (Unit::Sound, &[AMP_RELEASE]),
@@ -795,6 +860,7 @@ pub(crate) fn key_dest_to_box_dest(kd: i32) -> Option<i32> {
         33 => SYNC,
         34 => SYNC_LFO,
         35 => SHAPER,
+        36 => SHAPER_LFO,
         37 => FM,
         38 => RING,
         39 => OSC_LEVEL,
@@ -809,7 +875,11 @@ pub(crate) fn key_dest_to_box_dest(kd: i32) -> Option<i32> {
         48 => UNI_DET,
         49 => UNI_SPREAD,
         50 => PITCH_LFO_SPEED,
+        52 => MOD_LFO_SPEED,
         55 => FREQ,
+        56 => FOLD,
+        57 => FOLD_LFO,
+        58 => FOLD_TEXTURE,
         _ => return None,
     })
 }
@@ -861,6 +931,42 @@ pub(crate) struct FoldCoef {
     pub mix: f32,
     pub slope: f32,
     pub gain: f32,
+}
+/// The wave folder's constants the boxes move: its depth, its texture's coefficients, and what its EG and LFO add at their value 1.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct FoldCtl {
+    pub depth: i32,
+    pub tex: [f32; 4],
+    pub eg_dpt: f32,
+    pub lfo_dpt: f32,
+    pub eg_mix: f32,
+    pub lfo_mix: f32,
+}
+/// At the destinations' raw values. Control rate.
+pub(crate) fn fold_ctl(kind: u8, raw: &[i16; DESTS]) -> FoldCtl {
+    let (eg, lfo) = (f32::from(raw[FOLD_EG]) * 0.5, f32::from(raw[FOLD_LFO] - 128));
+    let (eg_step, lfo_step) = if kind != 0 {
+        (0.01337 / 127.0, 0.00668 / 127.0)
+    } else {
+        (1.0 / 512.0, 1.0 / 1024.0)
+    };
+    FoldCtl {
+        depth: raw[FOLD].into(),
+        tex: fold_texture(raw[FOLD_TEXTURE] as usize),
+        eg_dpt: eg * eg_step,
+        lfo_dpt: lfo * lfo_step,
+        eg_mix: -eg * (1.0 / 256.0),
+        lfo_mix: -lfo * (1.0 / 512.0),
+    }
+}
+pub(crate) fn fold_texture(t: usize) -> [f32; 4] {
+    const Q15: f32 = 1.0 / 32768.0;
+    [
+        f32::from(FOLD_TEX_A[t]) * Q15,
+        f32::from(FOLD_TEX_B[t]) * Q15,
+        f32::from(FOLD_TEX_C[t]) * Q15 * 16.0,
+        f32::from(FOLD_TEX_D[t]) * Q15,
+    ]
 }
 /// For a type (0 or 1) and a depth, held within 0..255. Control rate.
 pub(crate) fn folder_coef(kind: u8, depth: i32) -> FoldCoef {

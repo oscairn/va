@@ -212,7 +212,7 @@ fn box_on_filter(q: &Patch, d: i32, n: usize) -> bool {
 /// The part LFO's destinations with a depth: (which of the three, the destination).
 pub(crate) fn part_lfo_dests(q: &Patch) -> impl Iterator<Item = (usize, i32)> + '_ {
     (0..3)
-        .filter(|k| q.on(PartLfoLFODepth1 + 2 * k))
+        .filter(|&k| q.on(PartLfoLFODepth1 + 2 * k) || box_on(q, refdest::PLFO_DEPTH + k as i32, None))
         .map(|k| (k, q.get(PartLfoLFODestination1 + 2 * k)))
 }
 /// The part LFO is on destination `d` (`Some(n)`: reaching oscillator n).
@@ -236,6 +236,14 @@ pub(crate) fn stored(q: &Patch) -> [i16; DESTS] {
         put(SYNC_EG1 + n, q.get(osc(n, Osc1OscillatorSelfSyncEGDepth)));
         put(SYNC_LFO1 + n, q.get(osc(n, Osc1OscillatorSelfSyncLFODepth)));
         put(SHAPER1 + n, q.get(osc(n, Osc1OscillatorWaveShaper)));
+        // the pulse width moves by 2 (depth - 128) raw steps at EG level 1 (va-osc-eg-2026-12-16; osc 3 verified 2026-12-17), the wave
+        // shaper too (exact to the integer at depths 1-255) and by its LFO depth - 128 at LFO value 1 (measured at 160, 192, 255)
+        let pw_eg = q.get(osc(n, Osc1OscillatorPulseWidthEGDepth));
+        put(PW_EG1 + n, dest_of_raw(PW_EG1, pw_eg));
+        let shaper_eg = q.get(osc(n, Osc1OscillatorWaveShaperEGDepth));
+        put(SHAPER_EG1 + n, dest_of_raw(SHAPER_EG1, shaper_eg));
+        put(SHAPER_LFO1 + n, q.get(osc(n, Osc1OscillatorWaveShaperLFODepth)));
+        put(PLFO_DEPTH1 + n, q.get(PartLfoLFODepth1 + 2 * n));
     }
     for n in 0..2 {
         put(FM1 + n, q.get(osc(n, Osc1OscillatorFMLevel)));
@@ -249,6 +257,14 @@ pub(crate) fn stored(q: &Patch) -> [i16; DESTS] {
     put(FEG_ATTACK, q.get(FilterCutoffEGAttackTime));
     put(FEG_DECAY, q.get(FilterCutoffEGDecayTime));
     put(FEG_RELEASE, q.get(FilterCutoffEGReleaseTime));
+    put(PEG_ATTACK, q.get(PitchEGAttackTime));
+    put(PEG_RELEASE, q.get(PitchEGReleaseTime));
+    put(FOLD, q.get(ModifierWaveFolder));
+    put(FOLD_EG, dest_of_raw(FOLD_EG, q.get(ModifierWaveFolderEGDepth)));
+    put(FOLD_LFO, q.get(ModifierWaveFolderLFODepth));
+    put(FOLD_TEXTURE, q.get(ModifierWaveFolderTexture));
+    put(MOD_LFO_SPEED, q.get(ModifierLFOSpeed));
+    put(PLFO_SPEED, q.get(PartLfoLFOSpeed));
     put(AMP_ATTACK, q.get(AmplitudeEGAttackTime));
     put(AMP_DECAY, q.get(AmplitudeEGDecayTime));
     put(AMP_RELEASE, q.get(AmplitudeEGReleaseTime));
@@ -276,17 +292,15 @@ fn unbuilt_dest(d: i32) -> &'static str {
         ..=51 | 151..=374 | 377..=400 => {
             "controller box on an effect, send, arpeggio, motion sequence or part mixing parameter: the host's, not the engine's"
         }
-        132 | 133 | 403 | 406.. => "controller box on the wave shaper or the modifier: out of scope",
-        120 | 121 | 126 => "controller box on the pitch or pulse width EG: not built",
-        56..=59 => "controller box on the part LFO: not built",
+        410.. => "controller box on the wave folder's type or the modifier EG's times: not built",
         _ => "controller box destination: not built",
     }
 }
 
-/// The raw range each box destination reaches: a knob source at the patch's own knob value, any other source over its
-/// whole range (a performance controller); the boxes' outputs summed as the reference does (compile.rs `box_raw`).
+/// The highest raw value each box destination reaches, and whether its boxes move it at all: a knob source at the patch's own knob
+/// value, any other source over its whole range (a performance controller); the boxes' outputs summed as the reference does
+/// (compile.rs `box_raw`).
 struct Reach {
-    lo: [i32; DESTS],
     hi: [i32; DESTS],
     moved: [bool; DESTS],
 }
@@ -299,10 +313,10 @@ fn reach(q: &Patch, gap: &mut dyn FnMut(usize, &'static str)) -> Reach {
             let raw = q.get(b.dest_param());
             gap(
                 b.dest_param(),
-                match raw {
-                    _ if !b.key => unbuilt_dest(raw),
-                    56..=58 => "key controller box on the modifier: out of scope",
-                    _ => "key controller box destination: not built",
+                if b.key {
+                    "key controller box destination: not built"
+                } else {
+                    unbuilt_dest(raw)
                 },
             );
             continue;
@@ -371,7 +385,7 @@ fn reach(q: &Patch, gap: &mut dyn FnMut(usize, &'static str)) -> Reach {
     };
     let (lo, hi): ([i32; DESTS], [i32; DESTS]) = (at(&lo), at(&hi));
     let moved = core::array::from_fn(|d| lo[d] != i32::from(st[d]) || hi[d] != i32::from(st[d]));
-    Reach { lo, hi, moved }
+    Reach { hi, moved }
 }
 
 struct Gaps<'a> {
@@ -402,115 +416,35 @@ pub fn not_covered(q: &Patch, gap: &mut dyn FnMut(usize, &'static str)) {
         if !q.on(osc(n, Osc1OscillatorOutLevel)) && r.hi[dest::OSC_LEVEL[n]] <= 0 && !(n == 2 && d.mod3) {
             continue;
         }
-        let pulse = q.get(osc(n, Osc1OscillatorWave)) == 2;
-        let sh_lfo = q.get(osc(n, Osc1OscillatorWaveShaperLFODepth)) != 128;
-        let sync_lfo = q.get(osc(n, Osc1OscillatorSelfSyncLFODepth)) != 256 || r.moved[SYNC_LFO1 + n];
-        let pw_lfo = q.get(osc(n, Osc1OscillatorPulseWidthLFODepth)) != 128;
-        if (pulse && (pw_lfo || r.moved[dest::PW_LFO[n]])) || sync_lfo || (!pulse && sh_lfo) {
-            // the oscillator's LFO runs
-            g.need(
-                osc(n, Osc1OscillatorLFOSpeed),
-                0,
-                320,
-                "oscillator LFO speed over 320: audio rate, not built",
-            );
-        }
-        g.need(
-            osc(n, Osc1OscillatorOutSelect),
-            0,
-            0,
-            "output to the amplifier: not built",
-        );
-        g.need(osc(n, Osc1OscillatorOutInvertEnable), 0, 0, "invert: not built");
-        if n == 2 {
-            // (oscillator 3's FM level has no effect: measured at 128)
-            g.need(Osc3OscillatorRingLevel, 0, 0, "oscillator 3's ring level: not measured");
-        }
+        // (oscillator 3's FM and ring levels have no effect: measured at 128 and at 255)
     }
     // filters (va-round5: the reference's sections and their laws)
     for f in 0..2 {
         let kind = q.get(flt(f, Filter1FilterType));
-        if kind == 0 {
-            continue;
-        }
         if kind > 10 {
             g.add(flt(f, Filter1FilterType), "band-pass filters: not built");
-            continue;
-        }
-        let (dc, dd) = (dest::CUTOFFS[f], dest::FEG_DEPTHS[f]);
-        if (kind == 6 || kind == 8) && (r.lo[dc] < 340 || r.hi[dc] > 960) {
-            g.add(flt(f, Filter1FilterCutoff), "HPF18 / HPF6: measured at cutoffs 340-960");
-        }
-        if r.lo[dd] < -160 {
-            let why = "EG depth (with its boxes) under 96: law measured 96-448 (it stops at 448)";
-            g.add(flt(f, Filter1FilterCutoffEGDepth), why);
         }
     }
     g.need(AmplitudeLevel, 56, 511, "amplitude level: law measured 56-511");
-    // LFOs: speeds above 320 (108 Hz) are audio rate, which the control-rate LFO does not reproduce
-    if d.lfo[0] {
-        g.need(PitchLFOSpeed, 0, 320, "pitch LFO speed over 320: audio rate, not built");
-    }
-    if d.lfo[1] {
-        g.need(
-            FilterCutoffLFOSpeed,
-            0,
-            320,
-            "filter LFO speed over 320: audio rate, not built",
-        );
-    }
-    if d.lfo[0] && r.moved[LFO_SPEED] && r.hi[LFO_SPEED] > 320 {
-        let why = "pitch LFO speed (with its boxes) over 320: audio rate, not built";
-        g.add(PitchLFOSpeed, why);
-    }
-    if r.moved[LFO_ALL] {
-        // every LFO's speed (119) adds to each one's own
-        let speeds = [
-            (d.lfo[0], PitchLFOSpeed, r.hi[LFO_SPEED]),
-            (d.lfo[1], FilterCutoffLFOSpeed, q.get(FilterCutoffLFOSpeed)),
-            (d.lfo[2], AmplitudeLFOSpeed, q.get(AmplitudeLFOSpeed)),
-            (d.osc_lfo[0], Osc1OscillatorLFOSpeed, q.get(Osc1OscillatorLFOSpeed)),
-            (d.osc_lfo[1], Osc2OscillatorLFOSpeed, q.get(Osc2OscillatorLFOSpeed)),
-            (d.osc_lfo[2], Osc3OscillatorLFOSpeed, q.get(Osc3OscillatorLFOSpeed)),
-        ];
-        for (on, p, speed) in speeds {
-            if on && speed + r.hi[LFO_ALL] > 320 {
-                g.add(p, "LFO speed (with its boxes) over 320: audio rate, not built");
-            }
-        }
-    }
-    if d.lfo[2] {
-        g.need(
-            AmplitudeLFOSpeed,
-            0,
-            320,
-            "amplitude LFO speed over 320: audio rate, not built",
-        );
-        g.need(AmplitudeLFOPhase, 0, 0, "amplitude LFO phase: measured at 0 only");
-    }
+    // LFO speeds above 320 (108 Hz up to 1357 Hz at 415, with the boxes too) are audio rate: the engine takes shorter control steps
     // part
-    if q.on(PortamentoMaster) && q.on(PartPortamentoSwitch) {
-        if r.moved[PORTA] && q.get(PartPortamentoTimeMode) & 1 != 0 {
-            let why = "controller box on the portamento time in time modes 1 and 3: not built";
-            g.add(PartPortamentoTime, why);
-        }
-        g.need(PartLegatoSlope, 0, 0, "legato slope: measured at 0 only");
+    // (the legato slope has no effect: 3 and 7 play as 0)
+    if q.on(PortamentoMaster) && q.on(PartPortamentoSwitch) && r.moved[PORTA] && q.get(PartPortamentoTimeMode) & 1 != 0
+    {
+        let why = "controller box on the portamento time in time modes 1 and 3: not built";
+        g.add(PartPortamentoTime, why);
     }
     g.need(PartVolume, 100, 100, "part volume: measured only at 100");
     g.need(PartPan, 64, 64, "part pan: measured only at centre");
-    g.need(PartFEGDepth, 32, 96, "part FEG depth offset: law measured 32-96");
+    g.need(PartFEGDepth, 32, 126, "part FEG depth offset: law measured 32-126");
     g.need(PartMicroTuningScale, 0, 0, "micro tuning: not built");
     for (k, on) in part_lfo_dests(q) {
         let why = match on {
-            56..=63 | 79..=85 | 87 | 88 => continue,
+            56..=63 | 79..=88 => continue,
             ..=55 => "part LFO destination: the host's (effect parameter)",
-            86 => "part LFO destination on the modifier: out of scope",
             _ => "part LFO destination: not built",
         };
         g.add(PartLfoLFODestination1 + 2 * k, why);
-    }
-    if part_lfo_dests(q).next().is_some() {
-        g.need(PartLfoPartLFORandomSpeedDepth, 0, 0, "part LFO random speed: not built");
     }
 }
 
@@ -618,7 +552,7 @@ pub fn describe(q: &Patch) -> PlanDesc {
         let (pw_box, wave_box) = (on(refdest::PW), on(refdest::WAVE));
         let pulse = get(Osc1OscillatorWave) == 2;
         let pw_lfo = get(Osc1OscillatorPulseWidthLFODepth) != 128 || (n < 2 && pw_box) || on(refdest::PW_LFO);
-        let pw_eg = (pulse || wave_box) && get(Osc1OscillatorPulseWidthEGDepth) != 128;
+        let pw_eg = (pulse || wave_box) && (get(Osc1OscillatorPulseWidthEGDepth) != 128 || on(refdest::PW_EG));
         let pw_vel = get(Osc1OscillatorPulseWidthVelocitySensitivity) != 256;
         let pw_active = get(Osc1OscillatorPulseWidth) != 128 || pw_lfo || pw_eg || pw_vel || (n == 2 && pw_box);
         // oscillator 3 silent still modulates oscillators 1 and 2 with all that shapes its waveform
@@ -637,8 +571,8 @@ pub fn describe(q: &Patch) -> PlanDesc {
         let lfo = get(Osc1OscillatorSelfSyncLFODepth) != 256 || on(refdest::SYNC_LFO);
         let sync_vel = get(Osc1OscillatorSelfSyncPitchVelocitySensitivity) != 256;
         d.sync[n] = get(Osc1OscillatorSelfSyncPitch) != 0 || sync_vel || eg || lfo || on(refdest::SYNC);
-        let sh_eg = get(Osc1OscillatorWaveShaperEGDepth) != 128;
-        let sh_lfo = get(Osc1OscillatorWaveShaperLFODepth) != 128;
+        let sh_eg = get(Osc1OscillatorWaveShaperEGDepth) != 128 || on(refdest::SHAPER_EG);
+        let sh_lfo = get(Osc1OscillatorWaveShaperLFODepth) != 128 || on(refdest::SHAPER_LFO);
         let sh_vel = get(Osc1OscillatorWaveShaperVelocitySensitivity) != 256;
         let sh = get(Osc1OscillatorWaveShaper) != 0 || sh_eg || sh_lfo || sh_vel || on(refdest::SHAPER);
         d.shaper[n] = (!pulse || wave_box) && sh;
@@ -661,10 +595,10 @@ pub fn describe(q: &Patch) -> PlanDesc {
     d.pitch_eg =
         (0..3).any(|n| (d.sounds(n) || (n == 2 && d.mod3)) && q.get(osc(n, Osc1OscillatorPitchEGDepth)) != 247);
     d.noise = q.on(NoiseGeneratorOutLevel) || box_on(q, refdest::NOISE, None) || part_lfo_on(q, 85, None);
-    d.mod_eg = q.get(ModifierWaveFolderEGDepth) != 128;
-    d.mod_lfo = q.get(ModifierWaveFolderLFODepth) != 128;
+    d.mod_eg = q.get(ModifierWaveFolderEGDepth) != 128 || box_on(q, refdest::FOLD_EG, None);
+    d.mod_lfo = q.get(ModifierWaveFolderLFODepth) != 128 || box_on(q, refdest::FOLD_LFO, None);
     let fold_vel = q.get(ModifierWaveFolderVelocitySensitivity) != 256;
-    d.folder = q.on(ModifierWaveFolder) || fold_vel || d.mod_eg || d.mod_lfo;
+    d.folder = q.on(ModifierWaveFolder) || fold_vel || d.mod_eg || d.mod_lfo || box_on(q, refdest::FOLD, None);
     d.filter = core::array::from_fn(|f| match q.get(flt(f, Filter1FilterType)) {
         t if t < FILTER_TYPES => t as u8,
         _ => 0,

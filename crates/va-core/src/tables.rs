@@ -36,6 +36,7 @@ pub struct LawTables {
     pub inv_tau_feg_release: [f32; 256],
     pub inv_tau_rel_base: [f32; 256],
     pub lfo_hz: [f32; 416],
+    pub part_lfo_hz: [f32; 64],
     pub porta_rate: [f32; 128],
     pub lfo_amp: [f32; 256],
     pub pan_far: [f32; 65],
@@ -75,6 +76,7 @@ impl LawTables {
         fill(&mut self.pitch_semi, |i| pitch_depth_semi(i - 247) as f32);
         fill(&mut self.osc_level, osc_level);
         fill(&mut self.lfo_hz, |i| lfo_hz(i) as f32);
+        fill(&mut self.part_lfo_hz, |i| part_lfo_hz(i) as f32);
         fill(&mut self.porta_rate, |i| porta_rate(i) as f32);
         fill(&mut self.lfo_amp, |i| lfo_amp_law(i - 128));
         fill(&mut self.fm_idx, fm_index);

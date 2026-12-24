@@ -2,7 +2,6 @@
 //! A patch's laws applied for a sample rate and a model: the [`Sound`] the audio thread plays. Main thread
 //! (the math library); no allocation.
 use crate::data::filters::{HP_TAB, VEL_CUT, VEL_FEG, VEL_FEG_X, VEL_X};
-use crate::data::folder::{FOLD_TEX_A, FOLD_TEX_B, FOLD_TEX_C, FOLD_TEX_D};
 use crate::data::laws::*;
 use crate::kernel::kernel_for;
 use crate::laws::*;
@@ -92,6 +91,11 @@ fn oscillators(s: &mut Sound, q: &Patch, sr: f64, m: &ModelParams, curve: &[f64;
         let wave = get(Osc1OscillatorWave);
         s.wave[n] = wave as u8;
         s.osc[n] = osc_level(get(Osc1OscillatorOutLevel));
+        s.osc_sign[n] = if get(Osc1OscillatorOutInvertEnable) != 0 {
+            -1.0
+        } else {
+            1.0
+        };
         s.pw_raw[n] = get(Osc1OscillatorPulseWidth) as f32;
         s.pw[n] = pulse_width(s.pw_raw[n]);
         (s.tab[n], s.stride[n]) = wave_table(wave, wave != 2 || s.plan.osc[n] != Wave::Pulse);
@@ -105,10 +109,6 @@ fn oscillators(s: &mut Sound, q: &Patch, sr: f64, m: &ModelParams, curve: &[f64;
             sr,
             m,
         );
-        s.shaper_eg[n] = SHAPER_EG.at_raw(get(Osc1OscillatorWaveShaperEGDepth));
-        // Pulse width EG depth (va-osc-eg-2026-12-16; osc 3 verified 2026-12-17): 2 * (depth - 128) raw PW steps at EG level 1.
-        s.pw_eg[n] = (2 * (get(Osc1OscillatorPulseWidthEGDepth) - 128)) as f32;
-        s.shaper_lfo[n] = SHAPER_LFO.at_raw(get(Osc1OscillatorWaveShaperLFODepth));
         s.pw_depth[n] = (get(Osc1OscillatorPulseWidthLFODepth) - 128) as f32;
         let first = [
             Osc1OscillatorLFOWave,
@@ -294,6 +294,7 @@ fn amplitude_and_part(s: &mut Sound, q: &Patch, sr: f64, m: &ModelParams, curve:
     // noise: out select 1 skips the filters (va-units-2026-12-14 U: through LPF24 at 300, select 0 -54.5 dB, 1 as unfiltered); the white
     // source's gain puts tone 64 at level 511 at the reference's -2.68 dB under a full-scale sine (RMS, U N_l511 against CAL_a)
     s.noise_sel = q.get(NoiseGeneratorOutSelect) != 0;
+    s.osc_amp = core::array::from_fn(|n| q.get(osc(n, Osc1OscillatorOutSelect)) != 0 && s.plan.sounds(n));
     s.noise_gain = m.noise_gain;
     s.vel_noise = level_velocity_law(sensitivity(q, NoiseGeneratorOutLevelVelocitySensitivity), curve);
 }
@@ -483,6 +484,8 @@ fn levels(s: &mut Sound, q: &Patch, sr: f64, m: &ModelParams) {
     s.sat_k = one_pole(5.0, sr); // shortcut: the 5 Hz corner of the DC removal is not measured (only that no DC remains)
     s.level_base = db(level_db) as f32;
     s.level = (db(level_db) * (g * amp_gain)) as f32;
+    s.amp_route =
+        (1.0 / (db(level_db - f64::from(AMP_LEVEL.at_raw(q.get(AmplitudeLevel))) - m.calibration_db) * g)) as f32;
     // the synced sound's high-pass (va-units-2026-12-14 S: the windowed slave's waveform at sync 4-64 fits within 1e-5 of its energy only
     // through a first-order high-pass at 17 Hz, 16.8-17.5 at sync 4-12 and 64)
     let hz = f64::from(m.osc_highpass_hz);
@@ -518,6 +521,7 @@ fn part_lfo(s: &mut Sound, q: &Patch, sr: f64) {
         cycle: CYCLES[q.get(PartLfoUserLFOCycle).clamp(0, 6) as usize],
         slope: q.get(PartLfoUserLFOSlope) as u8,
         rate: (part_lfo_hz(q.get(PartLfoLFOSpeed)) / sr) as f32,
+        random: q.get(PartLfoPartLFORandomSpeedDepth) as f32 / 128.0,
         phase0: START_PHASE[q.get(PartLfoLFOPhase).clamp(0, 5) as usize],
         delay: seconds(PartLfoLFODelayTime),
         fade_in: seconds(PartLfoLFOFadeInTime),
@@ -537,10 +541,10 @@ fn part_lfo(s: &mut Sound, q: &Patch, sr: f64) {
             0.0
         }
     };
-    for (k, d) in part_lfo_dests(q).filter(|&(_, d)| matches!(d, 79..=85 | 87 | 88)) {
+    for (k, d) in part_lfo_dests(q).filter(|&(_, d)| matches!(d, 79..=88)) {
         pl.slot[usize::from(pl.slots)] = PartLfoSlot {
             dest: d as u8,
-            depth: q.get(PartLfoLFODepth1 + 2 * k) as u8,
+            from: k as u8,
             osc_ratio: core::array::from_fn(|n| {
                 ratio(
                     osc(n, Osc1LFOBox1Switch) + k,
@@ -559,25 +563,11 @@ fn part_lfo(s: &mut Sound, q: &Patch, sr: f64) {
 }
 
 fn folder(s: &mut Sound, q: &Patch, sr: f64, m: &ModelParams, curve: &[f64; 128]) {
-    const Q15: f32 = 1.0 / 32768.0;
-    let texture = q.get(ModifierWaveFolderTexture) as usize;
     let sens = sensitivity(q, ModifierWaveFolderVelocitySensitivity);
-    let eg = q.get(ModifierWaveFolderEGDepth) - 128;
-    let lfo_depth = q.get(ModifierWaveFolderLFODepth) - 128;
-    let kind = u8::from(q.get(ModifierWaveFolderType) != 0);
     s.folder = Folder {
-        depth: q.get(ModifierWaveFolder) as u8,
-        kind,
+        kind: u8::from(q.get(ModifierWaveFolderType) != 0),
         has_vel: sens != 0,
         vel: velocity_steps(curve, sens, |x| (x / 128.0).round_(), 255.0, |x| x as i16),
-        tex_a: f32::from(FOLD_TEX_A[texture]) * Q15,
-        tex_b: f32::from(FOLD_TEX_B[texture]) * Q15,
-        tex_c: f32::from(FOLD_TEX_C[texture]) * Q15 * 16.0,
-        tex_d: f32::from(FOLD_TEX_D[texture]) * Q15,
-        eg_dpt: eg as f32 * if kind != 0 { 0.01337 / 127.0 } else { 1.0 / 512.0 },
-        lfo_dpt: lfo_depth as f32 * if kind != 0 { 0.00668 / 127.0 } else { 1.0 / 1024.0 },
-        eg_mix: -eg as f32 * (1.0 / 256.0),
-        lfo_mix: -lfo_depth as f32 * (1.0 / 512.0),
         ..Folder::default()
     };
     if s.plan.mod_eg {

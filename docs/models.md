@@ -35,8 +35,8 @@ things act over time (its behavior, code). The parameters are in [parameters.md]
 - **No model sets a parameter default.** Every parameter default is the `def` of its `PARAMS` entry
   (`crates/va-clap/src/params.rs`), which `Sound::default` copies (`crates/va-clap/src/sound.rs`); see `docs/parameters.md`.
 - The model's **hidden settings** are the raw patch parameters: 671 values in `core/params.inc`. CLAP
-  parameters show 70 of them (55 controller box destinations and 7 part offsets, `docs/parameters.md`, and
-  the 8 knobs' values); the other 601 are hidden. A sound's raw values are saved with the patch text and the CLAP
+  parameters show 90 of them (75 controller box destinations and 7 part offsets, `docs/parameters.md`, and
+  the 8 knobs' values); the other 581 are hidden. A sound's raw values are saved with the patch text and the CLAP
   state.
 
 ## The model file format
@@ -96,14 +96,12 @@ last x of the table). "Effect" is what the engine uses the table for.
 | `NOISE_CORNER` | `crates/va-core/src/data/laws.rs` | `Law` (knots) | 0..127 | the same | noise tone (raw) to the shelf's corner (Hz) |
 | `RING` | `crates/va-core/src/data/laws.rs` | `Law` (knots) | 16..255 | the file's comment: measurement run va-units-2026-12-14 (a sine carrier at key 60, a sine on oscillator 3 at 622 Hz: the carrier and the two product lines) | ring level (raw) to the product's share of the output |
 | `WAVE_SHAPER` | `crates/va-core/src/data/laws.rs` | `Law` (knots) | -1..1 | the file's comment: measurement run va-units-2026-12-14 (a sine at key 48 at 19 shaper values 4-255, harmonics 1-100 with the 16.7 Hz high-pass undone) | wave shaper curve H(u) on [-1, 1] for a sine oscillator |
-| `SHAPER_EG` | `crates/va-core/src/data/laws.rs` | `Law` (knots) | 1..255 | the same (8 EG depth takes at sustain 511 and 256) | wave shaper EG depth (raw) to shaper steps at the oscillator EG's top |
-| `SHAPER_LFO` | `crates/va-core/src/data/laws.rs` | `Law` (knots) | 160..255 | the same (3 LFO depth takes at speed 150) | wave shaper LFO depth (raw) to shaper steps at the oscillator LFO's peak |
 | `FC` | `crates/va-core/src/data/filters.rs` | `FC_X`, `FC_Y` | 0..1023 | the file's comment: measurement run va-round5, batches F1-F3 (a held saw through each filter against the same saw through thru) | filter cutoff (raw) to Hz, log-frequency between knots |
 | `RES_GAIN` | `crates/va-core/src/data/filters.rs` | `RES_GAIN_X`, `RES_GAIN_Y` | 0..255 | the same | resonance to the pass-band gain (dB) |
 | `HP24` | `crates/va-core/src/data/filters.rs` | `HP24_X`, `HP24_Y` | 16.542..159.788 | the same | HPF24's output gain (dB) by log2 fc x 12 |
-| `HP18` | `crates/va-core/src/data/filters.rs` | `HP18_X`, `HP18_Y` | 69.155..159.788 | the same | HPF18's output gain (dB) by log2 fc x 12 |
+| `HP18` | `crates/va-core/src/data/filters.rs` | `HP18_X`, `HP18_Y` | 16.341..173.000 | the same | HPF18's output gain (dB) by log2 fc x 12 |
 | `HP12` | `crates/va-core/src/data/filters.rs` | `HP12_X`, `HP12_Y` | 16.542..165.645 | the same | HPF12's output gain (dB) by log2 fc x 12 |
-| `HP6` | `crates/va-core/src/data/filters.rs` | `HP6_X`, `HP6_Y` | 69.155..159.788 | the same | HPF6's output gain (dB) by log2 fc x 12 |
+| `HP6` | `crates/va-core/src/data/filters.rs` | `HP6_X`, `HP6_Y` | 16.341..173.000 | the same | HPF6's output gain (dB) by log2 fc x 12 |
 | `BP6` | `crates/va-core/src/data/filters.rs` | `BP6_X`, `BP6_Y` | 16.341..172.461 | the same | BPF6's output gain (dB) at resonance 0 by log2 fc x 12 |
 | `KEY_FOLLOW_SEMIS` | `crates/va-core/src/data/filters.rs` | `[f32; 6]` | 6 entries | the file's comment: F2, 1/3, 1/2, 2/3, 1 and 2 octaves an octave, keys 36-96, within 0.03 semitone | semitones the cutoff moves for each key away from key 60, by the key-follow setting 0-5 (`crates/va-core/src/laws.rs`) |
 | `VEL` | `crates/va-core/src/data/filters.rs` | `VEL_X` | 1..127 | the file's comment: F2, key 60, sensitivities -255..+255 at velocities 1/32/64/96/127, within 1.1 semitone | the velocity values the cutoff velocity law is measured at |
@@ -122,7 +120,7 @@ document them), reproduced so that a patch carries the reference's raw values.
 |---|---|---|---|---|---|
 | `core/params.inc` | 671 | `int16_t` | one `lo..hi` and one `def` a line, in the file | the reference's published parameter interface (the file's comment) | the sound the engine plays: the core applies its measured laws to these values, and `not_covered` reports every value the engine does not reproduce by a measured law |
 
-The shell exposes 62 of them besides the knobs: 55 as controller box destinations (61 destinations, ids 14-37, 40-43, 45-66, 68-78 of
+The shell exposes 82 of them besides the knobs: 75 as controller box destinations (81 destinations, ids 14-37, 40-43, 45-66, 68-78, 90-109 of
 `docs/parameters.md`; ids 35-37, 45, 46 and 51 have no raw parameter) and 7 as part offsets (ids 79-85). It saves the rest with the patch text (`vcore-patch/1`) and the CLAP state
 (`oscairn-va-state 5`); the knobs (ids 3-10) are the raw `PartAssignableKnobNValue` over 1023.
 

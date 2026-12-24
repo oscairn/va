@@ -306,19 +306,3 @@ pub(crate) static WAVE_SHAPER: Law = Law {
     x: &WAVE_SHAPER_X,
     y: &WAVE_SHAPER_Y,
 }; // measured -1..1
-   // wave shaper EG depth -> shaper steps at the oscillator EG's top: 2 (depth - 128), measured at 1, 64, 96, 160, 192, 224, 255 (sustain
-   // 511) and 192 (sustain 256), every take exact to the integer (-52 to -56 dB residual); measured 1..255
-pub(crate) static SHAPER_EG_X: [f32; 2] = [1.0, 255.0];
-pub(crate) static SHAPER_EG_Y: [f32; 2] = [-254.0, 254.0];
-pub(crate) static SHAPER_EG: Law = Law {
-    x: &SHAPER_EG_X,
-    y: &SHAPER_EG_Y,
-}; // measured 1..255
-   // wave shaper LFO depth -> shaper steps at the oscillator LFO's peak: depth - 128, measured at 160, 192, 255 (+-32, +-64, +-127/-128
-   // from 128, -49 to -50 dB median residual); measured 160..255
-pub(crate) static SHAPER_LFO_X: [f32; 2] = [1.0, 255.0];
-pub(crate) static SHAPER_LFO_Y: [f32; 2] = [-127.0, 127.0];
-pub(crate) static SHAPER_LFO: Law = Law {
-    x: &SHAPER_LFO_X,
-    y: &SHAPER_LFO_Y,
-}; // measured 160..255

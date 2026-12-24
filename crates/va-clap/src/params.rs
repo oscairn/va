@@ -34,7 +34,7 @@ pub const PART_RELEASE: usize = 85;
 /// The part's motion sequence lanes 1-4 as controller box sources, as the host computes them; not saved.
 pub const MOTION1: usize = 86;
 pub const MOTION4: usize = 89;
-pub const COUNT: usize = 90;
+pub const COUNT: usize = 110;
 
 pub struct Param {
     pub name: &'static str,
@@ -188,6 +188,26 @@ pub static PARAMS: [Param; COUNT] = [
     own("Motion Lane 2", "", 0.0, 1.0, 0.0),
     own("Motion Lane 3", "", 0.0, 1.0, 0.0),
     own("Motion Lane 4", "", 0.0, 1.0, 0.0),
+    dest(dest::PEG_ATTACK, "Pitch EG Attack", 0, 255, 0, raw::PitchEGAttackTime),
+    dest(dest::PEG_RELEASE, "Pitch EG Release", 0, 255, 115, raw::PitchEGReleaseTime),
+    dest(dest::PW_EG1, "Osc 1 Pulse Width EG Depth", 1, 255, 128, raw::Osc1OscillatorPulseWidthEGDepth),
+    dest(dest::PW_EG2, "Osc 2 Pulse Width EG Depth", 1, 255, 128, raw::Osc2OscillatorPulseWidthEGDepth),
+    dest(dest::PW_EG3, "Osc 3 Pulse Width EG Depth", 1, 255, 128, raw::Osc3OscillatorPulseWidthEGDepth),
+    dest(dest::SHAPER_EG1, "Osc 1 Wave Shaper EG Depth", 1, 255, 128, raw::Osc1OscillatorWaveShaperEGDepth),
+    dest(dest::SHAPER_EG2, "Osc 2 Wave Shaper EG Depth", 1, 255, 128, raw::Osc2OscillatorWaveShaperEGDepth),
+    dest(dest::SHAPER_EG3, "Osc 3 Wave Shaper EG Depth", 1, 255, 128, raw::Osc3OscillatorWaveShaperEGDepth),
+    dest(dest::SHAPER_LFO1, "Osc 1 Wave Shaper LFO Depth", 1, 255, 128, raw::Osc1OscillatorWaveShaperLFODepth),
+    dest(dest::SHAPER_LFO2, "Osc 2 Wave Shaper LFO Depth", 1, 255, 128, raw::Osc2OscillatorWaveShaperLFODepth),
+    dest(dest::SHAPER_LFO3, "Osc 3 Wave Shaper LFO Depth", 1, 255, 128, raw::Osc3OscillatorWaveShaperLFODepth),
+    dest(dest::FOLD, "Wave Folder", 0, 255, 0, raw::ModifierWaveFolder),
+    dest(dest::FOLD_EG, "Wave Folder EG Depth", 1, 255, 128, raw::ModifierWaveFolderEGDepth),
+    dest(dest::FOLD_LFO, "Wave Folder LFO Depth", 1, 255, 128, raw::ModifierWaveFolderLFODepth),
+    dest(dest::FOLD_TEXTURE, "Wave Folder Texture", 0, 255, 128, raw::ModifierWaveFolderTexture),
+    dest(dest::MOD_LFO_SPEED, "Modifier LFO Speed", 0, 415, 208, raw::ModifierLFOSpeed),
+    dest(dest::PLFO_SPEED, "Part LFO Speed", 0, 63, 32, raw::PartLfoLFOSpeed),
+    dest(dest::PLFO_DEPTH1, "Part LFO Depth 1", 0, 127, 0, raw::PartLfoLFODepth1),
+    dest(dest::PLFO_DEPTH2, "Part LFO Depth 2", 0, 127, 0, raw::PartLfoLFODepth2),
+    dest(dest::PLFO_DEPTH3, "Part LFO Depth 3", 0, 127, 0, raw::PartLfoLFODepth3),
 ];
 
 /// The names of a stepped parameter's values, where they are choices: a host's list shows names, not 0..4.

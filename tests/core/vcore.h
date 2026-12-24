@@ -15,7 +15,7 @@ enum Param : uint16_t {
     kParamCount
 };
 constexpr uint32_t kMaxVoices = 64;
-constexpr int kTabN = 2048, kLevels = 41, kSources = 22, kDests = 61, kCurveCount = 219;
+constexpr int kTabN = 2048, kLevels = 41, kSources = 22, kDests = 81, kCurveCount = 219;
 constexpr float kTabPeak = 1.281f;
 // The destinations the tests name (crates/va-core/src/sound.rs `dest`).
 enum Dest : uint8_t { DPitchDepth1, DPitchDepth2, DOscLevel1, DOscLevel2, DCutoff, DFegDepth, DReso, DFegAttack, DFegDecay,
@@ -46,10 +46,10 @@ struct Lfo { float rate; uint8_t wave; bool reset; float phase0, delay, fadeRate
 struct Sound {
     struct Filter { uint8_t type; float cut, feg, res, keyFollow; };
     struct Box { uint8_t src, curve; float ratio, off; };
-    struct PartLfoSlot { uint8_t dest, depth; float oscRatio[3], fltRatio[2]; };
+    struct PartLfoSlot { uint8_t dest, from; float oscRatio[3], fltRatio[2]; };
     struct PartLfo {
         uint8_t slots, wave, reset, cycle, slope;
-        float rate, phase0, delay, fadeIn, hold, fadeOut;
+        float rate, random, phase0, delay, fadeIn, hold, fadeOut;
         int8_t step[16];
         PartLfoSlot slot[3];
     };

@@ -189,7 +189,7 @@ raw 658 (also without the LFO, L2 W_static_c636: 657; at 500 it reads 469, at 80
 cutoff law of noise through the filter, open with the converter's cutoff investigation.
 With key-on reset off, each voice of the reference runs its own LFO and its phase at a note's start is not tied to the
 note-on or to a running clock (18 note starts, two voices at once 25 degrees apart); the engine starts each note at a
-uniform random phase. Speeds above 320 (161-1357 Hz in the reference) are not built.
+uniform random phase. Speeds above 320 (110-1357 Hz): "the AN-X gaps of 2026-12-24" below.
 
 # Acceptance: the controller boxes against the reference
 
@@ -341,3 +341,21 @@ plays every release to the envelope's end.
 | case | reference | engine | result |
 |---|---|---|---|
 | a released note whose bound falls below -96 dBFS before its envelope ends (tests/core quiet_end: a saw at level 0.001, release 200: the envelope's own end 6.12 s after the note-off) | plays to the envelope's end | ends at the bound's -96 dBFS (2.27 s there; with the level box moved to its top 0.1 s before, its output under -96 dBFS over the last 50 ms) | known difference (deliberate, approved by the owner) |
+
+# Acceptance: the AN-X gaps of 2026-12-24 (after 0.18.2)
+
+Probes measurement run va-anx-gaps-2026-12-24, one sound at a time at 44.1 kHz; the engine renders the same patches.
+
+| quantity | reference | engine | tolerance | result |
+|---|---|---|---|---|
+| audio-rate pitch LFO (336, 400, 415: the sidebands of a sine) | -37.3, -55.2, -60.1 and -15.7 dB | within 0.1 dB | 0.5 dB | pass (tests/core) |
+| edge of a slow square LFO (speeds 150, 208, 280; amplitude and pitch), 10 to 90 % | 363-366 us | 290-293 us (as before) | - | known difference (inaudible; the engine's ramp over a control step) |
+| filter EG depth 64-128 and boxes past 64, filters 1 and 2 (harmonics 2-10) | - | within 0.2 dB | 0.25 dB | pass |
+| part FEG depth 32, 64, 96, 110, 126 (harmonics over the takes' noise) | - | within 0.35 dB | 0.35 dB | pass |
+| HPF18 / HPF6 pass-band gain at 0-300 and 980-1023 | -2.37 to +5.32 / -0.87 to +19.93 dB | within 0.05 dB | 0.08 dB | pass |
+| amplitude LFO phases 0, 3, 4, 8 (the level along the note) | - | sine and triangle within 0.01 dB; saw and square within 0.5 dB on their edges | 0.5 dB | pass |
+| boxes on 126, 132, 407 (EG depths) | between the statics half a step apart that the law names | the same place | the bracket | pass |
+| boxes on 133, 406, 408, 409, 403, 56, 57 (58 and 59 taken as 57) | sound as the static value the law names | that value | exact | pass (133 and 408: whole or half steps not told apart) |
+| part LFO on the wave folder's texture (depth 32, second harmonic) | swings 8.9 dB | 9.0 dB | 0.4 dB | pass |
+| part LFO random speed (depths 34, 64, 127; 409 cycles) | one rate a cycle, over 1 +- depth / 128; the fastest rarer than uniform (Kolmogorov distance 0.122, 5 % limit 0.067), mean rate 0.93-1.00 | uniform over the same range | - | known difference (the distribution) |
+| oscillator 3's ring level (0, 255); legato slope (0, 3, 7) | no effect | no effect | - | pass |
