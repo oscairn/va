@@ -95,7 +95,7 @@ The output is the same bit for bit (`vcbench bench` prints its hash). From CI's 
 | first-level data read misses, the same | 1,831 / 3,158 | 2,008 / 3,543 | |
 
 The plugin's text went from 1,606,120 to about 1,204,000 bytes, but the misses of a block are not about size: 8 voices over 5 sounds touch
-about 400 lines (26 KB), which fit the cache. They come from three lines that run every step falling in one of the 256 two-way sets, 120
+about 400 lines (26 KB), which fit the cache. What varies is how often three lines that run every step fall in one of the 256 two-way sets, 120
 misses a block each time. With the shared loops alone that made 1,522 misses in CI and 649 in a local container, the same code. So all
 of a plain step is now in `.text.hot.va`, the shell's `Audio::render` (the step loop is inlined there) with it: 31 KB in one piece, under the
 cache's 32, where no set can get three of its lines. Six builds with other hashes gave four layouts and 867-902 misses. Code added to
