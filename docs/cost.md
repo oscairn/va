@@ -80,20 +80,29 @@ before the next; the drift's knots advance a lane at a time. The output is the s
 - Linux arm64 builds are scheduled for the Cortex-A53 (`.cargo/config.toml`). Releases before were built for a generic core; the
   instruction set is the same arm64 baseline.
 
-The output is the same bit for bit (`vcbench bench` prints its hash). `cg.sh` in one container, both with the A53's schedule:
+The output is the same bit for bit (`vcbench bench` prints its hash). From CI's `cost-gates` job:
 
 | case | before (38ec6ee) | after | |
 |---|---|---|---|
-| 8 held | 77,549 | 67,653 | -13 % |
-| hosted, 8 held | 78,632 | 69,584 | -12 % |
-| hosted, 8 held over 5 sounds | 213,257 | 190,937 | -10 % |
-| hosted, 8 held over 8 sounds | 339,841 | 304,129 | -11 % |
-| first-level instruction misses, hosted, 8 held in 1 / 5 sounds | 224 / 958 | 178 / 649 | |
-| first-level data read misses, the same | 1,805 / 3,181 | 1,972 / 3,492 | |
-| the plugin's text, bytes | 1,606,120 | 1,203,864 | -25 % |
+| 1 held | 42,443 | 37,515 | -12 % |
+| 8 held | 77,531 | 67,539 | -13 % |
+| 16 held | 148,019 | 128,003 | -14 % |
+| pattern | 49,562 | 43,801 | -12 % |
+| hosted, 8 held | 78,617 | 69,409 | -12 % |
+| hosted, 8 held over 5 sounds | 213,082 | 190,362 | -11 % |
+| hosted, 8 held over 8 sounds | 339,666 | 303,314 | -11 % |
+| first-level instruction misses, hosted, 8 held in 1 / 5 sounds | 230 / 940 | 226 / 867 | |
+| first-level data read misses, the same | 1,831 / 3,158 | 2,008 / 3,543 | |
+
+The plugin's text went from 1,606,120 to about 1,204,000 bytes, but the misses of a block are not about size: 8 voices over 5 sounds touch
+about 400 lines (26 KB), which fit the cache. They come from three lines that run every step falling in one of the 256 two-way sets, 120
+misses a block each time. With the shared loops alone that made 1,522 misses in CI and 649 in a local container, the same code. So all
+of a plain step is now in `.text.hot.va`, the shell's `Audio::render` (the step loop is inlined there) with it: 31 KB in one piece, under the
+cache's 32, where no set can get three of its lines. Six builds with other hashes gave four layouts and 867-902 misses. Code added to
+that section must keep it under 32 KB.
 
 On the device (Cortex-A53, `vcbench bench`, one run, µs per 128-frame block; runs differ by about 4 %), the build as released before
-(generic) against this one:
+(generic) against this one, timed before the step's code was put in one section (not timed since):
 
 | sound | 8 voices, before | after | a voice, before | after |
 |---|---|---|---|---|
