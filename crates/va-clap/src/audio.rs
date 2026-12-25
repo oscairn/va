@@ -478,6 +478,7 @@ impl Audio {
                 }
             }
             MOTION1..=MOTION4 => self.core().set_panel(slot, 18 + id - MOTION1, x),
+            FOLLOWER1..=FOLLOWER16 => self.core().set_panel(slot, 22 + id - FOLLOWER1, x),
             LEVEL | PAN => {
                 let gain = &mut self.gain[slot];
                 *(if id == LEVEL { &mut gain.0 } else { &mut gain.1 }) = x;

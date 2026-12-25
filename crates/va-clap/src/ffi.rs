@@ -804,7 +804,7 @@ static PARAMS_EXT: clap_plugin_params = clap_plugin_params {
 
 // oscairn.ui: every parameter has a hint. Roles for the role banks; the filter and amplitude envelopes' times as two envelope views (attack,
 // decay, release: their sustain levels are not parameters); the knobs, ribbon and switches, and filter 2's cutoff, EG depth and resonance,
-// the part's offsets and the motion lanes as one group each.
+// the part's offsets, the motion lanes and the envelope followers as one group each.
 unsafe extern "C" fn ui_hint(_: *const clap_plugin, id: clap_id, hint: *mut oscairn_param_hint) -> bool {
     use oscairn_field::*;
     use oscairn_role::*;
@@ -825,6 +825,7 @@ unsafe extern "C" fn ui_hint(_: *const clap_plugin, id: clap_id, hint: *mut osca
         (KNOB1..RIBBON, _) => group(1),
         (PART_CUTOFF..=PART_RELEASE, _) => group(6),
         (MOTION1..=MOTION4, _) => group(7),
+        (FOLLOWER1..=FOLLOWER16, _) => group(8),
         (RIBBON | SWITCH1 | SWITCH2 | FOOT2 | FOOT_SWITCH, _) => group(2),
         (_, Some(dest::OSC_LEVEL1)) => role(OSCAIRN_ROLE_LEVEL_1, 0),
         (_, Some(dest::OSC_LEVEL2)) => role(OSCAIRN_ROLE_LEVEL_1 + 1, 0),

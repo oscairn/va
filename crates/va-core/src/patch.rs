@@ -264,6 +264,7 @@ pub(crate) fn stored(q: &Patch) -> [i16; DESTS] {
     put(FOLD_LFO, q.get(ModifierWaveFolderLFODepth));
     put(FOLD_TEXTURE, q.get(ModifierWaveFolderTexture));
     put(MOD_LFO_SPEED, q.get(ModifierLFOSpeed));
+    put(MEG_RELEASE, q.get(ModifierEGReleaseTime));
     put(PLFO_SPEED, q.get(PartLfoLFOSpeed));
     put(AMP_ATTACK, q.get(AmplitudeEGAttackTime));
     put(AMP_DECAY, q.get(AmplitudeEGDecayTime));
@@ -292,20 +293,15 @@ fn unbuilt_dest(d: i32) -> &'static str {
         ..=51 | 151..=374 | 377..=400 => {
             "controller box on an effect, send, arpeggio, motion sequence or part mixing parameter: the host's, not the engine's"
         }
-        410.. => "controller box on the wave folder's type or the modifier EG's times: not built",
+        410.. => "controller box on the wave folder's type or the modifier EG's attack or decay: not built",
         _ => "controller box destination: not built",
     }
 }
 
-/// The highest raw value each box destination reaches, and whether its boxes move it at all: a knob source at the patch's own knob
-/// value, any other source over its whole range (a performance controller); the boxes' outputs summed as the reference does
-/// (compile.rs `box_raw`).
-struct Reach {
-    hi: [i32; DESTS],
-    moved: [bool; DESTS],
-}
-fn reach(q: &Patch, gap: &mut dyn FnMut(usize, &'static str)) -> Reach {
-    let (mut lo, mut hi, mut any) = ([0f32; DESTS], [0f32; DESTS], [false; DESTS]);
+/// The highest raw value each box destination reaches: a knob source at the patch's own knob value, any other
+/// source over its whole range (a performance controller); the boxes' outputs summed as the reference does (compile.rs `box_raw`).
+fn reach(q: &Patch, gap: &mut dyn FnMut(usize, &'static str)) -> [i32; DESTS] {
+    let (mut hi, mut any) = ([0f32; DESTS], [false; DESTS]);
     let osc_can: [bool; 3] =
         core::array::from_fn(|n| q.on(osc(n, Osc1OscillatorOutLevel)) || box_on(q, refdest::OSC_LEVEL, Some(n)));
     for b in boxes(q).filter(BoxRef::moves) {
@@ -342,7 +338,7 @@ fn reach(q: &Patch, gap: &mut dyn FnMut(usize, &'static str)) -> Reach {
         if source.is_some_and(|s| s >= SOURCES as i32) {
             gap(
                 source_param,
-                "controller box source: not built (sequenced and envelope-following sources)",
+                "controller box source: not built (the audio input's and the master's envelope followers)",
             );
             continue;
         }
@@ -366,26 +362,20 @@ fn reach(q: &Patch, gap: &mut dyn FnMut(usize, &'static str)) -> Reach {
         };
         let (a, z) = (box_output(from, b.off(), b.ratio()), box_output(to, b.off(), b.ratio()));
         for (_, &d) in list.iter().enumerate().filter(|&(k, _)| sounds(k)) {
-            lo[d] += a.min(z);
             hi[d] += a.max(z);
             any[d] = true;
         }
     }
     let mut st = stored(q);
     st[dest::FEG_DEPTH] += part_feg_offset(q.get(PartFEGDepth));
-    let at = |total: &[f32; DESTS]| {
-        core::array::from_fn(|d| {
-            let stored = i32::from(st[d]);
-            if any[d] {
-                i32::from(dest_raw(d, stored, total[d]))
-            } else {
-                stored
-            }
-        })
-    };
-    let (lo, hi): ([i32; DESTS], [i32; DESTS]) = (at(&lo), at(&hi));
-    let moved = core::array::from_fn(|d| lo[d] != i32::from(st[d]) || hi[d] != i32::from(st[d]));
-    Reach { hi, moved }
+    core::array::from_fn(|d| {
+        let stored = i32::from(st[d]);
+        if any[d] {
+            i32::from(dest_raw(d, stored, hi[d]))
+        } else {
+            stored
+        }
+    })
 }
 
 struct Gaps<'a> {
@@ -406,14 +396,13 @@ impl Gaps<'_> {
 
 /// Calls `gap` with every parameter value the core does not reproduce by a measured law (docs/coverage.md) and why.
 pub fn not_covered(q: &Patch, gap: &mut dyn FnMut(usize, &'static str)) {
-    use dest::*;
-    let r = reach(q, gap);
+    let hi = reach(q, gap);
     let d = describe(q);
     let mut g = Gaps { q, gap };
     // ageing (va-round7 X1 / G2, va-round8 D / R2, va-aging-2026-12-16): no effect on voltage drift (0-200 at drift 0 and 100,
     // 100-200 at drift 64); its deterministic 16-voice release-time spread is built for both amplitude and filter EGs.
     for n in 0..3 {
-        if !q.on(osc(n, Osc1OscillatorOutLevel)) && r.hi[dest::OSC_LEVEL[n]] <= 0 && !(n == 2 && d.mod3) {
+        if !q.on(osc(n, Osc1OscillatorOutLevel)) && hi[dest::OSC_LEVEL[n]] <= 0 && !(n == 2 && d.mod3) {
             continue;
         }
         // (oscillator 3's FM and ring levels have no effect: measured at 128 and at 255)
@@ -429,11 +418,6 @@ pub fn not_covered(q: &Patch, gap: &mut dyn FnMut(usize, &'static str)) {
     // LFO speeds above 320 (108 Hz up to 1357 Hz at 415, with the boxes too) are audio rate: the engine takes shorter control steps
     // part
     // (the legato slope has no effect: 3 and 7 play as 0)
-    if q.on(PortamentoMaster) && q.on(PartPortamentoSwitch) && r.moved[PORTA] && q.get(PartPortamentoTimeMode) & 1 != 0
-    {
-        let why = "controller box on the portamento time in time modes 1 and 3: not built";
-        g.add(PartPortamentoTime, why);
-    }
     g.need(PartVolume, 100, 100, "part volume: measured only at 100");
     g.need(PartPan, 64, 64, "part pan: measured only at centre");
     g.need(PartFEGDepth, 32, 126, "part FEG depth offset: law measured 32-126");

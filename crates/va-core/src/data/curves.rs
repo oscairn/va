@@ -6,9 +6,9 @@
 // (types 3, 10, 14, 16 and 17 and rows 0 and 2 of type 4) and every row past 145 at ratio +64, the pitch against the key's own
 // (va-gaps-2026-12-23 F, H, I: whole numbers within 0.3). Type 16's jagged values repeat exactly from take to take. The linear
 // curve (type 0, parameter 5) has no values here.
-use crate::laws::CurveDef;
+use crate::laws::{CurveDef, USER_CURVES};
 
-pub static CURVES: [CurveDef; 219] = [
+pub static CURVES: [CurveDef; 220] = [
     // the linear curve (laws.rs `curve_at` reads it without a table)
     CurveDef {
         kind: 0,
@@ -2843,6 +2843,21 @@ pub static CURVES: [CurveDef; 219] = [
             512, 512, 523, 533, 544, 556, 567, 577, 588, 599, 609, 620, 631, 643, 653, 664, 675, 685, 696, 707, 717,
             729, 740, 751, 761, 768, 768, 768, 768, 768, 768, 768, 768, 773, 784, 795, 805, 817, 828, 839, 849, 860,
             871, 881, 892, 904, 915, 925, 936, 947, 957, 968, 979, 991, 1001, 1012, 1023, 1024, 1024, 1024, 1024,
+        ],
+    },
+    // user curve 1 (bank 1, type 0), taken to be the reference's factory content (va-anx-last16-2026-12-25 C, two takes alike)
+    CurveDef {
+        kind: USER_CURVES,
+        p1: 0,
+        p2: 0,
+        y: [
+            602, 599, 596, 593, 590, 587, 583, 580, 577, 574, 571, 568, 564, 561, 558, 555, 552, 549, 545, 542, 538,
+            534, 531, 527, 523, 520, 516, 512, 509, 505, 501, 498, 494, 490, 487, 483, 479, 479, 479, 480, 480, 480,
+            481, 481, 481, 482, 482, 482, 483, 483, 483, 484, 484, 484, 485, 488, 492, 496, 500, 504, 508, 512, 516,
+            520, 524, 528, 532, 536, 540, 544, 548, 552, 557, 560, 564, 568, 571, 575, 579, 583, 587, 591, 594, 598,
+            602, 605, 609, 613, 617, 621, 625, 627, 629, 632, 634, 637, 639, 642, 644, 647, 649, 651, 654, 656, 659,
+            661, 664, 666, 669, 670, 672, 673, 675, 677, 678, 680, 682, 683, 685, 686, 688, 690, 691, 693, 695, 696,
+            698, 700,
         ],
     },
 ];

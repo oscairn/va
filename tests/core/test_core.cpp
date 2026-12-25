@@ -682,7 +682,7 @@ static void testCurves() {
         {14, 4, 0, 88454}, {14, 4, 2, 33459}, {15, 0, 1, 64806}, {15, 0, 2, 56379}, {15, 0, 3, 50002}, {15, 0, 4, 42325}, {15, 1, 3, 57892},
         {15, 1, 4, 50205}, {15, 3, 4, 60133}, {15, 4, 1, 70566}, {15, 5, 0, 69872}, {15, 5, 1, 70393}, {15, 5, 4, 62840},
         {18, 0, 0, 120445}, {18, 0, 2, 115556}, {19, 0, 1, 65248}, {19, 0, 2, 65248}, {19, 0, 3, 65248}, {19, 1, 3, 65248}};
-    CHECK(kCurveCount == 219 && sizeof published / sizeof published[0] == kCurveCount - 1);
+    CHECK(kCurveCount == 220 && sizeof published / sizeof published[0] == kCurveCount - 2);
     for (const auto& c : published) {
         const int id = findCurve(0, c.type, c.p1, c.p2);
         long sum = 0; bool onValues = id > 0;
@@ -713,6 +713,10 @@ static void testCurves() {
     CHECK(at(19, 3, 0, 0) == 0 && at(19, 3, 0, 64) == 512 && at(19, 3, 0, 127) == 1024);
     CHECK(findCurve(0, 19, 3, 0) == 145);  // >127: must not sign-overflow in Sound::Box::curve / Sound::KeyBox::curve
     CHECK(findCurve(0, 5, 2, 0) < 0 && findCurve(0, 3, 1, 7) < 0 && findCurve(0, 2, 0, 5) < 0 && findCurve(1, 0, 8, 0) < 0);  // not measured
+    // user curve 1 (bank 1, type 0), a dip at a quarter, and no preset under its table row's kind (va-anx-last16-2026-12-25 C)
+    auto user = [](int v) { return curveAt(findCurve(1, 0, 0, 0), curveKnot(v)); };
+    CHECK(findCurve(1, 0, 0, 0) == 219 && user(0) == 602 && user(36) == 479 && user(64) == 524 && user(127) == 700);
+    CHECK(findCurve(1, 1, 0, 0) < 0 && findCurve(2, 0, 0, 0) < 0);
     Gap g[64];
     Patch p = plain(); p.set(Box3ControllerSetSwitch, 1); p.set(Box3ControllerSetSource, 1); p.set(Box3ControllerSetPolarity, 0); p.set(Box3ControllerSetRatio, 136);
     p.set(Filter2FilterControllerBox3Switch, 0); p.set(Filter1FilterResonance, 0);
@@ -900,15 +904,15 @@ static void testPortamento() {
 }
 // A box on the portamento time (52) moves a glide under way (va-round7 A2: a glide 48 -> 60 at time 96 jumps to 60 when the wheel
 // takes the time to 0 through a -64 box; at time 64 a +64 box at the wheel's top slows it to time 127's 0.12 semitone a second).
-static double glideKeyAfter(int time, int ratio, double wheelAt, double at) {
+static double glideKeyAfter(int time, int ratio, double wheelAt, double at, int to = 60, int mode = 0) {
     const std::string t = "vcore-patch/1 VoltageDrift=0 AmplitudeEGReleaseTime=0 AmplitudeEGSustainLevel=511 AmplitudeEGDecayTime=255 Osc1OscillatorWave=4 "
-        "Osc2OscillatorOutLevel=0 Osc3OscillatorOutLevel=0 Filter1FilterType=0 Filter2FilterType=0 PortamentoMaster=1 PartPortamentoTime=" + std::to_string(time) +
+        "Osc2OscillatorOutLevel=0 Osc3OscillatorOutLevel=0 Filter1FilterType=0 Filter2FilterType=0 PortamentoMaster=1 PartPortamentoTimeMode=" + std::to_string(mode) + " PartPortamentoTime=" + std::to_string(time) +
         " Box1ControllerSetSwitch=1 Box1ControllerSetSource=1 Box1ControllerSetDestination=52 Box1ControllerSetRatio=" + std::to_string(ratio);
     Patch p; char e[200]; if (!readPatch(t.c_str(), p, e, sizeof e)) { std::printf("porta box: %s\n", e); ++failures; return 0; }
     auto core = std::make_unique<Core>(); core->prepare(48000); core->load(0, p); core->setGain(0, 1, 0);
     std::vector<float> l(size_t((at + 0.05) * 48000) + 4800, 0.f), r(l.size());
     core->noteOn(0, 0, 0, 48, 0.8f); core->render(l.data(), r.data(), 4800); core->noteOff(0); core->render(l.data(), r.data(), 4800);
-    core->noteOn(1, 0, 0, 60, 0.8f);
+    core->noteOn(1, 0, 0, to, 0.8f);
     const size_t w = size_t(wheelAt * 48000);
     core->render(l.data(), r.data(), uint32_t(w)); core->setController(0, 1, 1.f); core->render(&l[w], &r[w], uint32_t(l.size() - w));
     std::vector<double> z;  // the key from the zero crossings over 20 ms from `at`
@@ -920,14 +924,21 @@ static void testPortamentoBox() {
     std::printf("portamento time box during a glide 48 -> 60: to time 0 at 0.2 s -> key %.2f at 0.25 s; to 127 at 0.05 s -> key %.2f at 0.5 s\n", jump, slow);
     CHECK(std::fabs(jump - 60) < 0.05);
     CHECK(std::fabs(slow - (48 + 36.52 * 0.05 + 0.1219 * 0.46)) < 0.15);  // 1.8 semitones at time 64, then 0.12 a second
-    // coverage: times 1-7 glide as 8 (va-round7 A3, an octave at 72 -> 84: 5-95 % in 27-44 ms, time 8 35-42 ms); a box on the time in
-    // time mode 1 (the glide's rate fixed by its interval at its start) is not built
+    // coverage: times 1-7 glide as 8 (va-round7 A3, an octave at 72 -> 84: 5-95 % in 27-44 ms, time 8 35-42 ms)
     Gap g[64]; Patch q; q.set(PortamentoMaster, 1); q.set(PartPortamentoTime, 4);
     CHECK(notCovered(q, g, 64) == 0);
     q.set(Box1ControllerSetSwitch, 1); q.set(Box1ControllerSetSource, 1); q.set(Box1ControllerSetDestination, 52); q.set(PartPortamentoTimeMode, 1);
-    CHECK(notCovered(q, g, 64) == 1 && g[0].param == PartPortamentoTime);
-    q.set(PartPortamentoTimeMode, 0);
-    CHECK(notCovered(q, g, 64) == 0);
+    for (int mode = 0; mode < 4; ++mode) { q.set(PartPortamentoTimeMode, mode); CHECK(notCovered(q, g, 64) == 0); }
+    // a box takes the time to where the static time is, in every time mode, 128 steps at a full box (va-anx-last16-2026-12-25 P)
+    for (int mode = 0; mode < 4; ++mode) {
+        const std::string m = "PartPortamentoTimeMode=" + std::to_string(mode) + " PartAssignableKnob1Value=1023 PartPortamentoTime=";
+        const double box = halfWay((m + "33 Box1ControllerSetSwitch=1 Box1ControllerSetSource=8 Box1ControllerSetPolarity=0 Box1ControllerSetDestination=52 Box1ControllerSetRatio=136").c_str(), 48, 55);
+        CHECK(box > 0.01 && box == halfWay((m + "49").c_str(), 48, 55));
+    }
+    // and moves a glide under way in the modes whose rate its interval sets: 2 octaves at mode 1 go twice mode 0's rate
+    const double one = glideKeyAfter(64, 192, 0.05, 0.5, 72, 1), zero = glideKeyAfter(64, 192, 0.05, 0.5, 72, 0);
+    std::printf("two octaves: key %.2f in time mode 1, %.2f in 0\n", one, zero);
+    CHECK(std::fabs((one - 48) - 2 * (zero - 48)) < 0.1);
 }
 // Mono (va-round4 P1 S_/U_): with portamento a note over a held key is legato (no retrigger) and its release goes back to the
 // held key; without, every change retriggers the envelopes. Single key assignment: a key struck again takes its voice over and
@@ -3950,6 +3961,34 @@ static void testPitchEgBoxes() {
     }
 }
 
+// A box on the modifier EG's release (413), heard after the note-off (va-anx-last16-2026-12-25 M: +8 and +16 from 100 fall as 131 and
+// 163, a step under the statics 132 and 164), and moving a release under way.
+static void testModifierReleaseBox() {
+    auto run = [](const std::string& extra, float wheelAfter) {
+        const std::string t = "vcore-patch/1 OSCReset=1 VoltageDrift=0 AmplitudeEGReleaseTime=220 AmplitudeEGSustainLevel=511 Filter1FilterType=0 Filter2FilterType=0 "
+                              "Osc1OscillatorWave=4 Osc2OscillatorOutLevel=0 Osc3OscillatorOutLevel=0 ModifierWaveFolderTexture=128 ModifierWaveFolderEGDepth=192 "
+                              "ModifierEGDecayTime=255 ModifierEGSustainLevel=511 " + extra;
+        Patch p; char e[200]; if (!readPatch(t.c_str(), p, e, sizeof e)) { std::printf("modifier release: %s\n", e); ++failures; }
+        Gap g[64]; CHECK(notCovered(p, g, 64) == 0);
+        auto core = std::make_unique<Core>(); core->prepare(44100); core->load(0, p); core->setGain(0, 1, 0); core->setController(0, 1, 1.f); core->noteOn(0, 0, 0, 60, 0.8f);
+        std::vector<float> l(44100), r(44100);
+        core->render(l.data(), r.data(), 8820); core->noteOff(0); core->render(&l[8820], &r[8820], 4410);
+        if (wheelAfter >= 0) core->setController(0, 1, wheelAfter);
+        core->render(&l[13230], &r[13230], 44100 - 13230);
+        return l;
+    };
+    auto apart = [](const std::vector<float>& a, const std::vector<float>& b) { double e = 0, n = 0; for (size_t i = 0; i < a.size(); ++i) { e += double(a[i] - b[i]) * (a[i] - b[i]); n += double(b[i]) * b[i]; } return std::sqrt(e / n); };
+    const std::string box = "Box1ControllerSetSwitch=1 Box1ControllerSetSource=1 Box1ControllerSetPolarity=0 Box1ControllerSetDestination=413 ModifierEGReleaseTime=100 ";
+    const auto still = run("ModifierEGReleaseTime=100", -1);
+    for (const auto& c : {std::pair{136, "131"}, {144, "163"}, {112, "37"}}) {
+        const auto a = run(box + "Box1ControllerSetRatio=" + std::to_string(c.first), -1);
+        const double e = apart(a, run(std::string("ModifierEGReleaseTime=") + c.second, -1)), m = apart(a, still);
+        std::printf("box on 413, ratio %d: %.1e relative to the static %s (moved %.1e)\n", c.first, e, c.second, m);
+        CHECK(e < 1e-4 && m > 1e-2);
+    }
+    CHECK(apart(run(box + "Box1ControllerSetRatio=144", 0.f), run(box + "Box1ControllerSetRatio=144", -1)) > 1e-2);
+}
+
 // Boxes on the depths and speeds that follow (va-anx-gaps-2026-12-24 B, W, M, P): a box sounds exactly as the static value the
 // reference's sounds as. The knob is at its top (a curve value of 1024): ratio r moves by span x r / 64 toward zero.
 static void testDepthBoxes() {
@@ -4096,7 +4135,7 @@ static void testPartLfoTexture() {
 }
 
 int main() {
-    testText(); testCoverage(); testCutoffAgainstReference(); testFilterTypes(); testCalibration(); testOscLevel(); testAlias(); testReleaseThreshold(); testQuietEnd(); testLongSegment(); testBoxLaw(); testPitchDepthKnots(); testCurves();testFegDepthZero(); testTimeLaws(); testDrift(); testVoiceLifetime(); testPitchLfo(); testBoxDestinations(); testAgeing(); testPressureSource(); testWaveBox(); testWaves(); testSaturators(); testVelocitySensitivity(); testPanBox(); testPanModulation(); testKeyFollow(); testOutLevel(); testPortamento(); testPortamentoBox(); testMonoAndSingle(); testUnison(); testUnisonNotes(); testStatistics(); testSync(); testFm(); testNoise(); testRing(); testWaveShaper(); testOscEg(); testBoxSatAndPwLfo(); testFilterLfoWaves(); testKeyControllerSets(); testOscLevelVelocitySensitivity(); testOscReset(); testHpfResonance(); testAmpLfoWavesAndFilterLfoEnv(); testBatch3(); testBatch4(); testBatch5(); testDepthBoxes(); testRoutedRelease(); testPartLfoRandomSpeed(); testPartLfoTexture(); testFegDepthUnder96(); testHighPassEnds(); testAudioRateLfo(); testInvertAndOutSelect(); testPitchEgBoxes();
+    testText(); testCoverage(); testCutoffAgainstReference(); testFilterTypes(); testCalibration(); testOscLevel(); testAlias(); testReleaseThreshold(); testQuietEnd(); testLongSegment(); testBoxLaw(); testPitchDepthKnots(); testCurves();testFegDepthZero(); testTimeLaws(); testDrift(); testVoiceLifetime(); testPitchLfo(); testBoxDestinations(); testAgeing(); testPressureSource(); testWaveBox(); testWaves(); testSaturators(); testVelocitySensitivity(); testPanBox(); testPanModulation(); testKeyFollow(); testOutLevel(); testPortamento(); testPortamentoBox(); testMonoAndSingle(); testUnison(); testUnisonNotes(); testStatistics(); testSync(); testFm(); testNoise(); testRing(); testWaveShaper(); testOscEg(); testBoxSatAndPwLfo(); testFilterLfoWaves(); testKeyControllerSets(); testOscLevelVelocitySensitivity(); testOscReset(); testHpfResonance(); testAmpLfoWavesAndFilterLfoEnv(); testBatch3(); testBatch4(); testBatch5(); testDepthBoxes(); testRoutedRelease(); testPartLfoRandomSpeed(); testPartLfoTexture(); testFegDepthUnder96(); testHighPassEnds(); testAudioRateLfo(); testInvertAndOutSelect(); testPitchEgBoxes(); testModifierReleaseBox();
     std::printf("%s: %d failure(s)\n", failures ? "FAILED" : "ok", failures);
     return failures ? 1 : 0;
 }

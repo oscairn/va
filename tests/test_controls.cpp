@@ -69,7 +69,7 @@ TEST(wave_parameters_are_destinations) {
 }
 
 // Every live source the host passes, at the same 7-bit value, drives its box as the mod wheel does: breath (CC 2), pitch bend
-// (8192: the box sees 8192 / 16 = 512, as CC value 64 through the 7-bit map), pressure (64 / 127), and the ribbon, switch and foot parameters. The ribbon's and the
+// (8192: the box sees 8192 / 16 = 512, as CC value 64 through the 7-bit map), pressure (64 / 127), and the ribbon, switch, foot, motion lane and envelope follower parameters. The ribbon's and the
 // switches' CCs (16, 86, 87) never reach a plugin in the host and move nothing.
 TEST(sources_drive_their_boxes) {
     const auto wheel = play(kBase + box(1), {midi(0, 0xB0, 1, 64)});
@@ -78,7 +78,8 @@ TEST(sources_drive_their_boxes) {
     const struct { const char* what; int source; std::vector<Bytes> ev; } cases[] = {
         {"breath", 7, {midi(0, 0xB0, 2, 64)}}, {"pitch bend", 0, {midi(0, 0xE0, 0, 64)}}, {"pressure", 2, {pressure(0, 0, -1, 64 / 127.0)}},
         {"channel pressure", 2, {midi(0, 0xD0, 64, 0)}}, {"ribbon", 6, {param(0, 11, 64 / 127.0)}},
-        {"foot controller 2", 4, {param(0, 38, 64 / 127.0)}}};
+        {"foot controller 2", 4, {param(0, 38, 64 / 127.0)}},
+        {"motion lane 4", 21, {param(0, 89, 512 / 1023.0)}}, {"envelope follower 1", 22, {param(0, 110, 512 / 1023.0)}}, {"envelope follower 16", 37, {param(0, 125, 512 / 1023.0)}}};
     for (const auto& c : cases) {
         const double d = rmsDiff(play(kBase + box(c.source), c.ev), wheel);
         std::printf("  %s against the mod wheel: %.2e\n", c.what, d);
@@ -170,8 +171,8 @@ TEST(motion_lanes_drive_their_boxes_and_are_not_saved) {
     CHECK(rmsDiff(none, play(kBase, {})) < 1e-6);
     Inst a;
     const std::string before = a.save();
-    a.block(128, {param(0, 86, 0.5)});
-    CHECK(a.value(86) == 0.5 && a.save() == before);
+    a.block(128, {param(0, 86, 0.5), param(0, 110, 0.5)});  // nor is an envelope follower
+    CHECK(a.value(86) == 0.5 && a.value(110) == 0.5 && a.save() == before);
 }
 
 // The ribbon and switches are saved with the sound; a modulation is not (only the value).

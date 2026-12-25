@@ -13,7 +13,7 @@ use va_core::sound::{dest, CtlBox, Env, Filter, Lfo, PartLfo, Sound, DESTS, SOUR
 use va_core::tables;
 
 // the destinations the header names by number
-const _: () = assert!(dest::RESO2 == 16 && dest::SAT1 == 53 && DESTS == 81);
+const _: () = assert!(dest::RESO2 == 16 && dest::SAT1 == 53 && DESTS == 82);
 
 /// The header's `Patch`: every raw value.
 type Raw = [i16; PARAM_COUNT];

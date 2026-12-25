@@ -359,3 +359,17 @@ Probes measurement run va-anx-gaps-2026-12-24, one sound at a time at 44.1 kHz; 
 | part LFO on the wave folder's texture (depth 32, second harmonic) | swings 8.9 dB | 9.0 dB | 0.4 dB | pass |
 | part LFO random speed (depths 34, 64, 127; 409 cycles) | one rate a cycle, over 1 +- depth / 128; the fastest rarer than uniform (Kolmogorov distance 0.122, 5 % limit 0.067), mean rate 0.93-1.00 | uniform over the same range | - | known difference (the distribution) |
 | oscillator 3's ring level (0, 255); legato slope (0, 3, 7) | no effect | no effect | - | pass |
+
+# Acceptance: the last 16 AN-X parts with an engine gap, 2026-12-25 (after 0.18.3)
+
+Probes measurement run va-anx-last16-2026-12-25, one sound at a time at 44.1 kHz; the engine renders the same patches.
+
+| quantity | reference | engine | tolerance | result |
+|---|---|---|---|---|
+| portamento time box (52) in time modes 0-3, +8 from 33 against the static 49 (glides of 24 semitones, 5 to 95 % of the way) | 145-316 ms, within 1 ms of the static 49's (mode 2: 1.5 ms) | the static 49's exactly (tests/core) and within 5 ms of the reference | 5 ms | pass (span 128; 127, used before, was a step short) |
+| the same box moving a glide under way in modes 1 and 3 | the rest of the glide at the new time's rate | the same | - | pass (the takes' controller times scatter by up to 0.2 s, so the rates are compared, not the moments) |
+| portamento time 0, stored or by a box (5 to 95 %) | 15 ms | 2-5 ms | - | known difference (as before) |
+| box on the modifier EG's release (413), +8 / +16 from 100 (the folder's harmonics 20 dB down after the note-off) | 149 / 600 ms, 3 and 5 % under the statics 132 and 164 (154 / 634) | sounds as the static 131 / 163 (tests/core) | a step (4.5 %) | pass |
+| the modifier EG's release itself, statics 100-164 (harmonics 12 / 20 dB down) | at 100, 116, 132, 164: 23, 58, 98, 412 / 39, 86, 154, 634 ms | 29, 55, 111, 443 / 34, 64, 130, 518 ms | - | known difference (the release law, not the box) |
+| envelope follower 1 on the part's own output, through a pitch box | 1 / 96 of the box's range a dB; -12 dB of level as -12 dB of the follower's gain; a silent part's is 0, which a bipolar box plays as its lowest output | takes the value from the host (tests: as the mod wheel at the same value) | - | pass (the host computes it) |
+| user curve 1 (bank 1, type 0), 128 wheel values, two takes | whole numbers, both takes alike | the table | exact | pass |

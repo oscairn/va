@@ -34,7 +34,10 @@ pub const PART_RELEASE: usize = 85;
 /// The part's motion sequence lanes 1-4 as controller box sources, as the host computes them; not saved.
 pub const MOTION1: usize = 86;
 pub const MOTION4: usize = 89;
-pub const COUNT: usize = 110;
+/// The envelope followers of the parts 1-16 as controller box sources, as the host computes them; not saved.
+pub const FOLLOWER1: usize = 110;
+pub const FOLLOWER16: usize = 125;
+pub const COUNT: usize = 127;
 
 pub struct Param {
     pub name: &'static str,
@@ -208,6 +211,23 @@ pub static PARAMS: [Param; COUNT] = [
     dest(dest::PLFO_DEPTH1, "Part LFO Depth 1", 0, 127, 0, raw::PartLfoLFODepth1),
     dest(dest::PLFO_DEPTH2, "Part LFO Depth 2", 0, 127, 0, raw::PartLfoLFODepth2),
     dest(dest::PLFO_DEPTH3, "Part LFO Depth 3", 0, 127, 0, raw::PartLfoLFODepth3),
+    own("Envelope Follower 1", "", 0.0, 1.0, 0.0),
+    own("Envelope Follower 2", "", 0.0, 1.0, 0.0),
+    own("Envelope Follower 3", "", 0.0, 1.0, 0.0),
+    own("Envelope Follower 4", "", 0.0, 1.0, 0.0),
+    own("Envelope Follower 5", "", 0.0, 1.0, 0.0),
+    own("Envelope Follower 6", "", 0.0, 1.0, 0.0),
+    own("Envelope Follower 7", "", 0.0, 1.0, 0.0),
+    own("Envelope Follower 8", "", 0.0, 1.0, 0.0),
+    own("Envelope Follower 9", "", 0.0, 1.0, 0.0),
+    own("Envelope Follower 10", "", 0.0, 1.0, 0.0),
+    own("Envelope Follower 11", "", 0.0, 1.0, 0.0),
+    own("Envelope Follower 12", "", 0.0, 1.0, 0.0),
+    own("Envelope Follower 13", "", 0.0, 1.0, 0.0),
+    own("Envelope Follower 14", "", 0.0, 1.0, 0.0),
+    own("Envelope Follower 15", "", 0.0, 1.0, 0.0),
+    own("Envelope Follower 16", "", 0.0, 1.0, 0.0),
+    dest(dest::MEG_RELEASE, "Modifier EG Release", 0, 255, 160, raw::ModifierEGReleaseTime),
 ];
 
 /// The names of a stepped parameter's values, where they are choices: a host's list shows names, not 0..4.
@@ -281,6 +301,8 @@ mod tests {
             (PART_RELEASE, "Part Amp EG Release"),
             (MOTION1, "Motion Lane 1"),
             (MOTION4, "Motion Lane 4"),
+            (FOLLOWER1, "Envelope Follower 1"),
+            (FOLLOWER16, "Envelope Follower 16"),
         ];
         for (id, name) in named
             .into_iter()

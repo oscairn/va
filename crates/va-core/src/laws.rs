@@ -604,10 +604,17 @@ pub fn curve_knot(v: usize) -> f32 {
         512.0 + (v - 64) as f32 * (512.0 / 63.0)
     }
 }
+/// The user curves' (bank 1) kinds in `CURVES`: this and their type, past the preset bank's 0-31.
+pub(crate) const USER_CURVES: u8 = 32;
 /// The curve of these box parameters; none if it was not measured. Parameter 2 shapes every type but 0.
 pub fn find_curve(bank: i32, kind: i32, p1: i32, p2: i32) -> Option<usize> {
+    let kind = match bank {
+        0 => kind,
+        1 => i32::from(USER_CURVES) + kind,
+        _ => return None,
+    };
     let is = |c: &CurveDef| i32::from(c.kind) == kind && i32::from(c.p1) == p1 && (kind == 0 || i32::from(c.p2) == p2);
-    (bank == 0).then(|| CURVES.iter().position(is)).flatten()
+    CURVES.iter().position(is)
 }
 /// Curve `id` at a source's value (0..1023). Control rate.
 pub fn curve_at(id: usize, s: f32) -> f32 {
@@ -690,8 +697,9 @@ pub static DEST_DEFS: [DestDef; DESTS] = {
     d[FREQ1] = def(3600, -3600, 3600);
     d[FREQ2] = def(3600, -3600, 3600);
     d[FREQ3] = def(3600, -3600, 3600);
-    // va-round6 A1 / round 7 A2: the portamento time (127 at a full box; a glide follows it: Core::render)
-    d[PORTA] = def(127, 0, 127);
+    // the portamento time: 128 at a full box (va-anx-last16-2026-12-25 P: +8 from 33 glides as 49, +24 from 49 as 97, +64 bipolar from 6 as
+    // 70; 127 was one step short); a glide follows it (kernel.rs)
+    d[PORTA] = def(128, 0, 127);
     // va-coverage-2026-11-22 A: the part's pitch, a cent an output unit (+-8192 cents at the box sum's limit)
     d[PITCH] = def(8192, -8192, 8192);
     // va-coverage-2026-11-22 B: every LFO's speed (119), 415 at a full box, added to each LFO's own (401's after its steps)
@@ -758,6 +766,8 @@ pub static DEST_DEFS: [DestDef; DESTS] = {
     d[FOLD_LFO] = def(127, 1, 255);
     d[FOLD_TEXTURE] = def(255, 0, 255);
     d[MOD_LFO_SPEED] = def(415, 0, 415);
+    // the modifier EG's release (413), as the pitch EG's
+    d[MEG_RELEASE] = def(255, 0, 255);
     // P: the part LFO's speed (56), 64 at a full box, and depths (57-59, above), 128
     d[PLFO_SPEED] = def(64, 0, 63);
     d
@@ -822,6 +832,7 @@ pub(crate) fn box_dest(d: i32) -> Option<(Unit, &'static [usize])> {
         r::FOLD_LFO => (Unit::Sound, &[FOLD_LFO]),
         r::FOLD_TEXTURE => (Unit::Sound, &[FOLD_TEXTURE]),
         r::MOD_LFO_SPEED => (Unit::Sound, &[MOD_LFO_SPEED]),
+        r::MEG_RELEASE => (Unit::Sound, &[MEG_RELEASE]),
         r::PLFO_SPEED => (Unit::Sound, &[PLFO_SPEED]),
         57 => (Unit::Sound, &[PLFO_DEPTH1]),
         58 => (Unit::Sound, &[PLFO_DEPTH2]),

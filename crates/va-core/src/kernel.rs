@@ -48,6 +48,7 @@ pub(crate) struct Ctl {
     pub amp_lg: [f32; 4],
     pub feg_lg: [f32; 4],
     pub peg_lg: [f32; 4],
+    pub meg_lg: [f32; 4],
     /// Each filter's cutoff, EG move at level 1 (semitones) and resonance.
     pub cut: [f32; 2],
     pub feg_semis: [f32; 2],
@@ -1027,7 +1028,7 @@ fn control_step<const SYNC: bool>(l: &mut Lane, s: &Sound, c: &Ctl, [f1, f2, o3]
     if s.porta {
         // the glide's offset toward 0, linearly; a box on the time moves a glide under way (va-round7 A2)
         let rate = if s.porta_time_mode & 1 != 0 {
-            l.get(GRATE)
+            l.get(GRATE) * splat(c.porta_rate * (1.0 / 12.0))
         } else {
             splat(c.porta_rate)
         };

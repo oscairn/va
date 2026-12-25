@@ -6,8 +6,8 @@
 TEST(parameter_metadata) {
     Inst a(false);
     const uint32_t n = a.params->count(a.p);
-    CHECK_EQ(n, 110u);  // level, pan, polyphony limit, knobs 1-8, ribbon, switches 1-2, 24 destinations (ids 14-37), foot controller 2 and foot switch (38-39),
-                       // the oscillators' waves and the portamento time (destinations, 40-43; docs/parameters.md), the output bus (44), the pitch, every LFO's speed and the amplitude LFO's depth, the unison detune and spread, mono/poly, the balance, the oscillators' sync pitch, EG and LFO depths, oscillators 1-2's FM level, the noise level and tone, oscillators 1-2's ring level (destinations, 45-66), the model (67), the oscillators' wave shaper, filters 1-2's saturator drive and the oscillators' pulse width LFO depths, oscillator 3's level and width and filter 2's LFO depth (destinations, 68-78), the part's offsets (79-85), the motion lanes (86-89), the pitch EG's times, the oscillators' pulse width and wave shaper EG and LFO depths, the wave folder's, the modifier LFO's and the part LFO's (destinations, 90-109)
+    CHECK_EQ(n, 127u);  // level, pan, polyphony limit, knobs 1-8, ribbon, switches 1-2, 24 destinations (ids 14-37), foot controller 2 and foot switch (38-39),
+                       // the oscillators' waves and the portamento time (destinations, 40-43; docs/parameters.md), the output bus (44), the pitch, every LFO's speed and the amplitude LFO's depth, the unison detune and spread, mono/poly, the balance, the oscillators' sync pitch, EG and LFO depths, oscillators 1-2's FM level, the noise level and tone, oscillators 1-2's ring level (destinations, 45-66), the model (67), the oscillators' wave shaper, filters 1-2's saturator drive and the oscillators' pulse width LFO depths, oscillator 3's level and width and filter 2's LFO depth (destinations, 68-78), the part's offsets (79-85), the motion lanes (86-89), the pitch EG's times, the oscillators' pulse width and wave shaper EG and LFO depths, the wave folder's, the modifier LFO's and the part LFO's (destinations, 90-109), the envelope followers (110-125), the modifier EG's release (a destination, 126)
     std::vector<clap_id> seen;
     for (uint32_t i = 0; i < n; ++i) {
         clap_param_info_t info{};
@@ -17,7 +17,7 @@ TEST(parameter_metadata) {
         CHECK(std::isfinite(info.min_value) && info.min_value <= info.default_value && info.default_value <= info.max_value);
         CHECK(info.name[0] != 0);
         // a destination shows the sound's own value (the test sound's amplitude release is 112), the others their default
-        const bool dest = (info.id >= 14 && info.id <= 37) || (info.id >= 40 && info.id <= 43) || (info.id >= 45 && info.id <= 66) || (info.id >= 68 && info.id <= 78) || info.id >= 90;  // 44: the output bus, 67: the model
+        const bool dest = (info.id >= 14 && info.id <= 37) || (info.id >= 40 && info.id <= 43) || (info.id >= 45 && info.id <= 66) || (info.id >= 68 && info.id <= 78) || (info.id >= 90 && info.id <= 109) || info.id == 126;  // 44: the output bus, 67: the model
         if (!dest) CHECK(std::fabs(a.value(info.id) - info.default_value) < 1e-6);
         else CHECK(a.value(info.id) >= info.min_value && a.value(info.id) <= info.max_value);
         CHECK(((info.flags & CLAP_PARAM_IS_MODULATABLE) != 0) == dest);
