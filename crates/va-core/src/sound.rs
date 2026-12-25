@@ -245,7 +245,7 @@ pub struct Filter {
 #[derive(Clone, Copy, Default)]
 pub struct CtlBox {
     pub src: u8,
-    pub curve: u8,
+    pub curve: u16,
     pub ratio: f32,
     pub off: f32,
 }
