@@ -149,6 +149,23 @@ model. See [models.md](models.md).
 | 107 | Part LFO Depth 1 | none | 0 | 127 | 0 | no | raw steps of `PartLfoLFODepth1` | none | No | Controller box destination: the part LFO's depth on its destination 1 (a slot whose depth is 0 in the patch, with no box on it, stays off). |
 | 108 | Part LFO Depth 2 | none | 0 | 127 | 0 | no | raw steps of `PartLfoLFODepth2` | none | No | Controller box destination: the part LFO's depth on its destination 2 (a slot whose depth is 0 in the patch, with no box on it, stays off). |
 | 109 | Part LFO Depth 3 | none | 0 | 127 | 0 | no | raw steps of `PartLfoLFODepth3` | none | No | Controller box destination: the part LFO's depth on its destination 3 (a slot whose depth is 0 in the patch, with no box on it, stays off). |
+| 110 | Envelope Follower 1 | none | 0 | 1 | 0 | no | 0..1, the follower's value | none | No | Part 1's envelope follower as controller box source 22, as the host computes it (`set_panel`); 0 is silence, and it is not saved. |
+| 111 | Envelope Follower 2 | none | 0 | 1 | 0 | no | 0..1, the follower's value | none | No | Part 2's envelope follower as controller box source 23, as the host computes it (`set_panel`); 0 is silence, and it is not saved. |
+| 112 | Envelope Follower 3 | none | 0 | 1 | 0 | no | 0..1, the follower's value | none | No | Part 3's envelope follower as controller box source 24, as the host computes it (`set_panel`); 0 is silence, and it is not saved. |
+| 113 | Envelope Follower 4 | none | 0 | 1 | 0 | no | 0..1, the follower's value | none | No | Part 4's envelope follower as controller box source 25, as the host computes it (`set_panel`); 0 is silence, and it is not saved. |
+| 114 | Envelope Follower 5 | none | 0 | 1 | 0 | no | 0..1, the follower's value | none | No | Part 5's envelope follower as controller box source 26, as the host computes it (`set_panel`); 0 is silence, and it is not saved. |
+| 115 | Envelope Follower 6 | none | 0 | 1 | 0 | no | 0..1, the follower's value | none | No | Part 6's envelope follower as controller box source 27, as the host computes it (`set_panel`); 0 is silence, and it is not saved. |
+| 116 | Envelope Follower 7 | none | 0 | 1 | 0 | no | 0..1, the follower's value | none | No | Part 7's envelope follower as controller box source 28, as the host computes it (`set_panel`); 0 is silence, and it is not saved. |
+| 117 | Envelope Follower 8 | none | 0 | 1 | 0 | no | 0..1, the follower's value | none | No | Part 8's envelope follower as controller box source 29, as the host computes it (`set_panel`); 0 is silence, and it is not saved. |
+| 118 | Envelope Follower 9 | none | 0 | 1 | 0 | no | 0..1, the follower's value | none | No | Part 9's envelope follower as controller box source 30, as the host computes it (`set_panel`); 0 is silence, and it is not saved. |
+| 119 | Envelope Follower 10 | none | 0 | 1 | 0 | no | 0..1, the follower's value | none | No | Part 10's envelope follower as controller box source 31, as the host computes it (`set_panel`); 0 is silence, and it is not saved. |
+| 120 | Envelope Follower 11 | none | 0 | 1 | 0 | no | 0..1, the follower's value | none | No | Part 11's envelope follower as controller box source 32, as the host computes it (`set_panel`); 0 is silence, and it is not saved. |
+| 121 | Envelope Follower 12 | none | 0 | 1 | 0 | no | 0..1, the follower's value | none | No | Part 12's envelope follower as controller box source 33, as the host computes it (`set_panel`); 0 is silence, and it is not saved. |
+| 122 | Envelope Follower 13 | none | 0 | 1 | 0 | no | 0..1, the follower's value | none | No | Part 13's envelope follower as controller box source 34, as the host computes it (`set_panel`); 0 is silence, and it is not saved. |
+| 123 | Envelope Follower 14 | none | 0 | 1 | 0 | no | 0..1, the follower's value | none | No | Part 14's envelope follower as controller box source 35, as the host computes it (`set_panel`); 0 is silence, and it is not saved. |
+| 124 | Envelope Follower 15 | none | 0 | 1 | 0 | no | 0..1, the follower's value | none | No | Part 15's envelope follower as controller box source 36, as the host computes it (`set_panel`); 0 is silence, and it is not saved. |
+| 125 | Envelope Follower 16 | none | 0 | 1 | 0 | no | 0..1, the follower's value | none | No | Part 16's envelope follower as controller box source 37, as the host computes it (`set_panel`); 0 is silence, and it is not saved. |
+| 126 | Modifier EG Release | none | 0 | 255 | 160 | no | raw steps of `ModifierEGReleaseTime` | none | No | Controller box destination: the modifier EG's release time. |
 
 The knobs, the ribbon and the switches are what the reference's controller boxes read (box sources 8-15 = knobs 1-8). A change takes
 effect at the next control step of the core (at most 16 frames). Whatever the boxes add, the cutoff stops at the
@@ -275,7 +292,7 @@ top, the others at 0, the bend centred (the reference's reset; the rest values t
 not measured). Foot controller 2 and the foot switch are parameters 38 and 39 (a host passes neither's MIDI controller; va-round6 A1: the reference
 rests at the top and at 0 for them, as a box on the cutoff showed, and took neither CC 95 / 96 nor CC 88 in that probe; va-round7 A3: no controller number from 2 to 119 moved either through a cutoff box, CC 0, 1, 6, 7,
 10, 11, 32, 38, 64-67 and 96-101 left out, and 72-75 not told apart from their own effect on the sound; so their value
-map is not measured and a box reading them is reported). The motion sequence lanes 1-4 (sources 18-21) are parameters 86-89 on the knobs' scale: the host computes a running lane, and one it does not send rests at 0, as a lane that is off. The envelope-following sources are not built. In the reference CC 11 is also expression (the part's volume); the shell does not
+map is not measured and a box reading them is reported). The motion sequence lanes 1-4 (sources 18-21) are parameters 86-89 on the knobs' scale: the host computes a running lane, and one it does not send rests at 0, as a lane that is off. The envelope followers 1-16 (sources 22-37) are parameters 110-125 on the same scale: the host follows the parts' outputs, and one it does not send rests at 0, silence, which a bipolar box reads as its lowest output. The followers of the audio input (38) and the master (39) are not built. In the reference CC 11 is also expression (the part's volume); the shell does not
 apply expression.
 
 The 7-bit map (va-round5 C1): the mod wheel through a +32 box on the cutoff (LPF12, the section's F read exactly) lands on the

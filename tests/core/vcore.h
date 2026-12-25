@@ -15,7 +15,7 @@ enum Param : uint16_t {
     kParamCount
 };
 constexpr uint32_t kMaxVoices = 64;
-constexpr int kTabN = 2048, kLevels = 41, kSources = 22, kDests = 81, kCurveCount = 272;
+constexpr int kTabN = 2048, kLevels = 41, kSources = 38, kDests = 82, kCurveCount = 273;
 constexpr float kTabPeak = 1.281f;
 // The destinations the tests name (crates/va-core/src/sound.rs `dest`).
 enum Dest : uint8_t { DPitchDepth1, DPitchDepth2, DOscLevel1, DOscLevel2, DCutoff, DFegDepth, DReso, DFegAttack, DFegDecay,

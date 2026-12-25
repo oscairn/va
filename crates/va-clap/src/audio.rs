@@ -478,6 +478,7 @@ impl Audio {
                 }
             }
             MOTION1..=MOTION4 => self.core().set_panel(slot, 18 + id - MOTION1, x),
+            FOLLOWER1..=FOLLOWER16 => self.core().set_panel(slot, 22 + id - FOLLOWER1, x),
             LEVEL | PAN => {
                 let gain = &mut self.gain[slot];
                 *(if id == LEVEL { &mut gain.0 } else { &mut gain.1 }) = x;
@@ -811,7 +812,9 @@ impl Audio {
             }
         }
         for slot in 0..SLOTS {
-            self.render(s, slot, done[slot], frames);
+            if self.live_in[slot] != 0 {
+                self.render(s, slot, done[slot], frames);
+            }
         }
         // Asleep once a block rendered nothing (its output is zeros) and nothing is left that moves: the host wakes the plugin at the next
         // event and after an accepted select or choke_retiring; a state load asks for the work it leaves.

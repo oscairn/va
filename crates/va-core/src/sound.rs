@@ -89,7 +89,7 @@ pub mod dest {
         FM1 FM2 NOISE NOISE_TONE RING1 RING2 SHAPER1 SHAPER2 SHAPER3 SAT1 SAT2 PW_LFO1 PW_LFO2 OSC_LEVEL3
         PW3 LFO_CUT_DEPTH2 PW_LFO3 PEG_ATTACK PEG_RELEASE PW_EG1 PW_EG2 PW_EG3 SHAPER_EG1 SHAPER_EG2 SHAPER_EG3
         SHAPER_LFO1 SHAPER_LFO2 SHAPER_LFO3 FOLD FOLD_EG FOLD_LFO FOLD_TEXTURE MOD_LFO_SPEED PLFO_SPEED PLFO_DEPTH1 PLFO_DEPTH2
-        PLFO_DEPTH3 COUNT
+        PLFO_DEPTH3 MEG_RELEASE COUNT
     }
     /// Oscillator `n`'s out level, pitch LFO depth and pulse width.
     pub const OSC_LEVEL: [usize; 3] = [OSC_LEVEL1, OSC_LEVEL2, OSC_LEVEL3];
@@ -106,9 +106,10 @@ pub mod dest {
 }
 pub const DESTS: usize = dest::COUNT;
 
-/// Box sources: the reference's numbers 0-21 (0 pitch bend, 1 mod wheel, 2 aftertouch, 3-4 foot controllers, 5 foot switch,
-/// 6 ribbon, 7 breath, 8-15 knobs 1-8, 16-17 switches 1-2, 18-21 motion sequence lanes 1-4); a channel keeps `SOURCES` values.
-pub const SOURCES: usize = 22;
+/// Box sources: the reference's numbers 0-37 (0 pitch bend, 1 mod wheel, 2 aftertouch, 3-4 foot controllers, 5 foot switch,
+/// 6 ribbon, 7 breath, 8-15 knobs 1-8, 16-17 switches 1-2, 18-21 motion sequence lanes 1-4,
+/// 22-37 envelope followers 1-16); a channel keeps `SOURCES` values.
+pub const SOURCES: usize = 38;
 
 /// The reference's destination numbers the core takes.
 pub mod refdest {
@@ -159,6 +160,7 @@ pub mod refdest {
     pub const FOLD_EG: i32 = 407;
     pub const FOLD_LFO: i32 = 408;
     pub const FOLD_TEXTURE: i32 = 409;
+    pub const MEG_RELEASE: i32 = 413;
 }
 
 /// A model's numbers (docs/models.md). The defaults are the built-in model's.
