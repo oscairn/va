@@ -433,7 +433,7 @@ fn controller_boxes(s: &mut Sound, q: &Patch) {
         }
         let laws = CtlBox {
             src: source as u8,
-            curve: b.curve().unwrap_or(0) as u8,
+            curve: b.curve().unwrap_or(0) as u16,
             ratio: b.ratio(),
             off: b.off(),
         };
