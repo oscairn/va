@@ -873,7 +873,11 @@ impl Part {
             off = off.clamp(-12.0, 12.0);
         }
         self.pool.f[GOFF][i] = off;
-        self.pool.f[GRATE][i] = if s.porta_time_mode & 1 != 0 { off.abs() } else { 0.0 };
+        self.pool.f[GRATE][i] = if s.porta_time_mode & 1 != 0 {
+            off.abs() / 12.0
+        } else {
+            1.0
+        };
     }
 
     /// The envelopes to their attack from where they are, and the LFOs and phases a key-on resets.

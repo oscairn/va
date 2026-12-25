@@ -1027,11 +1027,7 @@ fn control_step<const SYNC: bool>(l: &mut Lane, s: &Sound, c: &Ctl, [f1, f2, o3]
     }
     if s.porta {
         // the glide's offset toward 0, linearly; a box on the time moves a glide under way (va-round7 A2)
-        let rate = if s.porta_time_mode & 1 != 0 {
-            l.get(GRATE) * splat(c.porta_rate * (1.0 / 12.0))
-        } else {
-            splat(c.porta_rate)
-        };
+        let rate = l.get(GRATE) * splat(c.porta_rate);
         let g = l.get(GOFF);
         let a = vmax(vabs(g) - rate * frames, zero);
         let g = sel(lt(g, zero), zero - a, a);
