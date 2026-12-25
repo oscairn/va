@@ -98,8 +98,9 @@ struct Part {
     /// Its own random source, so that its notes draw the same whatever other sounds play beside it.
     rng: u32,
     knob: [f32; 8],
-    /// Its [`PANEL_SOURCES`] (ribbon, switches 1-2, foot controller 2, foot switch, motion sequence lanes 1-4, envelope followers 1-16): 0..1024.
-    panel: [f32; PANEL_SOURCES.len()],
+    /// Its own box sources by their numbers (4-6 and 16 up: foot controller 2, foot switch, ribbon, switches 1-2, motion sequence lanes
+    /// 1-4, envelope followers 1-16): 0..1024.
+    panel: [f32; SOURCES],
     /// Each destination's value before the boxes (the patch's, until set from outside), the part's offset in it.
     dest: [i16; DESTS],
     /// The [`dest::OFFSET`] destinations without the part's offset, which a later offset starts from.
@@ -194,7 +195,7 @@ impl Core {
         core.tempo = 120.0;
         for p in &mut core.parts {
             p.sound = Sound::default();
-            p.panel[3] = 1024.0; // foot controller 2 rests at the top
+            p.panel[4] = 1024.0; // foot controller 2 rests at the top
         }
         core.reset();
         core
@@ -544,9 +545,8 @@ impl Core {
     /// A sound's ribbon (source 6), switch 1-2 (16-17), foot controller 2 (4) or foot switch (5) now, 0..1 (as a 7-bit controller), or
     /// a motion sequence lane (18-21) or an envelope follower (22-37), 0..1 (as a knob); other sources are ignored. They rest at 0 (foot controller 2 at the top); [`Core::install`] keeps them.
     pub fn set_panel(&mut self, sound: usize, source: usize, value: f32) {
-        let k = PANEL_SOURCES.iter().position(|&s| s == source);
-        if let (Some(p), Some(k)) = (self.parts.get_mut(sound), k) {
-            p.panel[k] = match source {
+        if let (Some(p), 4..=6 | 16..SOURCES) = (self.parts.get_mut(sound), source) {
+            p.panel[source] = match source {
                 18.. => (value.clamp(0.0, 1.0) * 1023.0 + 0.5) as i32 as f32,
                 _ => seven_bit(value),
             };
@@ -777,10 +777,6 @@ impl Core {
 fn bend_source(bend: f32) -> f32 {
     (((bend + 1.0) * 512.0) as i32 as f32).min(1023.0)
 }
-/// The box sources of `Part::panel`.
-const PANEL_SOURCES: [usize; 25] = [
-    6, 16, 17, 4, 5, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37,
-];
 
 impl Sound {
     /// The part's offset (raw 0-127) of the amplitude EG's attack (0), decay (1) or release (2): the time's laws from the tables.
@@ -814,10 +810,9 @@ impl Part {
 
     /// The box sources now: the channel's controllers and the sound's own panel.
     fn sources(&self, channel: &[f32; SOURCES]) -> [f32; SOURCES] {
-        let mut src = *channel;
-        for (&source, &x) in PANEL_SOURCES.iter().zip(&self.panel) {
-            src[source] = x;
-        }
+        let mut src = self.panel;
+        src[..4].copy_from_slice(&channel[..4]);
+        src[7..16].copy_from_slice(&channel[7..16]);
         src
     }
 
