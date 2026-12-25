@@ -12,7 +12,7 @@ and plain parameter edits; no one's sounds are here.
 
 ## Which versions
 
-Every release in the packages repository: 0.11.1 to 0.11.8, 0.12.1, 0.14.1, 0.14.2, 0.15.1, 0.15.2, 0.16.0, 0.16.1, 0.17.0 and 0.18.2. They all write the same format (the sound-contexts snapshot,
+Every release in the packages repository: 0.11.1 to 0.11.8, 0.12.1, 0.14.1, 0.14.2, 0.15.1, 0.15.2, 0.16.0, 0.16.1, 0.17.0, 0.18.2 and 0.18.3. They all write the same format (the sound-contexts snapshot,
 `oscairn-va-contexts/5`; the CLAP state is `oscairn-va-state 5`), and the current loader reads it, so every one is covered.
 The states of one name are byte for byte the same from 0.11.1 to 0.11.7; 0.11.8 saves the same format but its files differ
 (from the 243rd byte of `default.state`).
