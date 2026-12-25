@@ -388,6 +388,12 @@ impl Plugin {
     pub fn models(&self) -> &[Model] {
         &unsafe { self.main() }.models
     }
+    /// What the model list holds on the heap.
+    pub fn model_list_bytes(&self) -> usize {
+        let models = &unsafe { self.main() }.models;
+        let texts = |m: &Model| m.id.capacity() + m.name.capacity() + m.sha256.capacity();
+        models.capacity() * size_of::<Model>() + models.iter().map(texts).sum::<usize>()
+    }
     fn shown(&self) -> usize {
         self.shared.shown.load(Relaxed) as usize
     }

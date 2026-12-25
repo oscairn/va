@@ -8,7 +8,10 @@ use oscairn_clap_sys::clap_sys::{
     audio_buffer::clap_audio_buffer, events::*, factory::plugin_factory::*, host::clap_host, plugin::clap_plugin,
     process::*, stream::clap_istream, version::CLAP_VERSION,
 };
-use oscairn_clap_sys::{ids, oscairn_plugin_sound_contexts, oscairn_plugin_voice_budget, oscairn_voice_budget_context};
+use oscairn_clap_sys::{
+    ids, oscairn_memory, oscairn_plugin_memory, oscairn_plugin_sound_contexts, oscairn_plugin_voice_budget,
+    oscairn_voice_budget_context,
+};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::ffi::{c_char, c_void, CStr, CString};
@@ -314,6 +317,26 @@ fn every_plan_plays_as_it_did() {
 }
 
 #[test]
+fn a_null_extension_id_is_no_extension() {
+    let host = Host::new();
+    assert!(unsafe { (*host.plugin).get_extension.unwrap()(host.plugin, std::ptr::null()) }.is_null());
+}
+
+#[test]
+fn the_declared_memory_has_the_engine_and_the_tables() {
+    let host = Host::new();
+    let table: &oscairn_plugin_memory = host.extension(ids::OSCAIRN_EXT_MEMORY);
+    let mut declared: oscairn_memory = unsafe { std::mem::zeroed() };
+    assert!(unsafe { table.current.unwrap()(host.plugin, &mut declared) });
+    let known = size_of::<va_core::engine::Core>() + size_of_val(va_core::tables::band_tables());
+    assert!(
+        declared.shared_bytes > known as u64,
+        "{} of {known}",
+        declared.shared_bytes
+    );
+}
+
+#[test]
 fn process_never_allocates() {
     ALLOCATIONS.set(Some(0));
     drop(std::hint::black_box(Box::new(1)));
@@ -352,4 +375,36 @@ fn process_never_allocates() {
     }
     assert_eq!(allocations, 0);
     assert!(host.ended > 500, "{} notes ended", host.ended);
+}
+
+/// A static filter keeps its coefficients from step to step; a sound loaded under a held note must not keep the old filter's.
+#[test]
+fn a_sound_loaded_under_a_note_computes_its_filters_again() {
+    use va_core::{engine::Core, patch::Patch, sound::ModelParams};
+    let sound = |kind: i32| {
+        let text = format!(
+            "vcore-patch/1 Osc1OscillatorOutLevel=300 Filter1FilterType={kind} Filter1FilterCutoff=600 Filter1FilterResonance=100 AmplitudeEGSustainLevel=256"
+        );
+        Patch::parse(&text).unwrap()
+    };
+    let play = |first: i32| {
+        let mut memory = Box::new_uninit();
+        let core = Core::new_in(&mut memory);
+        core.prepare(48000.0);
+        core.load(0, &sound(first), &ModelParams::default());
+        core.note_on(0, 0, 0, 48, 1.0);
+        core.set_gain(0, 1.0, 0.0);
+        core.render_mix(&mut [0.0; 128], &mut [0.0; 128]);
+        core.load(0, &sound(5), &ModelParams::default());
+        let mut left = [0.0f32; 128];
+        for _ in 0..800 {
+            left.fill(0.0);
+            core.render_mix(&mut left, &mut [0.0; 128]);
+        }
+        left
+    };
+    let (kept, changed) = (play(5), play(1));
+    let peak = kept.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+    let off = kept.iter().zip(&changed).fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+    assert!(peak > 1e-3 && off < 0.01 * peak, "{off} off at a peak of {peak}");
 }

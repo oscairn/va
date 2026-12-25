@@ -229,6 +229,9 @@ impl Core {
         p.mono = new.mono;
         p.live = p.modulation.iter().any(|&x| x != 0.0);
         p.requiet = true;
+        for k in [CSEMI1, CSEMI2] {
+            p.pool.f[k].fill(f32::NAN); // (another filter type gives other coefficients)
+        }
         p.rng = SEED; // a loaded sound draws as a fresh instance's does, whatever it played before
         p.age_idx = 0;
         p.alt_pan = 1;

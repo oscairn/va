@@ -101,6 +101,9 @@ impl LawTables {
     }
 }
 
+/// The size of the process's tables: the waveforms and the laws.
+pub const BYTES: usize = size_of::<va_dsp::osc::WaveTables>() + size_of::<LawTables>();
+
 struct Shared(UnsafeCell<LawTables>);
 // SAFETY: written by the one thread that moved STATE from EMPTY to BUILDING, read only once STATE is READY
 unsafe impl Sync for Shared {}

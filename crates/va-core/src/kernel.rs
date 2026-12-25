@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The voices of one sound rendered for one control step of at most [`SUB`] frames: the control values once,
-//! with linear ramps between, then each stage's loop over a lane of `W` voices. One kernel per plan
-//! ([`kernel_for`]): a stage a plan lacks is not in its loops. No allocation, no locks, no libm.
+//! with linear ramps between, then each stage's loop over a lane of `W` voices. Two kernels
+//! ([`kernel_for`]) skip the stages a plan lacks once a step, not in the loops. No allocation, no locks, no libm.
 use crate::laws::{folder_coef, FoldCtl, SAT_DRIVES};
 use crate::patch::Wave;
 use crate::simd::*;
@@ -281,93 +281,37 @@ fn load_levels(l: &Lane, c: &Ctl, o: usize) -> Levels {
     }
 }
 
-const OFF: u8 = Wave::Off as u8;
-const SAW: u8 = Wave::Saw as u8;
-const PULSE: u8 = Wave::Pulse as u8;
-
-/// One oscillator's running state in the plain kernels.
-struct Osc<const O: u8> {
-    n: usize,
-    t: Levels,
-    p: V,
-    inc: V,
-    dinc: V,
-    w: V,
-    dw: V,
-    a: V,
-    pw: V,
-    dpw: V,
-}
-impl<const O: u8> Osc<O> {
-    #[inline(always)]
-    fn load(l: &Lane, c: &Ctl, s: &Sound, n: usize) -> Self {
-        let a = splat(c.osc[n] * s.osc_sign[n]);
-        Osc {
-            n,
-            t: load_levels(l, c, n),
-            p: l.get(PH1 + n),
-            inc: l.get(INC1 + 2 * n),
-            dinc: l.get(DINC1 + 2 * n),
-            w: l.get(TW1 + 3 * n),
-            dw: l.get(DTW1 + 3 * n),
-            a: if s.has_osc_vel { a * l.get(VO1 + n) } else { a },
-            pw: l.get(PW1 + 2 * n),
-            dpw: l.get(DPW1 + 2 * n),
-        }
-    }
-    /// The next frame.
-    #[inline(always)]
-    fn next(&mut self) -> V {
-        let n = splat(TAB_N as f32);
-        self.inc = self.inc + self.dinc;
-        self.w = self.w + self.dw;
-        self.p = wrap(self.p + self.inc);
-        // SAFETY: `t` is a set's levels (`level`), and phases are in 0..1
-        unsafe {
-            let y = tab_read(&self.t, self.p * n, self.w);
-            if O != PULSE {
-                return y;
-            }
-            self.pw = self.pw + self.dpw;
-            let q = self.p - self.pw;
-            let q = q + and0(lt(q, splat(0.0)), splat(1.0));
-            // zero mean, as the reference's (va-round4 W1: no DC at any width)
-            y - tab_read(&self.t, q * n, self.w)
-        }
-    }
-    #[inline(always)]
-    fn save(&self, l: &mut Lane) {
-        if O != OFF {
-            l.set(PH1 + self.n, self.p);
-            l.set(INC1 + 2 * self.n, self.inc);
-            l.set(TW1 + 3 * self.n, self.w);
-        }
-        if O == PULSE {
-            l.set(PW1 + 2 * self.n, self.pw);
-        }
-    }
-}
+/// The plain kernel's oscillators, one after the other: each loop is shared by every plan and has the registers to itself.
 #[inline(always)]
-fn oscillators<const O1: u8, const O2: u8, const O3: u8>(l: &mut Lane, c: &Ctl, s: &Sound, buf: &mut [V]) {
-    let mut o1 = Osc::<O1>::load(l, c, s, 0);
-    let mut o2 = Osc::<O2>::load(l, c, s, 1);
-    let mut o3 = Osc::<O3>::load(l, c, s, 2);
-    for x in buf {
-        let mut y = splat(0.0);
-        if O1 != OFF {
-            y = o1.a * o1.next();
+fn oscillators(l: &mut Lane, c: &Ctl, s: &Sound, buf: &mut [V]) {
+    buf.fill(splat(0.0));
+    for o in 0..3 {
+        let a = splat(c.osc[o] * s.osc_sign[o]);
+        let a = if s.has_osc_vel { a * l.get(VO1 + o) } else { a };
+        match s.plan.osc[o] {
+            Wave::Off => {}
+            Wave::Saw => osc_plain::<false>(l, o, c, a, buf),
+            Wave::Pulse => osc_plain::<true>(l, o, c, a, buf),
         }
-        if O2 != OFF {
-            y = fma(o2.a, o2.next(), y);
-        }
-        if O3 != OFF {
-            y = fma(o3.a, o3.next(), y);
-        }
-        *x = y;
     }
-    o1.save(l);
-    o2.save(l);
-    o3.save(l);
+}
+/// The plain kernel's loop, next to the other code of a step (see `control`).
+#[inline(never)]
+#[cfg_attr(target_os = "linux", link_section = ".text.hot.va")]
+fn osc_plain<const PULSED: bool>(l: &mut Lane, o: usize, c: &Ctl, a: V, buf: &mut [V]) {
+    osc_body::<false, PULSED, false, false>(l, o, c, a, buf, None);
+}
+/// The sync kernel's loops, out of the plain kernel's way.
+#[inline(never)]
+fn osc_run<const SYNC: bool, const PULSED: bool, const MOD: bool, const SHAPER: bool>(
+    l: &mut Lane,
+    o: usize,
+    c: &Ctl,
+    a: V,
+    buf: &mut [V],
+    modulation: Option<&Modulation>,
+) {
+    osc_body::<SYNC, PULSED, MOD, SHAPER>(l, o, c, a, buf, modulation);
 }
 
 /// The modulation of oscillators 1-2 by oscillator 3's table values `m`: the phase moved by fm x m, and the output crossfaded
@@ -378,20 +322,22 @@ struct Modulation<'a> {
     ring: V,
 }
 
-/// One oscillator of the sync kernels, added into `buf` at the level `a`. Sync (va-units-2026-12-14 S): the slave phase runs at R
+/// One oscillator added into `buf` at the level `a`; the sync kernel's may have a sync, a modulation and a wave shaper.
+/// Sync (va-units-2026-12-14 S): the slave phase runs at R
 /// times the master's and restarts at each master period at the master's fraction past it (x R); the slave's output is windowed by
 /// the master's phase p: 1 - d + d W, W 0 at the restart, rising as 2 x^2 then 1 - 2 (1 - x)^2 over the period's first and last
 /// quarter (x = 4 min(p, 1 - p)), 1 between; d the same curve of S / 4 (sync 1 and 2 fit at depths 0.108 and 0.462: 0.125 and 0.5;
 /// full from 4). The phase modulation comes before sync: the slave phase p R and the window both read the modulated master phase.
 #[inline(always)]
-fn osc_run<const SYNC: bool, const PULSED: bool, const MOD: bool, const SHAPER: bool>(
+fn osc_body<const SYNC: bool, const PULSED: bool, const MOD: bool, const SHAPER: bool>(
     l: &mut Lane,
     o: usize,
     c: &Ctl,
     a: V,
     buf: &mut [V],
-    modulation: &Modulation,
+    modulation: Option<&Modulation>,
 ) {
+    assert!(buf.len() <= SUB && modulation.is_some() == MOD);
     let get = |on: bool, k: usize| if on { l.get(k) } else { splat(0.0) };
     let (one, zero, size) = (splat(1.0), splat(0.0), splat(TAB_N as f32));
     let t = load_levels(l, c, o);
@@ -403,7 +349,9 @@ fn osc_run<const SYNC: bool, const PULSED: bool, const MOD: bool, const SHAPER: 
     let (mut mix, dmix) = (get(SHAPER, SHM1 + 2 * o), get(SHAPER, DSHM1 + 2 * o));
     let (mut drive, ddrive) = (get(SHAPER, SHK1 + 2 * o), get(SHAPER, DSHK1 + 2 * o));
     let k = &SHAPER_COEF[usize::from(c.wave[o].min(4))];
-    for (x, &m) in buf.iter_mut().zip(modulation.m) {
+    let (fm, ring) = modulation.map_or((zero, zero), |m| (m.fm, m.ring));
+    for (i, x) in buf.iter_mut().enumerate() {
+        let m = modulation.map_or(zero, |modulation| modulation.m[i]);
         inc = inc + dinc;
         w = w + dw;
         p = p + inc;
@@ -411,7 +359,7 @@ fn osc_run<const SYNC: bool, const PULSED: bool, const MOD: bool, const SHAPER: 
         p = p - and0(wrapped, one);
         let mut pm = p;
         if MOD {
-            pm = fma(modulation.fm, m, pm);
+            pm = fma(fm, m, pm);
             pm = pm - vfloor(pm);
         }
         let (mut q, mut g, mut window) = (pm, a, one);
@@ -448,7 +396,7 @@ fn osc_run<const SYNC: bool, const PULSED: bool, const MOD: bool, const SHAPER: 
             v = shape(v, mix, drive, k);
         }
         if MOD {
-            v = v * fma(modulation.ring * splat(1.0 / SINE_PEAK), m, one - modulation.ring);
+            v = v * fma(ring * splat(1.0 / SINE_PEAK), m, one - ring);
         }
         *x = fma(g, v, *x);
     }
@@ -467,22 +415,16 @@ fn osc_run<const SYNC: bool, const PULSED: bool, const MOD: bool, const SHAPER: 
         l.set(SHK1 + 2 * o, drive);
     }
 }
-/// Oscillator `o` of the sync kernels, its loop chosen once a step.
+/// Oscillator `o` of the sync kernel, its loop chosen once a step.
 #[inline(always)]
 fn osc_stage(l: &mut Lane, o: usize, s: &Sound, c: &Ctl, a: V, buf: &mut [V], modulation: Option<&Modulation>) {
     let not_pulse = s.plan.wave_box && c.wave[o] != 2;
     let shaped = s.plan.shaper[o] && c.wave[o] != 2; // (a pulse passes)
     let pulsed = s.plan.osc[o] == Wave::Pulse && !not_pulse && !shaped;
-    let still = Modulation {
-        m: &[splat(0.0); SUB],
-        fm: splat(0.0),
-        ring: splat(0.0),
-    };
-    let m = modulation.unwrap_or(&still);
     macro_rules! run {
         ($($sync:literal $pulse:literal $mod:literal $shaper:literal)*) => {
             match (s.plan.sync[o], pulsed, modulation.is_some(), shaped) {
-                $(($sync, $pulse, $mod, $shaper) => osc_run::<$sync, $pulse, $mod, $shaper>(l, o, c, a, buf, m),)*
+                $(($sync, $pulse, $mod, $shaper) => osc_run::<$sync, $pulse, $mod, $shaper>(l, o, c, a, buf, modulation),)*
                 (_, true, _, true) => {} // (never: a shaped oscillator is not a pulse here)
             }
         };
@@ -612,7 +554,7 @@ fn high_pass(l: &mut Lane, k: V, buf: &mut [V]) {
     l.set(HPL, lp);
 }
 
-/// The sync kernels' sources: oscillator 3 first when it modulates (its table values in m, at any out level), then 1-2 reading it;
+/// The sync kernel's sources: oscillator 3 first when it modulates (its table values in m, at any out level), then 1-2 reading it;
 /// the noise; the sound's high-pass; the wave folder. `amp`: the oscillators routed to the amplifier (left untouched when none is).
 #[inline(never)]
 fn oscillators_x(l: &mut Lane, s: &Sound, c: &Ctl, buf: &mut [V], amp: &mut [V]) {
@@ -896,17 +838,41 @@ fn table_at(t: &[f32], x: V, floor: V) -> V {
 /// law, with the boxes; the EG, key follow, velocity and the LFO add semitones), stopped at 22050 Hz; the reference's coefficients
 /// there (laws.rs: Ft = 2 sin(pi fc / 44100), the damping q = 2^(1 - r / 32) of the resonance r, F = Ft (1 - min(q, 1) Ft / 4), q at
 /// most 3 - 2F, the one-pole's c = 1 - e^(-2 pi fc / 44100)), mapped to the prepared rate, ramped over the step. Returns the
-/// filter's output gain (the resonance's pass-band gain, the high-pass sections' gain), which the amplitude applies.
+/// filter's output gain (the resonance's pass-band gain, the high-pass sections' gain), which the amplitude applies. A lane whose
+/// cutoffs and resonance are the last step's keeps its coefficients and gain (from `CSEMI1`): most of a filter's cost.
 #[inline(never)]
 #[cfg_attr(target_os = "linux", link_section = ".text.hot.va")]
 fn filter_control(l: &mut Lane, s: &Sound, c: &Ctl, n: usize, lfo: V, fresh: M, rn: V) -> V {
     let first = if n == 0 { L1 } else { H1 };
     let kind = s.flt[n].kind;
+    let ka = KINDS[usize::from(kind)].0;
+    let eg = fma(l.get(FENV), splat(c.feg_semis[n]) * l.get(VFEG + n), splat(c.cut[n]));
+    let semi = vmin(eg + l.get(DCUT + n) + lfo, splat(TOP_SEMI));
+    let kept = CSEMI1 + (CSEMI2 - CSEMI1) * n;
+    let same = |k: usize, x: V| all(ge(l.get(k), x)) && all(ge(x, l.get(k)));
+    // (each voice's own resonance offset never changes)
+    if !(same(kept, semi) && same(kept + 1, splat(c.res[n]))) {
+        l.set(kept, semi);
+        l.set(kept + 1, splat(c.res[n]));
+        let coefs = filter_coefs(l, s, c, n, semi);
+        for (k, x) in coefs.into_iter().enumerate() {
+            l.set(kept + 2 + k, x);
+        }
+    }
+    let ramps = if ka == LOW || ka == HIGH { 5 } else { 4 };
+    for k in 0..ramps {
+        let to = l.get(kept + 2 + k);
+        l.ramp(first + 4 + 2 * k, to, fresh, rn);
+    }
+    l.get(kept + 7)
+}
+/// `filter_control`'s F and q of section A, q (or c) and F of section B, the zero's k, and the output gain, at the cutoffs `semi`.
+#[inline(always)]
+fn filter_coefs(l: &Lane, s: &Sound, c: &Ctl, n: usize, semi: V) -> [V; 6] {
+    let kind = s.flt[n].kind;
     let (ka, kb) = KINDS[usize::from(kind)];
     let t = law_tables();
     let one = splat(1.0);
-    let eg = fma(l.get(FENV), splat(c.feg_semis[n]) * l.get(VFEG + n), splat(c.cut[n]));
-    let semi = vmin(eg + l.get(DCUT + n) + lfo, splat(TOP_SEMI));
     let fc_over_sr = exp2v(semi * splat(1.0 / 12.0)) * splat(1.0 / 44100.0); // fc / 44100, at most 0.5
     let x = fc_over_sr * splat(PI);
     let ft = vmin(splat(2.0) * cosv(splat(FRAC_PI_2) - x), splat(1.9999));
@@ -940,13 +906,6 @@ fn filter_control(l: &mut Lane, s: &Sound, c: &Ctl, n: usize, lfo: V, fresh: M, 
     if is_pole(kb) {
         qb = omexp(w);
     }
-    l.ramp(first + 4, f, fresh, rn);
-    l.ramp(first + 6, q, fresh, rn);
-    l.ramp(first + 8, qb, fresh, rn);
-    l.ramp(first + 10, fb, fresh, rn);
-    if ka == LOW || ka == HIGH {
-        l.ramp(first + 12, kz, fresh, rn);
-    }
     let mut g = one;
     let ri = vmin(vfloor(r), splat(254.0));
     let u = vmax(vmin(semi, splat((HP_N - 2) as f32)), splat(0.0));
@@ -977,7 +936,7 @@ fn filter_control(l: &mut Lane, s: &Sound, c: &Ctl, n: usize, lfo: V, fresh: M, 
         }
         _ => {}
     }
-    g
+    [f, q, qb, fb, kz, g]
 }
 
 // ---- control step for one lane ------------------------------------------------------------------
@@ -1034,7 +993,7 @@ fn control(l: &mut Lane, s: &Sound, c: &Ctl, units: [bool; 3]) {
 fn control_sync(l: &mut Lane, s: &Sound, c: &Ctl, units: [bool; 3]) {
     control_step::<true>(l, s, c, units);
 }
-/// `SYNC`: the sync kernels' (the others compile without the sync terms).
+/// `SYNC`: the sync kernel's (the other compiles without the sync terms).
 #[inline(always)]
 fn control_step<const SYNC: bool>(l: &mut Lane, s: &Sound, c: &Ctl, [f1, f2, o3]: [bool; 3]) {
     let fresh = lt(splat(0.5), l.get(FRESH));
@@ -1370,15 +1329,13 @@ fn add_routed(l: &mut Lane, buf: &mut [V], amp: &[V]) {
 /// Renders a control step of every voice of a pool, added into `out` (left, right).
 pub(crate) type Kernel = fn(p: &mut Pool, s: &Sound, c: &Ctl, out: &mut [Buf; 2]);
 
-/// `SYNC`: the sync kernels (every oscillator chosen at run time; O1-O3 unused).
-fn run<const O1: u8, const O2: u8, const O3: u8, const F1: bool, const F2: bool, const SYNC: bool>(
-    p: &mut Pool,
-    s: &Sound,
-    c: &Ctl,
-    out: &mut [Buf; 2],
-) {
+/// `SYNC`: the sync kernel (with the sync, the modulation, the wave shaper, the noise and the wave folder).
+#[cfg_attr(target_os = "linux", link_section = ".text.hot.va")]
+fn run<const SYNC: bool>(p: &mut Pool, s: &Sound, c: &Ctl, out: &mut [Buf; 2]) {
+    let [f1, f2] = s.plan.filter.map(|kind| kind != 0);
+    let o3 = SYNC || s.plan.osc[2] != Wave::Off;
     let mut bufs = [[splat(0.0); SUB]; BATCH];
-    let mut amps = [[splat(0.0); SUB]; BATCH]; // (the sync kernels' oscillators routed to the amplifier)
+    let mut amps = [[splat(0.0); SUB]; BATCH]; // (the sync kernel's oscillators routed to the amplifier)
     let routed = SYNC && s.osc_amp.contains(&true);
     let lanes = p.n.div_ceil(W);
     for first in (0..lanes).step_by(BATCH) {
@@ -1394,22 +1351,22 @@ fn run<const O1: u8, const O2: u8, const O3: u8, const F1: bool, const F2: bool,
         if SYNC {
             for (lane, (buf, amp)) in (first..lanes).zip(bufs.iter_mut().zip(&mut amps)) {
                 let l = &mut Lane::new(p, lane);
-                control_sync(l, s, c, [F1, F2, true]);
+                control_sync(l, s, c, [f1, f2, o3]);
                 oscillators_x(l, s, c, &mut buf[..c.n], &mut amp[..c.n]);
             }
         } else {
             each!(|l, buf| {
-                control(l, s, c, [F1, F2, O3 != OFF]);
-                oscillators::<O1, O2, O3>(l, c, s, buf);
+                control(l, s, c, [f1, f2, o3]);
+                oscillators(l, c, s, buf);
             });
         }
-        if F1 {
+        if f1 {
             each!(|l, buf| filter_stage(s.flt[0].kind, l, L1, buf));
             if c.sat && (c.sat_f1 != 0.0 || s.has_sat_vel) {
                 each!(|l, buf| saturate_filter(l, SAT1, SDC, s.sat_k, buf));
             }
         }
-        if F2 {
+        if f2 {
             each!(|l, buf| filter_stage(s.flt[1].kind, l, H1, buf));
         }
         if routed {
@@ -1433,48 +1390,15 @@ fn run<const O1: u8, const O2: u8, const O3: u8, const F1: bool, const F2: bool,
     }
 }
 
-/// By filters 1 and 2 (present or not).
-type ByFilters = [[Kernel; 2]; 2];
-macro_rules! by_filters {
-    ($a:ident $b:ident $c:ident $sync:literal) => {
-        [
-            [
-                run::<$a, $b, $c, false, false, $sync>,
-                run::<$a, $b, $c, false, true, $sync>,
-            ],
-            [
-                run::<$a, $b, $c, true, false, $sync>,
-                run::<$a, $b, $c, true, true, $sync>,
-            ],
-        ]
-    };
-}
-macro_rules! by_oscillators {
-    () => { [by_oscillators!(OFF), by_oscillators!(SAW), by_oscillators!(PULSE)] };
-    ($a:ident) => { [by_oscillators!($a OFF), by_oscillators!($a SAW), by_oscillators!($a PULSE)] };
-    ($a:ident $b:ident) => {
-        [by_filters!($a $b OFF false), by_filters!($a $b SAW false), by_filters!($a $b PULSE false)]
-    };
-}
-static KERNELS: [[[ByFilters; 3]; 3]; 3] = by_oscillators!();
-static SYNC_KERNELS: ByFilters = by_filters!(SAW SAW SAW true);
-
-/// Whether a sound runs in the sync kernels.
+/// Whether a sound runs in the sync kernel.
 pub(crate) fn in_sync_kernel(s: &Sound) -> bool {
     s.plan.sync_kernel() || s.osc_mod_vel_mask != 0 || s.osc_amp.contains(&true)
 }
 pub(crate) fn kernel_for(s: &Sound) -> Kernel {
-    let [a, b, c] = s.plan.osc.map(usize::from);
-    let kernels = if in_sync_kernel(s) {
-        &SYNC_KERNELS
+    if in_sync_kernel(s) {
+        run::<true>
     } else {
-        &KERNELS[a][b][c]
-    };
-    kernels[usize::from(s.plan.filter[0] != 0)][usize::from(s.plan.filter[1] != 0)]
-}
-impl From<Wave> for usize {
-    fn from(w: Wave) -> usize {
-        w as usize
+        run::<false>
     }
 }
 
@@ -1506,7 +1430,7 @@ pub(crate) fn quiet_ends(p: &mut Pool, s: &Sound, c: &Ctl) {
         osc += c.noise_amp * c.noise_low.max(c.noise_high); // the white source within +-1, the shelf's larger gain
     }
     if in_sync_kernel(s) || s.model_hp_k > 0.0 {
-        osc *= 2.0; // the sync kernels' high-pass: y - its mean, at most twice the peak
+        osc *= 2.0; // the sync kernel's high-pass: y - its mean, at most twice the peak
     }
     if s.plan.folder {
         osc = osc.max(SINE_PEAK * 16.0);

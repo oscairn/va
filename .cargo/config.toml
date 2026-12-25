@@ -1,0 +1,4 @@
+# Instructions scheduled for the devices' in-order core (Cortex-A53), as tools/cost/cg.sh measures; the instruction set stays the arm64
+# baseline, so the build runs on every arm64 Linux.
+[target.aarch64-unknown-linux-gnu]
+rustflags = ["-Ctarget-cpu=cortex-a53", "-Ctarget-feature=-crc,-aes,-sha2,-pmuv3"]
