@@ -323,6 +323,29 @@ fn a_null_extension_id_is_no_extension() {
 }
 
 #[test]
+fn fits_in_512k_stack() {
+    let handle = std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(|| {
+            for version in ["0.18.2", "0.18.3", "0.18.4"] {
+                for state in files(&root().join("tests/states").join(version)) {
+                    let mut host = Host::new();
+                    assert!(
+                        host.load(&std::fs::read(&state).unwrap()),
+                        "{} does not open",
+                        state.display()
+                    );
+                    host.block(&[on(0, 48, 0.8)]);
+                    host.block(&[off(64, 48)]);
+                    host.block(&[]);
+                }
+            }
+        })
+        .unwrap();
+    handle.join().unwrap();
+}
+
+#[test]
 fn the_declared_memory_has_the_engine_and_the_tables() {
     let host = Host::new();
     let table: &oscairn_plugin_memory = host.extension(ids::OSCAIRN_EXT_MEMORY);

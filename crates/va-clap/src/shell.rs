@@ -81,10 +81,13 @@ impl Plugin {
             voices: env_cap("OSCAIRN_VA_MAX_VOICES", 128),
             per_sound: env_cap("OSCAIRN_VA_MAX_VOICES_PER_SOUND", 64),
         };
-        Box::new(Plugin {
-            host,
-            shared: Shared::new(),
-            main: UnsafeCell::new(Main {
+        let mut plugin = Box::<Plugin>::new_uninit();
+        let p = plugin.as_mut_ptr();
+        // SAFETY: every field of `Plugin` is written in place before `assume_init`, keeping `Plugin` off the stack.
+        unsafe {
+            core::ptr::addr_of_mut!((*p).host).write(host);
+            core::ptr::addr_of_mut!((*p).shared).write(Shared::new());
+            core::ptr::addr_of_mut!((*p).main).write(UnsafeCell::new(Main {
                 slots: core::array::from_fn(|i| slot(if i == 0 { "Default" } else { "" })),
                 next_id: 1,
                 models: vec![Model::built_in()],
@@ -92,9 +95,10 @@ impl Plugin {
                 max_frames: 0,
                 log: core::ptr::null(),
                 state: core::ptr::null(),
-            }),
-            audio: UnsafeCell::new(Audio::new(caps)),
-        })
+            }));
+            core::ptr::addr_of_mut!((*p).audio).write(UnsafeCell::new(Audio::new(caps)));
+            plugin.assume_init()
+        }
     }
 
     /// # Safety
@@ -482,4 +486,24 @@ fn write_snapshot(sounds: &Snapshot, selected: &[usize; 16]) -> Vec<u8> {
     selected.iter().for_each(|slot| out.extend(format!("{slot} ").bytes()));
     out.push(b'\n');
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stack_footprint_stays_small() {
+        assert!(size_of::<Staged>() <= 64, "Staged is {} bytes", size_of::<Staged>());
+        assert!(
+            size_of::<Shared>() < 16 * 1024,
+            "Shared is {} bytes",
+            size_of::<Shared>()
+        );
+        assert!(
+            size_of::<Plugin>() < 64 * 1024,
+            "Plugin is {} bytes",
+            size_of::<Plugin>()
+        );
+    }
 }

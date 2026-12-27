@@ -222,12 +222,8 @@ impl Core {
     pub fn install(&mut self, sound: usize, new: &Sound) {
         let Some(p) = self.parts.get_mut(sound) else { return };
         let Sound { gain, pan_l, pan_r, .. } = p.sound;
-        p.sound = Sound {
-            gain,
-            pan_l,
-            pan_r,
-            ..*new
-        };
+        p.sound = *new;
+        (p.sound.gain, p.sound.pan_l, p.sound.pan_r) = (gain, pan_l, pan_r);
         p.knob = new.knob;
         p.dest = new.stored;
         p.base = new.base;

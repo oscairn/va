@@ -162,15 +162,19 @@ pub struct Entry {
 }
 
 /// Compiled sounds from the main thread to the audio thread: a triple buffer (each thread owns one entry, `middle` is exchanged), and the
-/// per-note model values, which change without a new sound.
+/// per-note model values, which change without a new sound. Heap-allocated so `Shared` and `Plugin` stay small on the stack (Windows has a
+/// 1 MB default main-thread stack).
 pub struct Staged {
-    entries: [UnsafeCell<Entry>; 3],
+    entries: Box<[UnsafeCell<Entry>; 3]>,
     middle: AtomicU32,
     /// `ModelParams`' high-pass coefficient (an f32's bits), polarity and [`Staged::MODEL_NEW`].
     model: AtomicU64,
 }
 // SAFETY: an entry is reached only by the thread that owns its index (`publish`, `take`)
 unsafe impl Sync for Staged {}
+
+/// Heap bytes held by all slots' [`Staged`] triple buffers.
+pub const STAGED_BYTES: usize = SLOTS * size_of::<[UnsafeCell<Entry>; 3]>();
 
 impl Staged {
     const NEW: u32 = 4;
@@ -181,15 +185,21 @@ impl Staged {
     pub const FRONT: usize = 2;
 
     fn new() -> Staged {
-        let entry = || {
-            UnsafeCell::new(Entry {
-                sound: Default::default(),
-                level: 1.0,
-                pan: 0.0,
-            })
-        };
+        let mut entries = Box::<[UnsafeCell<Entry>; 3]>::new_uninit();
+        let base = entries.as_mut_ptr().cast::<UnsafeCell<Entry>>();
+        for i in 0..3 {
+            // SAFETY: `i < 3` is within the boxed `[UnsafeCell<Entry>; 3]`, and we initialize every field in place.
+            unsafe {
+                let entry = (*base.add(i)).get();
+                core::ptr::addr_of_mut!((*entry).sound).write(va_core::sound::Sound::default());
+                core::ptr::addr_of_mut!((*entry).level).write(1.0);
+                core::ptr::addr_of_mut!((*entry).pan).write(0.0);
+            }
+        }
+        // SAFETY: all 3 entries are initialized.
+        let entries = unsafe { entries.assume_init() };
         Staged {
-            entries: [entry(), entry(), entry()],
+            entries,
             middle: AtomicU32::new(1),
             model: AtomicU64::new(0),
         }

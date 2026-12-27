@@ -1058,6 +1058,7 @@ unsafe extern "C" fn memory_estimate(p: *const clap_plugin, _: f64, _: u32, out:
     };
     *out = oscairn_memory {
         shared_bytes: (size_of::<Plugin>()
+            + crate::shared::STAGED_BYTES
             + size_of::<va_core::engine::Core>()
             + va_core::tables::BYTES
             + unsafe { this(p) }.model_list_bytes()) as u64,
