@@ -184,3 +184,14 @@ TEST(knob_values_round_trip_in_the_state) {
     CHECK(b.load(s) && b.save() == s);
     CHECK(std::fabs(b.value(3) - 0.25) < 1e-6 && b.value(10) == 1.0 && std::fabs(b.value(4) - kKnobDefault) < 1e-6);
 }
+
+TEST(activate_rejects_non_finite_and_non_positive_rates) {
+    Inst a(false);
+    CHECK(!a.p->activate(a.p, 0.0, 1, 512));
+    CHECK(!a.p->activate(a.p, -48000.0, 1, 512));
+    CHECK(!a.p->activate(a.p, std::nan(""), 1, 512));
+    CHECK(!a.p->activate(a.p, INFINITY, 1, 512));
+    CHECK(!a.p->activate(a.p, -INFINITY, 1, 512));
+    CHECK(a.p->activate(a.p, kRate, 1, 512));
+    a.p->deactivate(a.p);
+}

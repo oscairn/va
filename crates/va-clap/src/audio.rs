@@ -167,6 +167,7 @@ impl Audio {
 
     /// While not processing: the engine at `rate`, without sounds; what was staged is dropped.
     pub fn prepare(&mut self, rate: f64) {
+        let rate = if rate.is_finite() && rate > 0.0 { rate } else { 48000.0 };
         self.core().prepare(rate);
         self.fronts = [Staged::FRONT; SLOTS];
         self.rate = rate;
