@@ -203,7 +203,11 @@ impl Core {
 
     /// Drops every voice; the sounds must be loaded again.
     pub fn prepare(&mut self, sample_rate: f64) {
-        self.sr = if sample_rate > 0.0 { sample_rate } else { 48000.0 };
+        self.sr = if sample_rate.is_finite() && sample_rate > 0.0 {
+            sample_rate
+        } else {
+            48000.0
+        };
         self.reset();
         for p in &mut self.parts {
             p.sound.loaded = false;
@@ -1820,4 +1824,24 @@ fn part_lfo_pan_steps(depth: u8) -> f32 {
     let k = usize::from(depth >> 4).min(7);
     let next = KNOTS[(k + 1).min(7)];
     KNOTS[k] + (next - KNOTS[k]) * f32::from(depth & 15) * (1.0 / 16.0)
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate alloc;
+    use super::Core;
+    use alloc::boxed::Box;
+    use core::mem::MaybeUninit;
+
+    #[test]
+    fn prepare_rejects_non_finite_and_non_positive_sample_rates() {
+        let mut mem = Box::new(MaybeUninit::<Core>::uninit());
+        let core = Core::new_in(&mut mem);
+        for bad in [0.0, -48_000.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            core.prepare(bad);
+            assert_eq!(core.sample_rate(), 48_000.0, "bad rate={bad}");
+        }
+        core.prepare(44_100.0);
+        assert_eq!(core.sample_rate(), 44_100.0);
+    }
 }
