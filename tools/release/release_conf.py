@@ -21,6 +21,9 @@ MODEL_FIELDS = {
     'drift_period_s', 'release_threshold', 'low_release_rate',
     'key_follow_semis', 'drift_mean_cents', 'drift_static_sd_cents',
     'drift_amp_cents', 'drift_cut_semis',
+    'filter_drive_offset', 'filter_res_scale', 'filter_cutoff_offset_semis',
+    'env_attack_scale', 'env_decay_scale',
+    'chorus_mix', 'chorus_rate_hz', 'chorus_depth_ms', 'chorus_tone_hz',
 }
 MODEL_INFO_FIELDS = {
     'id', 'name', 'description', 'tags', 'color', 'revision', 'parent', 'hash', 'origin',
@@ -32,6 +35,15 @@ MODEL_SCALARS = {
     'drift_period_s': (0.1, 30.0),
     'release_threshold': (0.0, 1.0),
     'low_release_rate': (0.1, 2.0),
+    'filter_drive_offset': (0.0, 80.0),
+    'filter_res_scale': (0.25, 2.0),
+    'filter_cutoff_offset_semis': (-24.0, 24.0),
+    'env_attack_scale': (0.1, 4.0),
+    'env_decay_scale': (0.1, 4.0),
+    'chorus_mix': (0.0, 1.0),
+    'chorus_rate_hz': (0.05, 10.0),
+    'chorus_depth_ms': (0.0, 8.0),
+    'chorus_tone_hz': (500.0, 20000.0),
 }
 MODEL_ARRAYS6 = {
     'key_follow_semis': (0.0, 4.0),

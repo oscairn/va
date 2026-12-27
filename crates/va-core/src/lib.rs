@@ -11,6 +11,7 @@
 #[cfg(feature = "std")]
 extern crate std;
 
+pub mod chorus;
 pub mod compile;
 #[allow(dead_code)] // (every measured table is kept, also those the laws take in another form)
 mod data {

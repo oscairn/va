@@ -168,7 +168,10 @@ fn shipped_models_load_and_bad_ones_are_refused() {
     assert!(read("docs/model.schema.json").contains("\"org.oscairn.va.model\""));
 
     let mut refused = Vec::new();
-    let models = model::list(&[root().join("Models-Yamaha")], &mut refused);
+    let models = model::list(
+        &[root().join("Models-Yamaha"), root().join("Models-Roland")],
+        &mut refused,
+    );
     assert_eq!(refused, [""; 0]);
     assert_eq!(models[0], model::Model::built_in());
     let yamaha = models
@@ -177,6 +180,17 @@ fn shipped_models_load_and_bad_ones_are_refused() {
         .expect("Yamaha AN-X");
     assert_eq!(yamaha.name, "Yamaha AN-X");
     assert!(yamaha.params.osc_highpass_hz == 17.0 && yamaha.params.output_invert);
+    for (id, name, has_chorus) in [
+        ("org.oscairn.va.roland-juno-106", "Roland JUNO-106", true),
+        ("org.oscairn.va.roland-jupiter-8", "Roland JUPITER-8", false),
+        ("org.oscairn.va.roland-jx-8p", "Roland JX-8P", true),
+        ("org.oscairn.va.roland-sh-101", "Roland SH-101", false),
+    ] {
+        let m = models.iter().find(|m| m.id == id).unwrap_or_else(|| panic!("{id}"));
+        assert_eq!(m.name, name);
+        assert_eq!(m.params.chorus_mix > 0.0, has_chorus, "{id} chorus_mix");
+        assert!(m.params.filter_drive_offset > 0.0, "{id} filter_drive_offset");
+    }
 
     let file = |version: u32, info: &str, more: &str| {
         format!(r#"{{"format":"org.oscairn.va.model","version":{version},"info":{info}{more}}}"#)
@@ -196,6 +210,15 @@ fn shipped_models_load_and_bad_ones_are_refused() {
         file(1, info, r#","output_invert":1"#),
         file(1, info, r#","calibration_db":99"#),
         file(1, info, r#","key_follow_semis":[0,1,2]"#),
+        file(1, info, r#","filter_drive_offset":81"#),
+        file(1, info, r#","filter_res_scale":0.1"#),
+        file(1, info, r#","filter_cutoff_offset_semis":25"#),
+        file(1, info, r#","env_attack_scale":0.05"#),
+        file(1, info, r#","env_decay_scale":5.0"#),
+        file(1, info, r#","chorus_mix":1.5"#),
+        file(1, info, r#","chorus_rate_hz":0.01"#),
+        file(1, info, r#","chorus_depth_ms":9.0"#),
+        file(1, info, r#","chorus_tone_hz":100"#),
     ] {
         assert!(model::parse(&bad).is_err(), "taken: {bad}");
     }

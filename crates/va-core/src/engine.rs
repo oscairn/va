@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The engine: the sounds, their notes and controllers, and the control steps of at most [`SUB`] frames that
 //! run each sound's kernel. Audio thread: no allocation, no locks, no libm.
+use crate::chorus::Chorus;
 use crate::compile::{box_raw, compile};
 use crate::kernel::*;
 use crate::laws::{
@@ -149,6 +150,8 @@ pub struct Core {
     /// Each channel's pitch bend (-1..1) and box sources (0..1023).
     bend: [f32; 16],
     src: [[f32; SOURCES]; 16],
+    /// Per-part stereo BBD chorus state (cold; untouched when a model's `chorus_mix == 0`).
+    chorus: [Chorus; MAX_SOUNDS],
 }
 
 /// A 7-bit controller value x (0..1) as a box source: round(127 x) through the wheel's map (va-round5 C1: the mod wheel through a cutoff
@@ -238,6 +241,7 @@ impl Core {
         p.alt_pan = 1;
         p.lfo_phase = f64::from(new.part_lfo.phase0);
         p.lfo_time = 0.0;
+        self.chorus[sound].reset();
         for pe in &mut self.pending {
             if pe.active && usize::from(pe.sound) == sound {
                 pe.active = false;
@@ -618,6 +622,9 @@ impl Core {
             p.lfo_time = 0.0;
         }
         self.slots = [Slot::default(); MAX_VOICES];
+        for ch in &mut self.chorus {
+            ch.reset();
+        }
         self.pending = [Pending::default(); MAX_VOICES];
         self.npending = 0;
         self.bend = [0.0; 16];
@@ -754,6 +761,10 @@ impl Core {
                         for (sum, &x) in sum.iter_mut().zip(acc) {
                             *sum = hsum(x);
                         }
+                    }
+                    if p.sound.chorus.mix > 0.0 {
+                        let (left, right) = sum.split_at_mut(1);
+                        self.chorus[i].process(&p.sound.chorus, &mut left[0][..n], &mut right[0][..n]);
                     }
                     out(i, at + done, &sum[0][..n], &sum[1][..n]);
                     if p.ending && p.reap(&mut self.slots) {

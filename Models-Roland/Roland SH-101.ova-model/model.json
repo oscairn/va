@@ -1,0 +1,32 @@
+{
+  "format": "org.oscairn.va.model",
+  "version": 1,
+  "info": {
+    "id": "org.oscairn.va.roland-sh-101",
+    "name": "Roland SH-101",
+    "description": "Punchy mono VCO + sub + noise voicing with snappy envelopes, hotter analog drive, and singing self-oscillating ladder filter resonance.",
+    "tags": ["roland", "sh-101", "vco", "mono", "bass", "lead"],
+    "color": "",
+    "revision": "",
+    "parent": "",
+    "hash": "",
+    "origin": null
+  },
+  "osc_highpass_hz": 10.0,
+  "output_invert": false,
+  "calibration_db": -10.2,
+  "noise_gain": 1.35,
+  "drift_period_s": 2.4,
+  "release_threshold": 0.38,
+  "low_release_rate": 1.05,
+  "drift_mean_cents": [0.0, 0.6, 0.9, 1.5, 2.4, 9.5],
+  "drift_static_sd_cents": [1.1, 1.6, 2.4, 3.8, 6.0, 9.2],
+  "drift_amp_cents": [1.6, 2.6, 4.1, 6.6, 10.2, 18.5],
+  "drift_cut_semis": [0.35, 0.65, 1.1, 1.9, 3.2, 6.0],
+  "filter_drive_offset": 22.0,
+  "filter_res_scale": 1.22,
+  "filter_cutoff_offset_semis": 0.8,
+  "env_attack_scale": 0.68,
+  "env_decay_scale": 0.82,
+  "chorus_mix": 0.0
+}

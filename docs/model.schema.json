@@ -110,6 +110,60 @@
       "minItems": 6,
       "maxItems": 6,
       "items": { "type": "number", "minimum": 0, "maximum": 24 }
+    },
+    "filter_drive_offset": {
+      "description": "Baseline analog filter saturator drive (raw steps 0..80) added to active filters at compile time (Oscairn: 0).",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 80
+    },
+    "filter_res_scale": {
+      "description": "Multiplier on filter resonance response (Oscairn: 1.0).",
+      "type": "number",
+      "minimum": 0.25,
+      "maximum": 2
+    },
+    "filter_cutoff_offset_semis": {
+      "description": "Static filter cutoff offset in semitones (Oscairn: 0).",
+      "type": "number",
+      "minimum": -24,
+      "maximum": 24
+    },
+    "env_attack_scale": {
+      "description": "Multiplier on envelope attack time constants (Oscairn: 1.0; < 1 snappier, > 1 softer).",
+      "type": "number",
+      "minimum": 0.1,
+      "maximum": 4
+    },
+    "env_decay_scale": {
+      "description": "Multiplier on envelope decay time constants (Oscairn: 1.0).",
+      "type": "number",
+      "minimum": 0.1,
+      "maximum": 4
+    },
+    "chorus_mix": {
+      "description": "Stereo feed-forward BBD chorus wet mix; 0 disables it (Oscairn: 0).",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "chorus_rate_hz": {
+      "description": "Stereo BBD chorus triangle LFO rate in Hz (Oscairn: 0.5).",
+      "type": "number",
+      "minimum": 0.05,
+      "maximum": 10
+    },
+    "chorus_depth_ms": {
+      "description": "Stereo BBD chorus delay modulation depth in ms (Oscairn: 0).",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 8
+    },
+    "chorus_tone_hz": {
+      "description": "Stereo BBD chorus wet-path one-pole low-pass corner in Hz (Oscairn: 8000).",
+      "type": "number",
+      "minimum": 500,
+      "maximum": 20000
     }
   }
 }

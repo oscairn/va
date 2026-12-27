@@ -2,6 +2,7 @@
 //! Plain data of the core: a sound with its laws applied ([`Sound`]), a model's numbers
 //! ([`ModelParams`]) and one sound's voices as structure of arrays ([`Pool`]). `repr(C)` where the
 //! core's C++ tests read the fields (tests/core).
+use crate::chorus::ChorusParams;
 use crate::engine::MAX_VOICES;
 use crate::kernel::Kernel;
 use crate::laws::one_pole;
@@ -185,6 +186,24 @@ pub struct ModelParams {
     pub drift_static_sd: [f32; 6],
     pub drift_amp: [f32; 6],
     pub drift_cut: [f32; 6],
+    /// 0..80 raw saturator drive steps added to active filters at compile time (0: off).
+    pub filter_drive_offset: f32,
+    /// 0.25..2.0 multiplier on filter resonance response (1.0: neutral).
+    pub filter_res_scale: f32,
+    /// -24..24 semitones static filter cutoff offset (0.0: neutral).
+    pub filter_cutoff_offset_semis: f32,
+    /// 0.1..4.0 multiplier on envelope attack time constants (1.0: neutral).
+    pub env_attack_scale: f64,
+    /// 0.1..4.0 multiplier on envelope decay time constants (1.0: neutral).
+    pub env_decay_scale: f64,
+    /// 0..1 stereo BBD chorus wet mix (0.0: off).
+    pub chorus_mix: f32,
+    /// 0.05..10 Hz stereo BBD chorus triangle LFO rate.
+    pub chorus_rate_hz: f32,
+    /// 0..8 ms stereo BBD chorus modulation depth.
+    pub chorus_depth_ms: f32,
+    /// 500..20000 Hz stereo BBD chorus wet-path low-pass corner.
+    pub chorus_tone_hz: f32,
 }
 
 impl Default for ModelParams {
@@ -202,6 +221,15 @@ impl Default for ModelParams {
             drift_static_sd: [0.0, 0.3, 1.0, 2.23, 4.99, 7.12],
             drift_amp: [0.0, 1.8, 3.6, 6.26, 10.7, 26.8],
             drift_cut: [0.0, 0.256, 0.513, 1.341, 2.884, 6.902],
+            filter_drive_offset: 0.0,
+            filter_res_scale: 1.0,
+            filter_cutoff_offset_semis: 0.0,
+            env_attack_scale: 1.0,
+            env_decay_scale: 1.0,
+            chorus_mix: 0.0,
+            chorus_rate_hz: 0.5,
+            chorus_depth_ms: 0.0,
+            chorus_tone_hz: 8000.0,
         }
     }
 }
@@ -510,6 +538,8 @@ pub struct Sound {
     pub part_eg_off: [i16; 6],
     pub part_lfo: PartLfo,
     // ---- cold from here
+    /// Stereo BBD chorus parameters compiled from the model (mix == 0 disables it).
+    pub chorus: ChorusParams,
     pub uni_mul: [f32; 4],
     pub uni_gain: [[[f32; 4]; 2]; 16],
     pub amp_rel_age: [f32; 16],
@@ -654,6 +684,7 @@ impl Default for Sound {
             wave: [0; 3],
             part_eg_off: [0; 6],
             part_lfo: PartLfo::default(),
+            chorus: ChorusParams::default(),
             uni_mul: [0.0; 4],
             uni_gain: [[[0.0; 4]; 2]; 16],
             amp_rel_age: [0.0; 16],

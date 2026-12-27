@@ -310,11 +310,17 @@ fn filters(s: &mut Sound, q: &Patch, sr: f64, m: &ModelParams, curve: &[f64; 128
         let kind = get(Filter1FilterType);
         let part_steps = if f == 0 { f64::from(s.feg_off_steps) } else { 0.0 };
         let depth = f64::from(get(Filter1FilterCutoffEGDepth) - 256) + part_steps;
+        let raw_res: f32 = s.stored[dest::RESOS[f]].into();
+        let res = if m.filter_res_scale != 1.0 {
+            (raw_res * m.filter_res_scale).clamp(0.0, 255.0)
+        } else {
+            raw_res
+        };
         s.flt[f] = Filter {
             kind: if kind < FILTER_TYPES { kind as u8 } else { 0 },
-            cut: cut_semi(i32::from(s.stored[dest::CUTOFFS[f]])),
+            cut: cut_semi(i32::from(s.stored[dest::CUTOFFS[f]])) + m.filter_cutoff_offset_semis,
             feg: (FEG_SEMIS_PER_STEP * depth.clamp(-192.0, 192.0)) as f32,
-            res: s.stored[dest::RESOS[f]].into(),
+            res,
             key_follow: m.key_follow_semis[get(Filter1FilterCutoffKeyFollow).min(5) as usize],
         };
         let sens = |first| sensitivity(q, flt(f, first));
@@ -466,8 +472,16 @@ fn levels(s: &mut Sound, q: &Patch, sr: f64, m: &ModelParams) {
     let mut g = 1.0;
     let mut filter_in = [0f32; 2];
     for f in 0..2 {
-        let drive = q.get(flt(f, Filter1FilterSaturatorDrive)).min(SAT_DRIVES as i32 - 1);
-        if q.get(flt(f, Filter1FilterType)) != 0 && drive > 0 {
+        let active = q.get(flt(f, Filter1FilterType)) != 0;
+        let base_drive = q.get(flt(f, Filter1FilterSaturatorDrive));
+        let drive = if active && m.filter_drive_offset > 0.0 {
+            let d = (base_drive + f64::from(m.filter_drive_offset).round_() as i32).clamp(0, SAT_DRIVES as i32 - 1);
+            s.stored[if f == 0 { dest::SAT1 } else { dest::SAT2 }] = d as i16;
+            d
+        } else {
+            base_drive.min(SAT_DRIVES as i32 - 1)
+        };
+        if active && drive > 0 {
             let (sat_in, sat_gain) = sat_filter(drive as usize);
             let before = if f == 1 { f1_out_gain } else { 1.0 };
             filter_in[f] = (f64::from(sat_in) * g * before) as f32;
@@ -492,6 +506,17 @@ fn levels(s: &mut Sound, q: &Patch, sr: f64, m: &ModelParams) {
     s.hp_k = one_pole(if hz > 0.0 { hz } else { 17.0 }, sr);
     s.model_hp_k = m.high_pass_coefficient(sr);
     s.model_invert = if m.output_invert { 1.0 } else { 0.0 };
+    if m.chorus_mix > 0.0 {
+        let depth_ms = f64::from(m.chorus_depth_ms);
+        let center_ms = 1.5 + depth_ms;
+        s.chorus = crate::chorus::ChorusParams {
+            mix: m.chorus_mix,
+            rate: (f64::from(m.chorus_rate_hz) / sr) as f32,
+            center: (center_ms * 1e-3 * sr) as f32,
+            depth: (depth_ms * 1e-3 * sr) as f32,
+            lp_k: one_pole(f64::from(m.chorus_tone_hz), sr),
+        };
+    }
 }
 
 fn pan_and_delay(s: &mut Sound, q: &Patch, sr: f64) {
