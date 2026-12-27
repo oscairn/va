@@ -261,3 +261,81 @@ TEST(custom_user_model_via_item_choice_recompiles_and_persists) {
 
     fs::remove_all(tmpRoot, ec);
 }
+
+// All 4 curated Roland ABM/ACB models load cleanly via oscairn.assets/draft-5 & oscairn.item-choice/draft-1,
+// switch with zero audio-thread allocations, persist in saved states, and render distinct verified audio
+// (with stereo BBD spread on JUNO-106 and JX-8P).
+TEST(roland_models_load_render_distinct_audio_and_are_no_alloc) {
+    struct Spec {
+        const char* id;
+        const char* name;
+        const char* folder;
+        const char* sha;
+        bool stereo;
+    };
+    const Spec specs[4] = {
+        {"org.oscairn.va.roland-juno-106", "Roland JUNO-106", "Roland JUNO-106.ova-model",
+         "1111111111111111111111111111111111111111111111111111111111111111", true},
+        {"org.oscairn.va.roland-jupiter-8", "Roland JUPITER-8", "Roland JUPITER-8.ova-model",
+         "2222222222222222222222222222222222222222222222222222222222222222", false},
+        {"org.oscairn.va.roland-jx-8p", "Roland JX-8P", "Roland JX-8P.ova-model",
+         "3333333333333333333333333333333333333333333333333333333333333333", true},
+        {"org.oscairn.va.roland-sh-101", "Roland SH-101", "Roland SH-101.ova-model",
+         "4444444444444444444444444444444444444444444444444444444444444444", false},
+    };
+
+    std::string paths[4];
+    std::vector<oscairn_item_t> items;
+    items.push_back(anxItem());
+    for (int i = 0; i < 4; ++i) {
+        paths[i] = std::string(VA_SOURCE_DIR) + "/Models-Roland/" + specs[i].folder + "/model.json";
+        items.push_back(AssetsHost::makeItem(specs[i].id, specs[i].name, specs[i].sha, paths[i].c_str()));
+    }
+    AssetsHost assets(items);
+
+    std::vector<float> audioL[4];
+    for (int i = 0; i < 4; ++i) {
+        Inst inst(true, &assets.host);
+        char msg[256] = {};
+        CHECK(inst.itemChoice->set_item(inst.p, kPicker, kModelType, &items[i + 1], msg, sizeof msg));
+        char id[65] = {}, sha[65] = {};
+        CHECK(inst.itemChoice->get_item(inst.p, kPicker, id, sha));
+        CHECK(!std::strcmp(id, specs[i].id) && !std::strcmp(sha, specs[i].sha));
+
+        if (allocGuardAvailable()) inst.guard = true;
+        inst.block(128);
+        inst.clearAudio();
+        inst.block(128, {on(0, 1, 0, 48)});
+        inst.run(9600);
+        if (allocGuardAvailable()) {
+            CHECK_EQ(inst.allocations, 0L);
+            inst.guard = false;
+        }
+
+        const float pk = peak(inst.L);
+        CHECK(pk > 1e-3f);
+        for (float s : inst.L) CHECK(std::isfinite(s));
+        for (float s : inst.R) CHECK(std::isfinite(s));
+        const double stereoDiff = rms(inst.L, inst.R);
+        if (specs[i].stereo) {
+            CHECK(stereoDiff > 1e-3 * pk);
+        } else {
+            CHECK(stereoDiff == 0.0);
+        }
+
+        // State round-trip persistence.
+        const std::string saved = inst.save();
+        Inst reloaded(true, &assets.host);
+        CHECK(reloaded.load(saved) && reloaded.save() == saved);
+        CHECK(reloaded.itemChoice->get_item(reloaded.p, kPicker, id, sha) && !std::strcmp(id, specs[i].id));
+
+        audioL[i] = inst.L;
+    }
+
+    for (int i = 0; i < 4; ++i) {
+        for (int j = i + 1; j < 4; ++j) {
+            const double d = rms(audioL[i], audioL[j]);
+            CHECK(d > 1e-4);
+        }
+    }
+}

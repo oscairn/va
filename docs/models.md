@@ -18,6 +18,9 @@ things act over time (its behavior, code). The parameters are in [parameters.md]
   oscillators of every sound) and `output_invert: true` (output polarity inverted after the saturators, before
   amplitude). It ships as a separate model package (`tools/release/models/yamaha.conf`, `kind: models`, tag
   `yamaha-v*`), rather than inside `org.oscairn.va`.
+- **Separate Roland model package (`org.oscairn.va.roland`)**: `Models-Roland/` ships four data-driven vintage analog
+  models (`Roland JUNO-106`, `Roland JUPITER-8`, `Roland JX-8P`, and `Roland SH-101`) expressed purely as numeric JSON
+  curves (`tools/release/models/roland.conf`, `kind: models`, tag `roland-v*`).
 - **Dynamic discovery & host picker**: at `plugin.init`, the plugin queries the host's `oscairn.assets/draft-5`
   extension (`item_count`/`item_get`) for `org.oscairn.va.model` (max version 1). Under a host without draft 5, it falls
   back to scanning `<Name>.ova-model/model.json` under `Oscairn VA/Items/org.oscairn.va.model`,
@@ -62,6 +65,15 @@ things act over time (its behavior, code). The parameters are in [parameters.md]
 | `drift_static_sd_cents` | array | no | 6 numbers, 0 to 100 | Voltage drift static pitch SD (cents) at drift settings 0, 32, 64, 80, 100 and 127. |
 | `drift_amp_cents` | array | no | 6 numbers, 0 to 100 | Voltage drift random-walk amplitude (cents) at drift settings 0, 32, 64, 80, 100 and 127. |
 | `drift_cut_semis` | array | no | 6 numbers, 0 to 24 | Voltage drift static cutoff half-width (semitones) at drift settings 0, 32, 64, 80, 100 and 127. |
+| `filter_drive_offset` | number | no | 0 to 80 | Baseline analog filter saturator drive (raw steps) added to active filters at compile time (Neutral: 0). |
+| `filter_res_scale` | number | no | 0.25 to 2 | Multiplier on filter resonance response (Neutral: 1.0). |
+| `filter_cutoff_offset_semis` | number | no | -24 to 24 | Static filter cutoff offset in semitones (Neutral: 0). |
+| `env_attack_scale` | number | no | 0.1 to 4 | Multiplier on envelope attack time constants (Neutral: 1.0). |
+| `env_decay_scale` | number | no | 0.1 to 4 | Multiplier on envelope decay time constants (Neutral: 1.0). |
+| `chorus_mix` | number | no | 0 to 1 | Stereo feed-forward BBD chorus wet mix; 0 disables it (Neutral: 0). |
+| `chorus_rate_hz` | number | no | 0.05 to 10 | Stereo BBD chorus triangle LFO rate in Hz (Neutral: 0.5). |
+| `chorus_depth_ms` | number | no | 0 to 8 | Stereo BBD chorus delay modulation depth in ms (Neutral: 0). |
+| `chorus_tone_hz` | number | no | 500 to 20000 | Stereo BBD chorus wet-path one-pole low-pass corner in Hz (Neutral: 8000). |
 
 ## The law tables
 

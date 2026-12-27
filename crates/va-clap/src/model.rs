@@ -209,6 +209,15 @@ fn law(m: &mut ModelParams, key: &str, value: &Value) -> Result<bool, String> {
         "drift_static_sd_cents" => m.drift_static_sd = six(0.0, 100.0)?,
         "drift_amp_cents" => m.drift_amp = six(0.0, 100.0)?,
         "drift_cut_semis" => m.drift_cut = six(0.0, 24.0)?,
+        "filter_drive_offset" => m.filter_drive_offset = one(0.0, 80.0)? as f32,
+        "filter_res_scale" => m.filter_res_scale = one(0.25, 2.0)? as f32,
+        "filter_cutoff_offset_semis" => m.filter_cutoff_offset_semis = one(-24.0, 24.0)? as f32,
+        "env_attack_scale" => m.env_attack_scale = one(0.1, 4.0)?,
+        "env_decay_scale" => m.env_decay_scale = one(0.1, 4.0)?,
+        "chorus_mix" => m.chorus_mix = one(0.0, 1.0)? as f32,
+        "chorus_rate_hz" => m.chorus_rate_hz = one(0.05, 10.0)? as f32,
+        "chorus_depth_ms" => m.chorus_depth_ms = one(0.0, 8.0)? as f32,
+        "chorus_tone_hz" => m.chorus_tone_hz = one(500.0, 20000.0)? as f32,
         _ => return Ok(false),
     }
     Ok(true)

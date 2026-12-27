@@ -443,8 +443,8 @@ pub(crate) fn envelope(
     m: &crate::sound::ModelParams,
 ) -> Env {
     Env {
-        la: log2_coef(attack, sr) as f32,
-        ld: log2_coef(decay, sr) as f32,
+        la: log2_coef(attack * m.env_attack_scale, sr) as f32,
+        ld: log2_coef(decay * m.env_decay_scale, sr) as f32,
         lr: log2_coef(release, sr) as f32,
         lr_low: log2_coef(release / m.low_release_rate, sr) as f32,
         sustain: sustain as f32,

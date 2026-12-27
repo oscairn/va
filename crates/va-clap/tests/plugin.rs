@@ -431,3 +431,67 @@ fn a_sound_loaded_under_a_note_computes_its_filters_again() {
     let off = kept.iter().zip(&changed).fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
     assert!(peak > 1e-3 && off < 0.01 * peak, "{off} off at a peak of {peak}");
 }
+
+/// All 4 curated Roland `.ova-model` files load cleanly and render finite, non-silent, pairwise distinct audio
+/// (with stereo BBD spread on chorus-enabled models).
+#[test]
+fn roland_models_render_distinct_audio() {
+    use std::path::Path;
+    use va_clap::model;
+    use va_core::{engine::Core, patch::Patch};
+
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Models-Roland");
+    let mut refused = Vec::new();
+    let models = model::list(&[dir], &mut refused);
+    assert!(refused.is_empty(), "refused: {refused:?}");
+    assert_eq!(models.len(), 5, "built-in + 4 Roland models");
+
+    let patch = Patch::parse(
+        "vcore-patch/1 Osc1OscillatorOutLevel=380 Filter1FilterType=1 Filter1FilterCutoff=680 Filter1FilterResonance=110 AmplitudeEGAttackTime=80 AmplitudeEGDecayTime=150 AmplitudeEGSustainLevel=320",
+    )
+    .unwrap();
+
+    let mut renders: Vec<(String, Vec<f32>, Vec<f32>, bool)> = Vec::new();
+    for m in &models {
+        let mut memory = Box::new_uninit();
+        let core = Core::new_in(&mut memory);
+        core.prepare(48000.0);
+        core.load(0, &patch, &m.params);
+        core.set_gain(0, 1.0, 0.0);
+        core.note_on(0, 0, 0, 48, 0.9);
+        let mut left = vec![0.0f32; 4800];
+        let mut right = vec![0.0f32; 4800];
+        core.render_mix(&mut left, &mut right);
+        let peak_l = left.iter().fold(0.0f32, |acc, &x| {
+            assert!(x.is_finite(), "{}: non-finite sample", m.id);
+            acc.max(x.abs())
+        });
+        assert!(peak_l > 1e-3, "{}: silent output ({peak_l})", m.id);
+        let stereo_diff = left
+            .iter()
+            .zip(&right)
+            .fold(0.0f32, |acc, (&l, &r)| acc.max((l - r).abs()));
+        if m.params.chorus_mix > 0.0 {
+            assert!(stereo_diff > 1e-3, "{}: expected stereo BBD spread", m.id);
+        } else {
+            assert!(stereo_diff == 0.0, "{}: dry model should stay centered", m.id);
+        }
+        renders.push((m.id.clone(), left, right, m.params.chorus_mix > 0.0));
+    }
+
+    for i in 0..renders.len() {
+        for j in (i + 1)..renders.len() {
+            let diff = renders[i]
+                .1
+                .iter()
+                .zip(&renders[j].1)
+                .fold(0.0f32, |acc, (&a, &b)| acc.max((a - b).abs()));
+            assert!(
+                diff > 1e-3,
+                "models {} and {} rendered nearly identical audio ({diff})",
+                renders[i].0,
+                renders[j].0
+            );
+        }
+    }
+}
