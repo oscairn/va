@@ -1,0 +1,242 @@
+{
+ "format": "oscairn.layout",
+ "version": 2,
+ "screen": {
+  "mode": "compact",
+  "min": {
+   "width": 480,
+   "height": 270
+  },
+  "grid": {
+   "columns": 12,
+   "rows": 7
+  }
+ },
+ "pages": [
+  {
+   "id": "overview",
+   "title": "Overview",
+   "elements": [
+    {
+     "element": "widget",
+     "label": "Signal Path",
+     "source": "widgets/signal-path.slint",
+     "component": "SignalPath",
+     "api": 1,
+     "parameters": [
+      { "id": 40 }, { "id": 16 }, { "id": 35 }, { "id": 31 }, { "id": 52 }, { "id": 61 }, { "id": 65 },
+      { "id": 41 }, { "id": 17 }, { "id": 36 }, { "id": 32 },
+      { "id": 42 }, { "id": 75 }, { "id": 37 },
+      { "id": 63 }, { "id": 64 },
+      { "id": 18 }, { "id": 20 }, { "id": 19 }, { "id": 28 }, { "id": 30 },
+      { "id": 71 }, { "id": 101 },
+      { "id": 24 }, { "id": 25 }, { "id": 26 }, { "id": 0 }, { "id": 1 }, { "id": 50 }, { "id": 2 }, { "id": 48 }, { "id": 44 }
+     ],
+     "fallback": [
+      { "element": "knob", "label": "Osc 1 Level", "parameter": { "id": 16 }, "place": { "x": 0, "y": 0, "w": 3, "h": 2 } },
+      { "element": "knob", "label": "Osc 2 Level", "parameter": { "id": 17 }, "place": { "x": 3, "y": 0, "w": 3, "h": 2 } },
+      { "element": "knob", "label": "Osc 3 Level", "parameter": { "id": 75 }, "place": { "x": 6, "y": 0, "w": 3, "h": 2 } },
+      { "element": "knob", "label": "Noise Level", "parameter": { "id": 63 }, "place": { "x": 9, "y": 0, "w": 3, "h": 2 } },
+      { "element": "knob", "label": "Filter 1 Cutoff", "parameter": { "id": 18 }, "place": { "x": 0, "y": 2, "w": 3, "h": 2 } },
+      { "element": "knob", "label": "Filter 2 Cutoff", "parameter": { "id": 28 }, "place": { "x": 3, "y": 2, "w": 3, "h": 2 } },
+      { "element": "knob", "label": "Wave Folder", "parameter": { "id": 101 }, "place": { "x": 6, "y": 2, "w": 3, "h": 2 } },
+      { "element": "knob", "label": "Amp Level", "parameter": { "id": 0 }, "place": { "x": 9, "y": 2, "w": 3, "h": 2 } }
+     ],
+     "place": { "x": 0, "y": 0, "w": 12, "h": 5 }
+    },
+    {
+     "element": "knob",
+     "label": "Cutoff 1",
+     "parameter": { "id": 18 },
+     "place": { "x": 0, "y": 5, "w": 3, "h": 1 }
+    },
+    {
+     "element": "knob",
+     "label": "Reso 1",
+     "parameter": { "id": 20 },
+     "place": { "x": 3, "y": 5, "w": 3, "h": 1 }
+    },
+    {
+     "element": "knob",
+     "label": "F1 EG",
+     "parameter": { "id": 19 },
+     "place": { "x": 6, "y": 5, "w": 3, "h": 1 }
+    },
+    {
+     "element": "knob",
+     "label": "Amp Rel",
+     "parameter": { "id": 26 },
+     "place": { "x": 9, "y": 5, "w": 3, "h": 1 }
+    },
+    {
+     "element": "slider",
+     "label": "Osc 1 Lvl",
+     "parameter": { "id": 16 },
+     "place": { "x": 0, "y": 6, "w": 3, "h": 1 }
+    },
+    {
+     "element": "slider",
+     "label": "Folder",
+     "parameter": { "id": 101 },
+     "place": { "x": 3, "y": 6, "w": 3, "h": 1 }
+    },
+    {
+     "element": "slider",
+     "label": "Cutoff 2",
+     "parameter": { "id": 28 },
+     "place": { "x": 6, "y": 6, "w": 3, "h": 1 }
+    },
+    {
+     "element": "switch",
+     "label": "Mono/Poly",
+     "parameter": { "id": 50 },
+     "place": { "x": 9, "y": 6, "w": 3, "h": 1 }
+    }
+   ]
+  },
+  {
+   "id": "osc1",
+   "title": "Osc 1",
+   "elements": [
+    { "element": "list", "label": "Wave", "parameter": { "id": 40 }, "place": { "x": 0, "y": 0, "w": 12, "h": 1 } },
+    { "element": "knob", "label": "Tune", "parameter": { "id": 35 }, "place": { "x": 0, "y": 1, "w": 4, "h": 1 } },
+    { "element": "knob", "label": "Level", "parameter": { "id": 16 }, "place": { "x": 4, "y": 1, "w": 4, "h": 1 } },
+    { "element": "knob", "label": "PW", "parameter": { "id": 31 }, "place": { "x": 8, "y": 1, "w": 4, "h": 1 } },
+    { "element": "knob", "label": "Sync", "parameter": { "id": 52 }, "place": { "x": 0, "y": 2, "w": 4, "h": 1 } },
+    { "element": "knob", "label": "FM", "parameter": { "id": 61 }, "place": { "x": 4, "y": 2, "w": 4, "h": 1 } },
+    { "element": "knob", "label": "Ring", "parameter": { "id": 65 }, "place": { "x": 8, "y": 2, "w": 4, "h": 1 } },
+    { "element": "slider", "label": "Sync EG", "parameter": { "id": 55 }, "place": { "x": 0, "y": 3, "w": 6, "h": 1 } },
+    { "element": "slider", "label": "Shaper", "parameter": { "id": 68 }, "place": { "x": 6, "y": 3, "w": 6, "h": 1 } }
+   ]
+  },
+  {
+   "id": "osc2",
+   "title": "Osc 2",
+   "elements": [
+    { "element": "list", "label": "Wave", "parameter": { "id": 41 }, "place": { "x": 0, "y": 0, "w": 12, "h": 1 } },
+    { "element": "knob", "label": "Tune", "parameter": { "id": 36 }, "place": { "x": 0, "y": 1, "w": 4, "h": 1 } },
+    { "element": "knob", "label": "Level", "parameter": { "id": 17 }, "place": { "x": 4, "y": 1, "w": 4, "h": 1 } },
+    { "element": "knob", "label": "PW", "parameter": { "id": 32 }, "place": { "x": 8, "y": 1, "w": 4, "h": 1 } },
+    { "element": "knob", "label": "Sync", "parameter": { "id": 53 }, "place": { "x": 0, "y": 2, "w": 4, "h": 1 } },
+    { "element": "knob", "label": "FM", "parameter": { "id": 62 }, "place": { "x": 4, "y": 2, "w": 4, "h": 1 } },
+    { "element": "knob", "label": "Ring", "parameter": { "id": 66 }, "place": { "x": 8, "y": 2, "w": 4, "h": 1 } },
+    { "element": "slider", "label": "Sync EG", "parameter": { "id": 56 }, "place": { "x": 0, "y": 3, "w": 6, "h": 1 } },
+    { "element": "slider", "label": "Shaper", "parameter": { "id": 69 }, "place": { "x": 6, "y": 3, "w": 6, "h": 1 } }
+   ]
+  },
+  {
+   "id": "osc3",
+   "title": "Osc 3",
+   "elements": [
+    { "element": "list", "label": "Wave", "parameter": { "id": 42 }, "place": { "x": 0, "y": 0, "w": 12, "h": 1 } },
+    { "element": "knob", "label": "Tune", "parameter": { "id": 37 }, "place": { "x": 0, "y": 1, "w": 3, "h": 1 } },
+    { "element": "knob", "label": "Level", "parameter": { "id": 75 }, "place": { "x": 3, "y": 1, "w": 3, "h": 1 } },
+    { "element": "knob", "label": "PW", "parameter": { "id": 76 }, "place": { "x": 6, "y": 1, "w": 3, "h": 1 } },
+    { "element": "knob", "label": "Sync", "parameter": { "id": 54 }, "place": { "x": 9, "y": 1, "w": 3, "h": 1 } },
+    { "element": "knob", "label": "Noise", "parameter": { "id": 63 }, "place": { "x": 0, "y": 2, "w": 3, "h": 1 } },
+    { "element": "knob", "label": "Tone", "parameter": { "id": 64 }, "place": { "x": 3, "y": 2, "w": 3, "h": 1 } },
+    { "element": "slider", "label": "Sync EG", "parameter": { "id": 57 }, "place": { "x": 6, "y": 2, "w": 3, "h": 1 } },
+    { "element": "slider", "label": "Shaper", "parameter": { "id": 70 }, "place": { "x": 9, "y": 2, "w": 3, "h": 1 } }
+   ]
+  },
+  {
+   "id": "filter_eg",
+   "title": "Filter & EG",
+   "elements": [
+    {
+     "element": "widget",
+     "label": "Dual Filter Response",
+     "source": "widgets/filter-graph.slint",
+     "component": "FilterGraph",
+     "api": 1,
+     "parameters": [
+      { "id": 18 }, { "id": 20 }, { "id": 19 }, { "id": 28 }, { "id": 30 }
+     ],
+     "fallback": [
+      { "element": "knob", "label": "Cutoff 1", "parameter": { "id": 18 }, "place": { "x": 0, "y": 0, "w": 3, "h": 2 } },
+      { "element": "knob", "label": "Reso 1", "parameter": { "id": 20 }, "place": { "x": 3, "y": 0, "w": 3, "h": 2 } }
+     ],
+     "place": { "x": 0, "y": 0, "w": 6, "h": 3 }
+    },
+    { "element": "slider", "label": "F1 Cut", "parameter": { "id": 18 }, "place": { "x": 6, "y": 0, "w": 3, "h": 1 } },
+    { "element": "slider", "label": "F1 Res", "parameter": { "id": 20 }, "place": { "x": 9, "y": 0, "w": 3, "h": 1 } },
+    { "element": "slider", "label": "F1 EG", "parameter": { "id": 19 }, "place": { "x": 6, "y": 1, "w": 3, "h": 1 } },
+    { "element": "slider", "label": "F1 LFO", "parameter": { "id": 33 }, "place": { "x": 9, "y": 1, "w": 3, "h": 1 } },
+    { "element": "slider", "label": "F2 Cut", "parameter": { "id": 28 }, "place": { "x": 6, "y": 2, "w": 3, "h": 1 } },
+    { "element": "slider", "label": "F2 Res", "parameter": { "id": 30 }, "place": { "x": 9, "y": 2, "w": 3, "h": 1 } },
+    {
+     "element": "widget",
+     "label": "Envelopes",
+     "source": "widgets/envelopes-graph.slint",
+     "component": "EnvelopesGraph",
+     "api": 1,
+     "parameters": [
+      { "id": 90 }, { "id": 91 },
+      { "id": 21 }, { "id": 22 }, { "id": 23 },
+      { "id": 24 }, { "id": 25 }, { "id": 84 }, { "id": 26 }
+     ],
+     "fallback": [
+      { "element": "knob", "label": "Filter Atk", "parameter": { "id": 21 }, "place": { "x": 0, "y": 3, "w": 4, "h": 2 } },
+      { "element": "knob", "label": "Filter Dec", "parameter": { "id": 22 }, "place": { "x": 4, "y": 3, "w": 4, "h": 2 } },
+      { "element": "knob", "label": "Filter Rel", "parameter": { "id": 23 }, "place": { "x": 8, "y": 3, "w": 4, "h": 2 } },
+      { "element": "knob", "label": "Amp Atk", "parameter": { "id": 24 }, "place": { "x": 0, "y": 5, "w": 4, "h": 2 } },
+      { "element": "knob", "label": "Amp Dec", "parameter": { "id": 25 }, "place": { "x": 4, "y": 5, "w": 4, "h": 2 } },
+      { "element": "knob", "label": "Amp Rel", "parameter": { "id": 26 }, "place": { "x": 8, "y": 5, "w": 4, "h": 2 } }
+     ],
+     "place": { "x": 0, "y": 3, "w": 12, "h": 4 }
+    }
+   ]
+  },
+  {
+   "id": "lfo",
+   "title": "LFOs",
+   "elements": [
+    { "element": "knob", "label": "Pitch Spd", "parameter": { "id": 34 }, "place": { "x": 0, "y": 0, "w": 6, "h": 1 } },
+    { "element": "knob", "label": "Speed All", "parameter": { "id": 46 }, "place": { "x": 6, "y": 0, "w": 6, "h": 1 } },
+    { "element": "knob", "label": "Pitch 1", "parameter": { "id": 14 }, "place": { "x": 0, "y": 1, "w": 4, "h": 1 } },
+    { "element": "knob", "label": "Pitch 2", "parameter": { "id": 15 }, "place": { "x": 4, "y": 1, "w": 4, "h": 1 } },
+    { "element": "knob", "label": "Pitch 3", "parameter": { "id": 27 }, "place": { "x": 8, "y": 1, "w": 4, "h": 1 } },
+    { "element": "slider", "label": "Sync LFO 1", "parameter": { "id": 58 }, "place": { "x": 0, "y": 2, "w": 4, "h": 1 } },
+    { "element": "slider", "label": "Sync LFO 2", "parameter": { "id": 59 }, "place": { "x": 4, "y": 2, "w": 4, "h": 1 } },
+    { "element": "slider", "label": "Sync LFO 3", "parameter": { "id": 60 }, "place": { "x": 8, "y": 2, "w": 4, "h": 1 } }
+   ]
+  },
+  {
+   "id": "amp",
+   "title": "Amp",
+   "elements": [
+    { "element": "knob", "label": "Level", "parameter": { "id": 0 }, "place": { "x": 0, "y": 0, "w": 3, "h": 1 } },
+    { "element": "knob", "label": "Pan", "parameter": { "id": 1 }, "place": { "x": 3, "y": 0, "w": 3, "h": 1 } },
+    { "element": "knob", "label": "Balance", "parameter": { "id": 51 }, "place": { "x": 6, "y": 0, "w": 3, "h": 1 } },
+    { "element": "knob", "label": "LFO", "parameter": { "id": 47 }, "place": { "x": 9, "y": 0, "w": 3, "h": 1 } },
+    { "element": "switch", "label": "Mono/Poly", "parameter": { "id": 50 }, "place": { "x": 0, "y": 1, "w": 6, "h": 1 } },
+    { "element": "stepper", "label": "Polyphony", "parameter": { "id": 2 }, "place": { "x": 6, "y": 1, "w": 6, "h": 1 } },
+    { "element": "stepper", "label": "Uni Detune", "parameter": { "id": 48 }, "place": { "x": 0, "y": 2, "w": 6, "h": 1 } },
+    { "element": "stepper", "label": "Uni Spread", "parameter": { "id": 49 }, "place": { "x": 6, "y": 2, "w": 6, "h": 1 } },
+    { "element": "slider", "label": "Portamento", "parameter": { "id": 43 }, "place": { "x": 0, "y": 3, "w": 6, "h": 1 } },
+    { "element": "slider", "label": "Pitch", "parameter": { "id": 45 }, "place": { "x": 6, "y": 3, "w": 6, "h": 1 } },
+    { "element": "stepper", "label": "Bus", "parameter": { "id": 44 }, "place": { "x": 0, "y": 4, "w": 6, "h": 1 } },
+    { "element": "item-picker", "id": "model", "type": "org.oscairn.va.model", "label": "Model", "none": "Oscairn", "maxVersion": 1, "place": { "x": 6, "y": 4, "w": 6, "h": 1 } }
+   ]
+  },
+  {
+   "id": "controllers",
+   "title": "Ctrl",
+   "elements": [
+    { "element": "slider", "label": "Knob 1", "parameter": { "id": 3 }, "place": { "x": 0, "y": 0, "w": 6, "h": 1 } },
+    { "element": "slider", "label": "Knob 2", "parameter": { "id": 4 }, "place": { "x": 6, "y": 0, "w": 6, "h": 1 } },
+    { "element": "slider", "label": "Knob 3", "parameter": { "id": 5 }, "place": { "x": 0, "y": 1, "w": 6, "h": 1 } },
+    { "element": "slider", "label": "Knob 4", "parameter": { "id": 6 }, "place": { "x": 6, "y": 1, "w": 6, "h": 1 } },
+    { "element": "slider", "label": "Knob 5", "parameter": { "id": 7 }, "place": { "x": 0, "y": 2, "w": 6, "h": 1 } },
+    { "element": "slider", "label": "Knob 6", "parameter": { "id": 8 }, "place": { "x": 6, "y": 2, "w": 6, "h": 1 } },
+    { "element": "slider", "label": "Knob 7", "parameter": { "id": 9 }, "place": { "x": 0, "y": 3, "w": 6, "h": 1 } },
+    { "element": "slider", "label": "Knob 8", "parameter": { "id": 10 }, "place": { "x": 6, "y": 3, "w": 6, "h": 1 } },
+    { "element": "slider", "label": "Ribbon", "parameter": { "id": 11 }, "place": { "x": 0, "y": 4, "w": 6, "h": 1 } },
+    { "element": "slider", "label": "Foot 2", "parameter": { "id": 38 }, "place": { "x": 6, "y": 4, "w": 6, "h": 1 } },
+    { "element": "switch", "label": "Switch 1", "parameter": { "id": 12 }, "place": { "x": 0, "y": 5, "w": 6, "h": 1 } },
+    { "element": "switch", "label": "Switch 2", "parameter": { "id": 13 }, "place": { "x": 6, "y": 5, "w": 6, "h": 1 } },
+    { "element": "switch", "label": "Foot Sw", "parameter": { "id": 39 }, "place": { "x": 0, "y": 6, "w": 6, "h": 1 } }
+   ]
+  }
+ ]
+}
