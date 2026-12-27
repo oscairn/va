@@ -1,0 +1,334 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Interactive Dual Filter Frequency Response Graph (widget API 1):
+//   Plots Filter 1 (LP + Reso + EG Depth sweep arrow) and Filter 2 (HP + Reso) on a log-freq / dB grid.
+//   Drag either filter's node to shape Cutoff (X) and Resonance (Y) simultaneously.
+// Responsive: full grid labels & callout pills on desktop, streamlined labels on FANTOM-07 compact
+// (width < 480px or height < 200px) while keeping >= 36px touch targets on both nodes.
+//
+// Bound parameters (5):
+//  0: F1 Cutoff (18), 1: F1 Reso (20), 2: F1 EG Depth (19), 3: F2 Cutoff (28), 4: F2 Reso (30)
+import { OscairnWidget, Theme, Stop } from "@oscairn/widget-1.slint";
+
+export component FilterGraph inherits OscairnWidget {
+    in property <[float]> values;
+    in property <[string]> texts;
+    in property <[int]> steps;
+    in property <int> focused: -1;
+    out property <[Stop]> stops: [
+        { x: max(0.02, min(0.88, root.f1-u - 0.06)), y: max(0.10, min(0.82, root.f1-v - 0.08)), w: 0.12, h: 0.16, label: "Filter 1 Cutoff", kind: "value", index: 0 },
+        { x: max(0.02, min(0.88, root.f1-u - 0.06)), y: max(0.10, min(0.82, root.f1-v - 0.08)), w: 0.12, h: 0.16, label: "Filter 1 Resonance", kind: "value", index: 1 },
+        { x: max(0.02, min(0.88, root.f1-eg-u - 0.06)), y: max(0.10, min(0.82, root.f1-v - 0.08)), w: 0.12, h: 0.16, label: "Filter 1 EG Depth", kind: "value", index: 2 },
+        { x: max(0.02, min(0.88, root.f2-u - 0.06)), y: max(0.10, min(0.82, root.f2-v - 0.08)), w: 0.12, h: 0.16, label: "Filter 2 Cutoff", kind: "value", index: 3 },
+        { x: max(0.02, min(0.88, root.f2-u - 0.06)), y: max(0.10, min(0.82, root.f2-v - 0.08)), w: 0.12, h: 0.16, label: "Filter 2 Resonance", kind: "value", index: 4 }
+    ];
+    callback select(int);
+    callback begin(int);
+    callback set(int, float);
+    callback end(int);
+
+    property <bool> compact: root.width < 480px || root.height < 200px;
+    property <length> pad-l: compact ? 26px : 34px;
+    property <length> pad-r: compact ? 8px : 12px;
+    property <length> pad-t: compact ? 22px : 28px;
+    property <length> pad-b: compact ? 18px : 22px;
+    property <length> pw: max(80px, root.width - pad-l - pad-r);
+    property <length> ph: max(60px, root.height - pad-t - pad-b);
+    property <length> fs-sm: compact ? max(10px, Theme.small * 0.82) : Theme.small * 0.92;
+    property <length> fs-xs: compact ? max(8px, Theme.small * 0.72) : Theme.small * 0.80;
+
+    property <color> c-f1: Theme.accent;
+    property <color> c-f2: Theme.operators[2];
+
+    // Normalized node coordinates inside the plot area
+    property <float> f1-u: 0.08 + root.values[0] * 0.86;
+    property <float> f1-v: max(0.10, min(0.86, 0.36 - root.values[1] * 0.26));
+    property <float> f2-u: 0.06 + root.values[3] * 0.84;
+    property <float> f2-v: max(0.10, min(0.86, 0.36 - root.values[4] * 0.24));
+    // EG Depth sweep offset (-1..+1 centered at 0.5)
+    property <float> eg-delta: (root.values[2] - 0.5) * 0.45;
+    property <float> f1-eg-u: max(0.06, min(0.95, f1-u + eg-delta));
+
+    // Surface container
+    Rectangle {
+        width: root.width;
+        height: root.height;
+        background: Theme.surface;
+        border-radius: Theme.radius;
+        border-width: Theme.hair;
+        border-color: Theme.border;
+        clip: true;
+    }
+
+    // Header bar
+    Text {
+        x: 10px; y: 3px;
+        width: root.width * 0.54; height: root.pad-t - 4px;
+        text: root.compact ? "Dual Filter Response" : "Dual Filter Frequency Response";
+        color: Theme.ink;
+        font-size: root.fs-sm;
+        font-weight: 700;
+        vertical-alignment: center;
+    }
+    // Legend pills
+    Rectangle {
+        x: root.width - (root.compact ? 116px : 210px);
+        y: (root.pad-t - 10px) / 2;
+        width: 8px; height: 8px; border-radius: 4px;
+        background: root.c-f1;
+    }
+    Text {
+        x: root.width - (root.compact ? 104px : 198px);
+        y: 3px; width: 44px; height: root.pad-t - 4px;
+        text: "F1 LP";
+        color: root.c-f1;
+        font-size: root.fs-xs;
+        font-weight: 700;
+        vertical-alignment: center;
+    }
+    Rectangle {
+        x: root.width - (root.compact ? 58px : 150px);
+        y: (root.pad-t - 10px) / 2;
+        width: 8px; height: 8px; border-radius: 4px;
+        background: root.c-f2;
+    }
+    Text {
+        x: root.width - (root.compact ? 46px : 138px);
+        y: 3px; width: 44px; height: root.pad-t - 4px;
+        text: "F2 HP";
+        color: root.c-f2;
+        font-size: root.fs-xs;
+        font-weight: 700;
+        vertical-alignment: center;
+    }
+    Text {
+        visible: !root.compact;
+        x: root.width - 96px; y: 3px; width: 88px; height: root.pad-t - 4px;
+        text: "Drag nodes";
+        color: Theme.muted;
+        font-size: root.fs-xs;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+
+    // Plot area background + grid
+    Rectangle {
+        x: root.pad-l;
+        y: root.pad-t;
+        width: root.pw;
+        height: root.ph;
+        background: Theme.background;
+        border-radius: 3px;
+        border-width: Theme.hair;
+        border-color: Theme.border.with-alpha(0.5);
+        clip: true;
+
+        // Horizontal dB lines (+12, 0 dB, -12, -24)
+        for row in 4: Rectangle {
+            x: 0;
+            y: parent.height * (0.12 + row * 0.24);
+            width: parent.width;
+            height: row == 1 ? 1px : Theme.hair;
+            background: row == 1 ? Theme.border.with-alpha(0.75) : Theme.border.with-alpha(0.28);
+        }
+
+        // Vertical frequency grid lines
+        for col in 5: Rectangle {
+            x: parent.width * ((col + 1) / 6.0);
+            y: 0;
+            width: Theme.hair;
+            height: parent.height;
+            background: Theme.border.with-alpha(0.25);
+        }
+
+        // 28-column shaded dual-filter magnitude response
+        for i in 28: Rectangle {
+            property <float> u: (i + 0.5) / 28.0;
+            // F1 low-pass response (24dB-like slope above f1-u, resonance peak at f1-u)
+            property <float> f1-drop: u > root.f1-u ? min(1.0, (u - root.f1-u) * 3.6) : 0.0;
+            property <float> f1-pk: root.values[1] * 0.26 * Math.exp(-Math.pow((u - root.f1-u) / 0.055, 2));
+            property <float> f1-y: max(0.05, min(0.98, 0.36 + f1-drop * 0.64 - f1-pk));
+            // F2 high-pass response (12dB-like slope below f2-u, resonance peak at f2-u)
+            property <float> f2-drop: u < root.f2-u ? min(1.0, (root.f2-u - u) * 3.2) : 0.0;
+            property <float> f2-pk: root.values[4] * 0.24 * Math.exp(-Math.pow((u - root.f2-u) / 0.06, 2));
+            property <float> f2-y: max(0.05, min(0.98, 0.36 + f2-drop * 0.64 - f2-pk));
+            // Combined series curve (lower amplitude = higher y)
+            property <float> comb-y: max(0.05, min(0.98, max(f1-y, f2-y) - (f1-pk + f2-pk) * 0.15));
+
+            x: parent.width * i / 28.0;
+            y: 0;
+            width: max(2px, parent.width / 28.0 + 0.6px);
+            height: parent.height;
+
+            // Shaded fill under combined curve
+            Rectangle {
+                x: 0;
+                y: parent.height * comb-y;
+                width: parent.width;
+                height: max(0px, parent.height * (1.0 - comb-y));
+                background: root.c-f1.with-alpha(0.18);
+            }
+            // F2 dashed/accent indicator line
+            Rectangle {
+                x: 0;
+                y: parent.height * f2-y - 1px;
+                width: parent.width * 0.65;
+                height: 2px;
+                background: root.c-f2.with-alpha(0.85);
+            }
+            // F1 / combined primary curve
+            Rectangle {
+                x: 0;
+                y: parent.height * comb-y - 1px;
+                width: parent.width;
+                height: Theme.stroke;
+                background: root.c-f1;
+            }
+        }
+
+        // EG Depth sweep arrow from F1 node
+        Rectangle {
+            visible: Math.abs(root.eg-delta) > 0.02;
+            property <length> x1: parent.width * root.f1-u;
+            property <length> x2: parent.width * root.f1-eg-u;
+            x: min(x1, x2);
+            y: parent.height * root.f1-v + 10px;
+            width: max(2px, abs(x2 - x1));
+            height: 2px;
+            background: root.c-f1.with-alpha(0.75);
+        }
+
+        // F1 Callout badge
+        Rectangle {
+            property <length> bx: max(4px, min(parent.width - 78px, parent.width * root.f1-u - 36px));
+            property <length> by: max(4px, parent.height * root.f1-v - 26px);
+            x: bx; y: by; width: 74px; height: 18px;
+            background: Theme.surface.with-alpha(0.92);
+            border-radius: 3px;
+            border-width: Theme.hair;
+            border-color: root.c-f1;
+            Text {
+                width: parent.width; height: parent.height;
+                text: "F1 · " + root.texts[0];
+                color: Theme.ink;
+                font-size: root.fs-xs;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        // F2 Callout badge
+        Rectangle {
+            property <length> bx: max(4px, min(parent.width - 78px, parent.width * root.f2-u - 36px));
+            property <length> by: min(parent.height - 22px, parent.height * root.f2-v + 14px);
+            x: bx; y: by; width: 74px; height: 18px;
+            background: Theme.surface.with-alpha(0.92);
+            border-radius: 3px;
+            border-width: Theme.hair;
+            border-color: root.c-f2;
+            Text {
+                width: parent.width; height: parent.height;
+                text: "F2 · " + root.texts[3];
+                color: Theme.ink;
+                font-size: root.fs-xs;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        // Draggable F2 node (36px touch target around 14px dot)
+        Rectangle {
+            property <float> x0;
+            property <float> y0;
+            x: parent.width * root.f2-u - 18px;
+            y: parent.height * root.f2-v - 18px;
+            width: 36px; height: 36px;
+            Rectangle {
+                x: 11px; y: 11px; width: 14px; height: 14px; border-radius: 7px;
+                background: root.c-f2;
+                border-width: (root.focused == 3 || root.focused == 4) ? 3px : 2px;
+                border-color: Theme.ink;
+            }
+            TouchArea {
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down) {
+                        x0 = root.values[3];
+                        y0 = root.values[4];
+                        root.select(3);
+                        root.begin(3);
+                        root.begin(4);
+                    } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                        root.end(3);
+                        root.end(4);
+                    }
+                }
+                moved => {
+                    root.set(3, max(0, min(1, x0 + (self.mouse-x - self.pressed-x) / max(40px, root.pw * 0.84))));
+                    root.set(4, max(0, min(1, y0 - (self.mouse-y - self.pressed-y) / max(30px, root.ph * 0.5))));
+                }
+            }
+        }
+
+        // Draggable F1 node (36px touch target around 14px dot)
+        Rectangle {
+            property <float> x0;
+            property <float> y0;
+            x: parent.width * root.f1-u - 18px;
+            y: parent.height * root.f1-v - 18px;
+            width: 36px; height: 36px;
+            Rectangle {
+                x: 11px; y: 11px; width: 14px; height: 14px; border-radius: 7px;
+                background: root.c-f1;
+                border-width: (root.focused == 0 || root.focused == 1) ? 3px : 2px;
+                border-color: Theme.ink;
+            }
+            TouchArea {
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down) {
+                        x0 = root.values[0];
+                        y0 = root.values[1];
+                        root.select(0);
+                        root.begin(0);
+                        root.begin(1);
+                    } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                        root.end(0);
+                        root.end(1);
+                    }
+                }
+                moved => {
+                    root.set(0, max(0, min(1, x0 + (self.mouse-x - self.pressed-x) / max(40px, root.pw * 0.86))));
+                    root.set(1, max(0, min(1, y0 - (self.mouse-y - self.pressed-y) / max(30px, root.ph * 0.5))));
+                }
+            }
+        }
+    }
+
+    // Y-axis dB labels
+    for row in 4: Text {
+        visible: !root.compact || row != 2;
+        x: 2px;
+        y: root.pad-t + root.ph * (0.12 + row * 0.24) - 7px;
+        width: root.pad-l - 5px;
+        height: 14px;
+        text: row == 0 ? "+12" : (row == 1 ? "0" : (row == 2 ? "-12" : "-24"));
+        color: Theme.muted;
+        font-size: root.fs-xs;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+
+    // X-axis frequency labels (6 on desktop, 3 on compact)
+    for col in 6: Text {
+        visible: !root.compact || col == 0 || col == 3 || col == 5;
+        x: root.pad-l + root.pw * (col / 5.5) - 10px;
+        y: root.height - root.pad-b + 2px;
+        width: 34px;
+        height: root.pad-b - 3px;
+        text: col == 0 ? "20Hz" : (col == 1 ? "100" : (col == 2 ? "500" : (col == 3 ? "1k" : (col == 4 ? "5k" : "20k"))));
+        color: Theme.muted;
+        font-size: root.fs-xs;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}

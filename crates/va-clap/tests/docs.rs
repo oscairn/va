@@ -122,22 +122,38 @@ fn models_md_lists_every_law_table_and_counts_the_raw_parameters() {
 
 #[test]
 fn the_layout_names_real_parameters() {
-    let text = read("Layouts/va.json");
-    let count = |line: &str| text.lines().filter(|l| l.trim().starts_with(line)).count();
-    assert_eq!(count(r#""format": "oscairn.layout","#), 1);
-    assert_eq!(count(r#""version": 1,"#), 1);
-    assert_eq!(count(r#""element": "item-picker","#), 1);
-    assert_eq!(count(r#""title": ""#), 8, "pages");
-    assert!(text.contains(r#""type": "org.oscairn.va.model""#));
-    let mut ids = 0;
-    for id in text.lines().filter_map(|l| l.trim().strip_prefix(r#""id": "#)) {
-        if !id.starts_with('"') {
-            let id: usize = id.trim_end_matches(',').parse().expect(id);
-            assert!(id < COUNT, "Layouts/va.json names parameter {id}");
-            ids += 1;
+    for path in ["Layouts/va.json", "Layouts/va-compact.json"] {
+        let text = read(path);
+        let count = |needle: &str| text.matches(needle).count();
+        assert_eq!(count(r#""format": "oscairn.layout""#), 1, "{path}");
+        assert_eq!(count(r#""version": 2"#), 1, "{path}");
+        assert_eq!(count(r#""element": "item-picker""#), 1, "{path}");
+        assert_eq!(count(r#""title": ""#), 8, "{path} pages");
+        assert!(text.contains(r#""type": "org.oscairn.va.model""#), "{path}");
+        let mut ids = 0;
+        let mut rest = text.as_str();
+        while let Some(pos) = rest.find(r#""id": "#) {
+            rest = &rest[pos + 6..];
+            if !rest.starts_with('"') {
+                let end = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+                let id: usize = rest[..end].parse().expect(path);
+                assert!(id < COUNT, "{path} names parameter {id}");
+                ids += 1;
+            }
+        }
+        assert!(ids > 0, "{path}");
+        let mut rest = text.as_str();
+        while let Some(pos) = rest.find(r#""source": ""#) {
+            rest = &rest[pos + 11..];
+            let end = rest.find('"').expect(path);
+            let src = &rest[..end];
+            let full = root().join("Layouts").join(src);
+            let bytes = std::fs::metadata(&full)
+                .unwrap_or_else(|e| panic!("{full:?}: {e}"))
+                .len();
+            assert!(bytes <= 16_384, "{src} is {bytes} bytes (> 16384)");
         }
     }
-    assert!(ids > 0);
 }
 
 #[test]
