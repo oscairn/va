@@ -164,18 +164,6 @@ export component FilterGraph inherits OscairnWidget {
             stroke-w: Theme.stroke;
         }
 
-        // EG Depth sweep arrow from F1 node
-        Rectangle {
-            visible: Math.abs(root.eg-delta) > 0.02;
-            property <length> x1: parent.width * root.f1-u;
-            property <length> x2: parent.width * root.f1-eg-u;
-            x: min(x1, x2);
-            y: parent.height * root.f1-v + 10px;
-            width: max(2px, abs(x2 - x1));
-            height: 2px;
-            background: root.c-f1.with-alpha(0.75);
-        }
-
         // F1 Callout badge
         Rectangle {
             property <length> bx: max(4px, min(parent.width - 78px, parent.width * root.f1-u - 36px));
