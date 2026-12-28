@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Interactive VA Signal Path Overview (widget API 1): Osc 1-3 & Noise -> Mixer -> Dual Filter -> Shaper -> Amp & Out.
-// Responsive: full detail on desktop (>=720x280), compact on FANTOM-07 800x480 with >=36px tap targets.
+// Interactive VA Signal Path Overview (widget API 1): Sources -> Dual Filter -> Shaper -> Amp & Out.
 import { OscairnWidget, Theme, Stop } from "@oscairn/widget-1.slint";
-import { Seg, Arrow, Drag, MiniFilterPlot } from "seg.slint";
+import { Seg, Arrow, Drag, MiniFilterPlot, Bar, Kv } from "seg.slint";
 
 export component SignalPath inherits OscairnWidget {
     in property <[float]> values;
@@ -10,31 +9,32 @@ export component SignalPath inherits OscairnWidget {
     in property <[int]> steps;
     in property <int> focused: -1;
     out property <[Stop]> stops: [
-        { x: 0.01, y: 0.06, w: 0.23, h: 0.22, label: "Osc 1 Level", kind: "value", index: 1 },
-        { x: 0.01, y: 0.29, w: 0.23, h: 0.22, label: "Osc 2 Level", kind: "value", index: 8 },
-        { x: 0.01, y: 0.52, w: 0.23, h: 0.22, label: "Osc 3 Level", kind: "value", index: 12 },
-        { x: 0.01, y: 0.75, w: 0.23, h: 0.20, label: "Noise Level", kind: "value", index: 14 },
-        { x: 0.39, y: 0.14, w: 0.14, h: 0.76, label: "Filter 1 Cutoff", kind: "value", index: 16 },
-        { x: 0.54, y: 0.14, w: 0.13, h: 0.76, label: "Filter 2 Cutoff", kind: "value", index: 19 },
-        { x: 0.69, y: 0.20, w: 0.13, h: 0.64, label: "Wave Folder", kind: "value", index: 22 },
-        { x: 0.84, y: 0.14, w: 0.15, h: 0.76, label: "Amp Level", kind: "value", index: 26 }
+        { x: 0.01, y: 0.06, w: 0.27, h: 0.22, label: "Osc 1 Level", kind: "value", index: 1 },
+        { x: 0.01, y: 0.29, w: 0.27, h: 0.22, label: "Osc 2 Level", kind: "value", index: 8 },
+        { x: 0.01, y: 0.52, w: 0.27, h: 0.22, label: "Osc 3 Level", kind: "value", index: 12 },
+        { x: 0.01, y: 0.75, w: 0.27, h: 0.20, label: "Noise Level", kind: "value", index: 14 },
+        { x: 0.30, y: 0.06, w: 0.19, h: 0.88, label: "Filter 1 Cutoff", kind: "value", index: 16 },
+        { x: 0.50, y: 0.06, w: 0.19, h: 0.88, label: "Filter 2 Cutoff", kind: "value", index: 19 },
+        { x: 0.71, y: 0.06, w: 0.14, h: 0.88, label: "Wave Folder", kind: "value", index: 22 },
+        { x: 0.86, y: 0.06, w: 0.13, h: 0.88, label: "Amp Level", kind: "value", index: 26 }
     ];
     callback select(int); callback begin(int); callback set(int, float); callback end(int);
 
-    property <bool> compact: root.width < 720px || root.height < 280px;
-    property <bool> tight: root.width < 560px || root.height < 210px;
+    property <bool> compact: root.width < 700px || root.height < 270px;
+    property <bool> tight: root.width < 460px || root.height < 185px;
     property <length> pad: compact ? 6px : 10px;
     property <length> top: pad + (compact ? 0px : 24px);
     property <length> bh: max(80px, root.height - top - pad);
     property <length> bw: max(200px, root.width - 2 * pad);
-    property <length> f1: tight ? max(9px, Theme.small * 0.76) : (compact ? max(10px, Theme.small * 0.84) : Theme.small * 0.9);
-    property <length> f0: tight ? max(8px, Theme.small * 0.68) : (compact ? max(9px, Theme.small * 0.76) : Theme.small * 0.8);
+    property <length> ag: compact ? 12px : 18px;
+    property <length> uw: max(160px, bw - 3 * ag);
+    property <length> f1: tight ? max(9px, Theme.small * 0.76) : (compact ? max(10px, Theme.small * 0.84) : Theme.small * 0.92);
+    property <length> f0: tight ? max(8px, Theme.small * 0.68) : (compact ? max(9px, Theme.small * 0.74) : Theme.small * 0.80);
 
-    property <length> ox: pad; property <length> ow: bw * 0.235;
-    property <length> mx: pad + bw * 0.265; property <length> mw: bw * 0.10;
-    property <length> fx: pad + bw * 0.395; property <length> fw: bw * 0.275;
-    property <length> sx: pad + bw * 0.70; property <length> sw: bw * 0.125;
-    property <length> ax: pad + bw * 0.85; property <length> aw: bw * 0.15;
+    property <length> ow: uw * 0.275; property <length> ox: pad;
+    property <length> fw: uw * 0.395; property <length> fx: ox + ow + ag;
+    property <length> sw: uw * 0.155; property <length> sx: fx + fw + ag;
+    property <length> aw: uw * 0.175; property <length> ax: sx + sw + ag;
 
     property <color> co1: Theme.accent;
     property <color> co2: Theme.operators[1];
@@ -43,20 +43,20 @@ export component SignalPath inherits OscairnWidget {
     property <color> cf2: Theme.operators[2];
     property <color> csh: Theme.operators[4];
 
-    Rectangle { width: root.width; height: root.height; background: Theme.background; border-radius: Theme.radius; border-width: Theme.hair; border-color: Theme.border.with-alpha(0.6); }
+    Rectangle { width: 100%; height: 100%; background: Theme.background; border-radius: Theme.radius; border-width: Theme.hair; border-color: Theme.border.with-alpha(0.6); }
 
     // Desktop status strip
     Rectangle {
         visible: !root.compact; x: root.pad; y: 4px; width: root.bw; height: 20px;
         Rectangle {
             x: 0; y: 1px; width: 104px; height: 18px; background: Theme.accent; border-radius: 3px;
-            Text { width: parent.width; height: parent.height; text: "org.oscairn.va"; color: Theme.on-accent; font-size: root.f0; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+            Text { width: 100%; height: 100%; text: "org.oscairn.va"; color: Theme.on-accent; font-size: root.f0; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
         }
         Rectangle {
-            x: 112px; y: 1px; width: 150px; height: 18px; background: Theme.positive.with-alpha(0.18); border-width: Theme.hair; border-color: Theme.positive.with-alpha(0.5); border-radius: 3px;
-            Text { width: parent.width; height: parent.height; text: root.texts[28] + " " + root.texts[29] + (root.values[30] > 0.01 ? " · Uni " + root.texts[30] : ""); color: Theme.positive; font-size: root.f0; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+            x: 112px; y: 1px; width: 146px; height: 18px; background: Theme.positive.with-alpha(0.18); border-width: Theme.hair; border-color: Theme.positive.with-alpha(0.5); border-radius: 3px;
+            Text { width: 100%; height: 100%; text: root.texts[28] + " " + root.texts[29] + (root.values[30] > 0.01 ? " · Uni " + root.texts[30] : ""); color: Theme.positive; font-size: root.f0; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
         }
-        Text { x: parent.width - 190px; y: 0; width: 190px; height: 20px; text: "Drag any block to adjust"; color: Theme.muted; font-size: root.f0; horizontal-alignment: right; vertical-alignment: center; }
+        Text { x: parent.width - 180px; width: 180px; height: 20px; text: "Drag any block to adjust"; color: Theme.muted; font-size: root.f0; horizontal-alignment: right; vertical-alignment: center; }
     }
 
     // Stage 1: Sources (Osc 1-3 + Noise)
@@ -70,87 +70,72 @@ export component SignalPath inherits OscairnWidget {
         background: Theme.surface; border-radius: 4px; clip: true;
         border-width: root.focused == i ? Theme.stroke : Theme.hair;
         border-color: root.focused == i ? Theme.focus : c.with-alpha(0.65);
-        Rectangle { x: 0; y: 0; width: 3px; height: parent.height; background: c; }
-        Text { x: 8px; y: root.compact ? 2px : 4px; width: parent.width * 0.44; height: root.f1 + 4px; text: i == 0 ? "OSC 1" : (i == 1 ? "OSC 2" : (i == 2 ? "OSC 3" : "NOISE")); color: Theme.ink; font-size: root.f1; font-weight: 700; vertical-alignment: center; }
-        Text { x: parent.width * 0.44; y: root.compact ? 2px : 4px; width: parent.width * 0.52; height: root.f1 + 4px; text: i < 3 ? root.texts[wi] : "Tone " + root.texts[15]; color: c; font-size: root.f0; font-weight: 600; horizontal-alignment: right; vertical-alignment: center; }
+        Rectangle { x: 0; y: 0; width: 3px; height: 100%; background: c; }
+        Text { x: 8px; y: root.compact ? 3px : 5px; width: parent.width * 0.44; height: root.f1 + 4px; text: i == 0 ? "OSC 1" : (i == 1 ? "OSC 2" : (i == 2 ? "OSC 3" : "NOISE")); color: Theme.ink; font-size: root.f1; font-weight: 700; vertical-alignment: center; }
+        Text { x: parent.width * 0.44; y: root.compact ? 3px : 5px; width: parent.width * 0.52; height: root.f1 + 4px; text: i < 3 ? root.texts[wi] : "Tone " + root.texts[15]; color: c; font-size: root.f0; font-weight: 600; horizontal-alignment: right; vertical-alignment: center; }
         Text {
-            visible: !root.compact && i < 3; x: 8px; y: root.f1 + 7px; width: parent.width - 14px; height: root.f0 + 3px;
+            visible: !root.compact; x: 8px; y: root.f1 + 9px; width: parent.width - 14px; height: root.f0 + 4px;
             text: i == 0 ? (root.texts[2] + "c" + (root.values[4] > 0.01 ? " · Sync" : "") + (root.values[5] > 0.01 ? " · FM" : "") + (root.values[6] > 0.01 ? " · Ring" : ""))
-                : (i == 1 ? (root.texts[9] + "c · PW " + root.texts[10]) : (root.texts[13] + "c"));
+                : (i == 1 ? (root.texts[9] + "c · PW " + root.texts[10]) : (i == 2 ? (root.texts[13] + "c") : "Noise Gen · Color"));
             color: Theme.muted; font-size: root.f0; vertical-alignment: center;
         }
-        Text { x: 8px; y: parent.height - (root.compact ? 14px : 16px); width: 42px; height: 12px; text: root.texts[li]; color: Theme.muted; font-size: root.f0; vertical-alignment: center; }
-        Rectangle {
-            x: 48px; y: parent.height - (root.compact ? 11px : 13px); width: max(12px, parent.width - 56px); height: root.compact ? 5px : 6px; background: Theme.raised; border-radius: 3px;
-            Rectangle { x: 0; y: 0; width: parent.width * root.values[li]; height: parent.height; background: c; border-radius: 3px; }
-        }
+        Text { x: 8px; y: parent.height - (root.compact ? 15px : 18px); width: 36px; height: 13px; text: root.texts[li]; color: Theme.muted; font-size: root.f0; vertical-alignment: center; }
+        Bar { x: 44px; y: parent.height - (root.compact ? 11px : 14px); width: max(12px, parent.width - 52px); height: root.compact ? 5px : 6px; val: root.values[li]; fill: c; track: Theme.raised; }
         Drag { val: root.values[li]; hit => { root.select(i); root.begin(li); } moved-to(v) => { root.set(li, v); } done => { root.end(li); } }
     }
 
-    Arrow { lx: root.ox + root.ow + 2px; ly: root.top + root.bh * 0.5; lw: root.mx - (root.ox + root.ow) - 4px; ink: Theme.muted; }
-    Arrow { lx: root.mx + root.mw + 2px; ly: root.top + root.bh * 0.5; lw: root.fx - (root.mx + root.mw) - 4px; ink: Theme.muted; }
-    Arrow { lx: root.fx + root.fw + 2px; ly: root.top + root.bh * 0.5; lw: root.sx - (root.fx + root.fw) - 4px; ink: Theme.muted; }
-    Arrow { lx: root.sx + root.sw + 2px; ly: root.top + root.bh * 0.5; lw: root.ax - (root.sx + root.sw) - 4px; ink: Theme.muted; }
+    Arrow { lx: root.ox + root.ow + 2px; ly: root.top + root.bh * 0.5; lw: root.ag - 4px; ink: Theme.muted; }
+    Arrow { lx: root.fx + root.fw + 2px; ly: root.top + root.bh * 0.5; lw: root.ag - 4px; ink: Theme.muted; }
+    Arrow { lx: root.sx + root.sw + 2px; ly: root.top + root.bh * 0.5; lw: root.ag - 4px; ink: Theme.muted; }
 
-    // Stage 2: Mixer
+    // Stage 2: Dual Filter (tight F1/F2 cards + full response plot)
     Rectangle {
-        x: root.mx; y: root.top + root.bh * 0.14; width: root.mw; height: root.bh * 0.72;
-        background: Theme.surface; border-radius: 4px; border-width: Theme.hair; border-color: Theme.border; clip: true;
-        Text { x: 0; y: 4px; width: parent.width; height: root.f0 + 4px; text: root.tight ? "MIX" : "MIXER"; color: Theme.ink; font-size: root.f0; font-weight: 700; horizontal-alignment: center; }
-        for b in 4: Rectangle {
-            property <int> pi: b == 0 ? 1 : (b == 1 ? 8 : (b == 2 ? 12 : 14));
-            property <color> bc: b == 0 ? root.co1 : (b == 1 ? root.co2 : (b == 2 ? root.co3 : root.cns));
-            property <length> w0: max(4px, (parent.width - 14px) / 4 - 2px);
-            x: 6px + b * (w0 + 2px); y: 20px; width: w0; height: max(18px, parent.height - 34px); background: Theme.raised; border-radius: 2px;
-            Rectangle { x: 0; y: parent.height * (1 - root.values[pi]); width: parent.width; height: parent.height * root.values[pi]; background: bc; border-radius: 2px; }
-        }
-        for b in 4: Text {
-            property <length> w0: max(4px, (parent.width - 14px) / 4 - 2px);
-            x: 6px + b * (w0 + 2px); y: parent.height - 13px; width: w0; height: 12px;
-            text: b == 0 ? "1" : (b == 1 ? "2" : (b == 2 ? "3" : "N")); color: Theme.muted; font-size: root.f0; horizontal-alignment: center;
-        }
-    }
-
-    // Stage 3: Dual Filter + Mini Response
-    Rectangle {
-        property <length> fp: root.compact ? 4px : 7px;
-        property <length> cw: (parent.width - 3 * fp) / 2;
-        property <length> ch: root.compact ? max(38px, parent.height * 0.44) : max(52px, parent.height * 0.42);
-        property <length> gy: 20px + ch + fp;
-        x: root.fx; y: root.top + root.bh * 0.04; width: root.fw; height: root.bh * 0.92;
+        property <length> fp: root.compact ? 5px : 7px;
+        property <length> hh: root.compact ? 17px : 20px;
+        property <length> cw: max(40px, (root.fw - 3 * fp) / 2);
+        property <length> ch: root.compact ? 48px : 64px;
+        property <length> gy: hh + ch + fp;
+        x: root.fx; y: root.top; width: root.fw; height: root.bh;
         background: Theme.surface; border-radius: 4px; clip: true;
         border-width: (root.focused == 4 || root.focused == 5) ? Theme.stroke : Theme.hair;
         border-color: (root.focused == 4 || root.focused == 5) ? Theme.focus : Theme.border;
-        Text { x: fp; y: 3px; width: parent.width - 2 * fp; height: 15px; text: root.tight ? "F1 / F2" : "DUAL FILTER"; color: Theme.ink; font-size: root.f0; font-weight: 700; vertical-alignment: center; }
+        Text { x: fp; y: 2px; width: root.fw * 0.50; height: hh; text: root.tight ? "FILTERS" : "DUAL FILTER"; color: Theme.ink; font-size: root.f0; font-weight: 700; vertical-alignment: center; }
+        Text { x: root.fw * 0.45; y: 2px; width: root.fw * 0.55 - fp; height: hh; text: root.compact ? "LPF → HPF" : "SERIES · LPF → HPF"; color: Theme.muted; font-size: root.f0; font-weight: 600; horizontal-alignment: right; vertical-alignment: center; }
         for f in 2: Rectangle {
-            property <int> ci: f == 0 ? 16 : 19; property <int> ri: f == 0 ? 17 : 20;
+            property <int> ci: f == 0 ? 16 : 19; property <int> ri: f == 0 ? 17 : 20; property <int> ei: f == 0 ? 18 : 3;
             property <color> fc: f == 0 ? root.co1 : root.cf2;
-            x: fp + f * (cw + fp); y: 20px; width: cw; height: ch; background: Theme.raised; border-radius: 3px; clip: true;
+            x: fp + f * (cw + fp); y: hh + 2px; width: cw; height: ch; background: Theme.raised; border-radius: 3px; clip: true;
             border-width: root.focused == (4 + f) ? Theme.stroke : Theme.hair;
             border-color: root.focused == (4 + f) ? Theme.focus : fc.with-alpha(0.75);
-            Text { x: 5px; y: 2px; width: parent.width - 10px; height: root.f0 + 3px; text: f == 0 ? "FILTER 1" : "FILTER 2"; color: fc; font-size: root.f0; font-weight: 700; }
-            Text { x: 5px; y: root.f0 + 6px; width: parent.width - 10px; height: root.f1 + 4px; text: "Cut " + root.texts[ci]; color: Theme.ink; font-size: root.f1; font-weight: 700; }
-            Text { visible: !root.tight; x: 5px; y: parent.height - root.f0 - 4px; width: parent.width - 10px; height: root.f0 + 2px; text: "Res " + root.texts[ri]; color: Theme.muted; font-size: root.f0; }
+            Rectangle { x: 0; y: 0; width: 100%; height: 2px; background: fc; }
+            Text { x: 5px; y: 4px; width: parent.width * 0.56; height: root.f0 + 4px; text: f == 0 ? (root.compact ? "F1 LP" : "F1 · LPF") : (root.compact ? "F2 HP" : "F2 · HPF"); color: fc; font-size: root.f0; font-weight: 700; vertical-alignment: center; }
+            Text { x: parent.width * 0.48; y: 4px; width: parent.width * 0.52 - 5px; height: root.f1 + 3px; text: root.texts[ci]; color: Theme.ink; font-size: root.f1; font-weight: 700; horizontal-alignment: right; vertical-alignment: center; }
+            Bar { x: 5px; y: root.compact ? 22px : 26px; width: max(12px, parent.width - 10px); height: root.compact ? 4px : 5px; val: root.values[ci]; fill: fc; track: Theme.background; }
+            Text { x: 5px; y: parent.height - (root.compact ? 16px : 20px); width: parent.width * 0.54; height: root.f0 + 3px; text: "Res " + root.texts[ri]; color: Theme.muted; font-size: root.f0; vertical-alignment: center; }
+            Text { visible: !root.compact; x: parent.width * 0.48; y: parent.height - 20px; width: parent.width * 0.52 - 5px; height: root.f0 + 3px; text: "EG " + root.texts[ei]; color: Theme.muted; font-size: root.f0; horizontal-alignment: right; vertical-alignment: center; }
             Drag { val: root.values[ci]; hit => { root.select(4 + f); root.begin(ci); } moved-to(v) => { root.set(ci, v); } done => { root.end(ci); } }
         }
         MiniFilterPlot {
-            x: fp; y: gy; width: parent.width - 2 * fp; height: max(24px, parent.height - gy - fp);
+            x: fp; y: gy + 2px; width: root.fw - 2 * fp; height: max(28px, root.bh - gy - fp - 2px);
             cut1: root.values[16]; res1: root.values[17]; cut2: root.values[19]; res2: root.values[20];
             c1: root.co1; c2: root.cf2; bg: Theme.background; brd: Theme.border.with-alpha(0.5); dot-ink: Theme.ink;
         }
     }
 
-    // Stage 4: Shaper / Wave Folder
+    // Stage 3: Shaper (Wave Folder + Sat Drive)
     Rectangle {
         property <bool> act: root.values[21] > 0.01 || root.values[22] > 0.01;
-        x: root.sx; y: root.top + root.bh * 0.14; width: root.sw; height: root.bh * 0.72;
+        property <length> sp: root.compact ? 5px : 7px;
+        property <length> ft: root.compact ? 56px : 74px;
+        x: root.sx; y: root.top; width: root.sw; height: root.bh;
         background: Theme.surface; border-radius: 4px; clip: true;
         border-width: root.focused == 6 ? Theme.stroke : Theme.hair;
         border-color: root.focused == 6 ? Theme.focus : (act ? root.csh.with-alpha(0.7) : Theme.border);
-        Text { x: 0; y: 4px; width: parent.width; height: root.f0 + 4px; text: root.tight ? "SHAPE" : "SHAPER"; color: Theme.ink; font-size: root.f0; font-weight: 700; horizontal-alignment: center; }
+        Text { x: 4px; y: 3px; width: root.sw - 8px; height: root.f0 + 5px; text: root.tight ? "SHAPE" : "SHAPER"; color: Theme.ink; font-size: root.f0; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
         Rectangle {
-            property <length> gw: max(20px, parent.width - 12px); property <length> gh: max(24px, parent.height * 0.44);
-            x: 6px; y: 20px; width: gw; height: gh; background: Theme.background; border-radius: 3px; border-width: Theme.hair; border-color: Theme.border.with-alpha(0.5); clip: true;
+            property <length> gw: max(20px, root.sw - 2 * sp); property <length> gh: max(28px, root.bh - ft - 22px);
+            x: sp; y: 21px; width: gw; height: gh; background: Theme.background; border-radius: 3px; border-width: Theme.hair; border-color: Theme.border.with-alpha(0.5); clip: true;
+            Rectangle { x: 0; y: gh * 0.5; width: gw; height: 1px; background: Theme.border.with-alpha(0.4); }
             for k in 10: Seg {
                 property <float> g: min(2.4, 0.7 + (1.0 + root.values[21] * 3.0 + root.values[22] * 4.0) * 0.25);
                 ax: gw * k / 10.0; ay: gh * (0.5 - Math.sin((((k / 10.0) * 2.0 - 1.0) * 1.57 * g) * 1rad) * 0.42);
@@ -158,35 +143,41 @@ export component SignalPath inherits OscairnWidget {
                 thick: Theme.stroke; ink: root.csh;
             }
         }
-        Text { x: 4px; y: parent.height - (root.compact ? 26px : 36px); width: parent.width - 8px; height: root.f0 + 3px; text: "Fold " + root.texts[22]; color: Theme.ink; font-size: root.f0; font-weight: 600; horizontal-alignment: center; }
-        Text { visible: !root.tight; x: 4px; y: parent.height - (root.compact ? 14px : 23px); width: parent.width - 8px; height: root.f0 + 3px; text: "Drv " + root.texts[21]; color: Theme.muted; font-size: root.f0; horizontal-alignment: center; }
+        Kv { x: sp; y: root.bh - ft + 4px; width: root.sw - 2 * sp; height: root.f0 + 3px; k: "Fold"; v: root.texts[22]; kc: Theme.muted; vc: Theme.ink; fs: root.f0; }
+        Bar { x: sp; y: root.bh - ft + (root.compact ? 19px : 23px); width: root.sw - 2 * sp; height: 4px; val: root.values[22]; fill: root.csh; track: Theme.raised; }
+        Kv { x: sp; y: root.bh - (root.compact ? 25px : 32px); width: root.sw - 2 * sp; height: root.f0 + 3px; k: "Drive"; v: root.texts[21]; kc: Theme.muted; vc: Theme.ink; fs: root.f0; }
+        Bar { x: sp; y: root.bh - (root.compact ? 10px : 13px); width: root.sw - 2 * sp; height: 4px; val: root.values[21]; fill: root.co1; track: Theme.raised; }
         Drag { val: root.values[22]; hit => { root.select(6); root.begin(22); } moved-to(v) => { root.set(22, v); } done => { root.end(22); } }
     }
 
-    // Stage 5: Amp & Out
+    // Stage 4: Amp & Out
     Rectangle {
-        x: root.ax; y: root.top + root.bh * 0.04; width: root.aw; height: root.bh * 0.92;
+        property <length> ap: root.compact ? 5px : 7px;
+        property <length> ft: root.compact ? 64px : 92px;
+        x: root.ax; y: root.top; width: root.aw; height: root.bh;
         background: Theme.surface; border-radius: 4px; clip: true;
         border-width: root.focused == 7 ? Theme.stroke : Theme.hair;
         border-color: root.focused == 7 ? Theme.focus : Theme.positive.with-alpha(0.75);
-        Text { x: 4px; y: 4px; width: parent.width - 8px; height: root.f0 + 4px; text: root.tight ? "AMP" : "AMP & OUT"; color: Theme.positive; font-size: root.f0; font-weight: 700; horizontal-alignment: center; }
+        Text { x: 4px; y: 3px; width: root.aw - 8px; height: root.f0 + 5px; text: root.tight ? "AMP" : "AMP & OUT"; color: Theme.positive; font-size: root.f0; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
         Rectangle {
-            property <length> ew: max(20px, parent.width - 12px); property <length> eh: max(24px, parent.height * 0.36);
+            property <length> ew: max(20px, root.aw - 2 * ap); property <length> eh: max(28px, root.bh - ft - 22px);
             property <length> a1: 4px + root.values[23] * (ew * 0.28); property <length> d1: a1 + 4px + root.values[24] * (ew * 0.28);
             property <length> h1: d1 + ew * 0.16; property <length> r1: min(ew - 2px, h1 + 4px + root.values[25] * (ew * 0.24));
-            x: 6px; y: 20px; width: ew; height: eh; background: Theme.background; border-radius: 3px; border-width: Theme.hair; border-color: Theme.border.with-alpha(0.5); clip: true;
+            x: ap; y: 21px; width: ew; height: eh; background: Theme.background; border-radius: 3px; border-width: Theme.hair; border-color: Theme.border.with-alpha(0.5); clip: true;
             Seg { ax: 2px; ay: eh - 2px; bx: a1; by: 4px; thick: Theme.stroke; ink: Theme.positive; }
             Seg { ax: a1; ay: 4px; bx: d1; by: eh * 0.38; thick: Theme.stroke; ink: Theme.positive; }
             Seg { ax: d1; ay: eh * 0.38; bx: h1; by: eh * 0.38; thick: Theme.stroke; ink: Theme.positive; }
             Seg { ax: h1; ay: eh * 0.38; bx: r1; by: eh - 2px; thick: Theme.stroke; ink: Theme.positive; }
         }
-        Text { x: 6px; y: parent.height * 0.56; width: parent.width - 12px; height: root.f1 + 3px; text: "Lvl " + root.texts[26]; color: Theme.ink; font-size: root.f1; font-weight: 700; }
+        Kv { x: ap; y: root.bh - ft + 4px; width: root.aw - 2 * ap; height: root.f1 + 3px; k: "Lvl"; v: root.texts[26]; kc: Theme.muted; vc: Theme.ink; fs: root.f1; }
+        Bar { x: ap; y: root.bh - ft + (root.compact ? 21px : 26px); width: root.aw - 2 * ap; height: 5px; val: root.values[26]; fill: Theme.positive; track: Theme.raised; }
+        Kv { x: ap; y: root.bh - (root.compact ? 30px : 52px); width: root.aw - 2 * ap; height: root.f0 + 3px; k: "Pan"; v: root.texts[27]; kc: Theme.muted; vc: Theme.ink; fs: root.f0; vw: 400; }
         Rectangle {
-            x: 6px; y: parent.height * 0.56 + root.f1 + 5px; width: parent.width - 12px; height: 5px; background: Theme.raised; border-radius: 2px;
-            Rectangle { x: 0; y: 0; width: parent.width * root.values[26]; height: parent.height; background: Theme.positive; border-radius: 2px; }
+            visible: !root.compact; x: ap; y: root.bh - 34px; width: root.aw - 2 * ap; height: 4px; background: Theme.raised; border-radius: 2px;
+            Rectangle { x: parent.width * 0.5 - 1px; y: -1px; width: 2px; height: 6px; background: Theme.border; }
+            Rectangle { x: max(0px, min(parent.width - 6px, parent.width * root.values[27] - 3px)); y: -1px; width: 6px; height: 6px; border-radius: 3px; background: Theme.positive; }
         }
-        Text { visible: !root.tight; x: 6px; y: parent.height - (root.compact ? 24px : 34px); width: parent.width - 12px; height: root.f0 + 3px; text: "Pan " + root.texts[27]; color: Theme.muted; font-size: root.f0; }
-        Text { visible: !root.compact; x: 6px; y: parent.height - 17px; width: parent.width - 12px; height: root.f0 + 3px; text: "Bus: " + root.texts[31]; color: Theme.muted; font-size: root.f0; }
+        Kv { visible: !root.tight; x: ap; y: root.bh - (root.compact ? 15px : 20px); width: root.aw - 2 * ap; height: root.f0 + 3px; k: "Bus"; v: root.texts[31]; kc: Theme.muted; vc: Theme.ink; fs: root.f0; vw: 600; }
         Drag { val: root.values[26]; hit => { root.select(7); root.begin(26); } moved-to(v) => { root.set(26, v); } done => { root.end(26); } }
     }
 }

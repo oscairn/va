@@ -69,3 +69,19 @@ export component MiniFilterPlot {
         Rectangle { x: parent.width * (0.05 + cut2 * 0.72) - 4px; y: parent.height * (0.45 - res2 * 0.22) - 4px; width: 8px; height: 8px; border-radius: 4px; background: c2; border-width: 1px; border-color: dot-ink; }
     }
 }
+
+export component Bar inherits Rectangle {
+    in property <float> val;
+    in property <color> fill;
+    in property <color> track;
+    background: track; border-radius: self.height / 2; clip: true;
+    Rectangle { x: 0; y: 0; width: parent.width * max(0, min(1, root.val)); height: 100%; background: root.fill; border-radius: parent.border-radius; }
+}
+
+export component Kv inherits Rectangle {
+    in property <string> k; in property <string> v;
+    in property <color> kc; in property <color> vc;
+    in property <length> fs; in property <int> vw: 700;
+    Text { x: 0; width: parent.width * 0.52; height: 100%; text: root.k; color: root.kc; font-size: root.fs; vertical-alignment: center; }
+    Text { x: parent.width * 0.42; width: parent.width * 0.58; height: 100%; text: root.v; color: root.vc; font-size: root.fs; font-weight: root.vw; horizontal-alignment: right; vertical-alignment: center; }
+}
