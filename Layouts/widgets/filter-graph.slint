@@ -8,6 +8,7 @@
 // Bound parameters (5):
 //  0: F1 Cutoff (18), 1: F1 Reso (20), 2: F1 EG Depth (19), 3: F2 Cutoff (28), 4: F2 Reso (30)
 import { OscairnWidget, Theme, Stop } from "@oscairn/widget-1.slint";
+import { FilterCurve } from "seg.slint";
 
 export component FilterGraph inherits OscairnWidget {
     in property <[float]> values;
@@ -39,11 +40,11 @@ export component FilterGraph inherits OscairnWidget {
     property <color> c-f1: Theme.accent;
     property <color> c-f2: Theme.operators[2];
 
-    // Normalized node coordinates inside the plot area
+    // Normalized node coordinates inside the plot area (aligned to the smooth curve)
     property <float> f1-u: 0.08 + root.values[0] * 0.86;
-    property <float> f1-v: max(0.10, min(0.86, 0.36 - root.values[1] * 0.26));
+    property <float> f1-v: max(0.08, min(0.86, 0.40 - root.values[1] * 0.26));
     property <float> f2-u: 0.06 + root.values[3] * 0.84;
-    property <float> f2-v: max(0.10, min(0.86, 0.36 - root.values[4] * 0.24));
+    property <float> f2-v: max(0.08, min(0.86, 0.397 - root.values[4] * 0.24));
     // EG Depth sweep offset (-1..+1 centered at 0.5)
     property <float> eg-delta: (root.values[2] - 0.5) * 0.45;
     property <float> f1-eg-u: max(0.06, min(0.95, f1-u + eg-delta));
@@ -140,49 +141,27 @@ export component FilterGraph inherits OscairnWidget {
             background: Theme.border.with-alpha(0.25);
         }
 
-        // 28-column shaded dual-filter magnitude response
-        for i in 28: Rectangle {
-            property <float> u: (i + 0.5) / 28.0;
-            // F1 low-pass response (24dB-like slope above f1-u, resonance peak at f1-u)
-            property <float> f1-drop: u > root.f1-u ? min(1.0, (u - root.f1-u) * 3.6) : 0.0;
-            property <float> f1-pk: root.values[1] * 0.26 * Math.exp(-Math.pow((u - root.f1-u) / 0.055, 2));
-            property <float> f1-y: max(0.05, min(0.98, 0.36 + f1-drop * 0.64 - f1-pk));
-            // F2 high-pass response (12dB-like slope below f2-u, resonance peak at f2-u)
-            property <float> f2-drop: u < root.f2-u ? min(1.0, (root.f2-u - u) * 3.2) : 0.0;
-            property <float> f2-pk: root.values[4] * 0.24 * Math.exp(-Math.pow((u - root.f2-u) / 0.06, 2));
-            property <float> f2-y: max(0.05, min(0.98, 0.36 + f2-drop * 0.64 - f2-pk));
-            // Combined series curve (lower amplitude = higher y)
-            property <float> comb-y: max(0.05, min(0.98, max(f1-y, f2-y) - (f1-pk + f2-pk) * 0.15));
+        // Smooth continuous F2 high-pass reference curve
+        FilterCurve {
+            width: 100%; height: 100%;
+            f1-u: root.f1-u; r1: root.values[1];
+            f2-u: root.f2-u; r2: root.values[4];
+            base-y: 0.36; pk1: 0.26; pk2: 0.24;
+            stroke-col: root.c-f2.with-alpha(0.65);
+            stroke-w: 1.5px;
+            show-fill: false;
+            hp-only: true;
+        }
 
-            x: parent.width * i / 28.0;
-            y: 0;
-            width: max(2px, parent.width / 28.0 + 0.6px);
-            height: parent.height;
-
-            // Shaded fill under combined curve
-            Rectangle {
-                x: 0;
-                y: parent.height * comb-y;
-                width: parent.width;
-                height: max(0px, parent.height * (1.0 - comb-y));
-                background: root.c-f1.with-alpha(0.18);
-            }
-            // F2 dashed/accent indicator line
-            Rectangle {
-                x: 0;
-                y: parent.height * f2-y - 1px;
-                width: parent.width * 0.65;
-                height: 2px;
-                background: root.c-f2.with-alpha(0.85);
-            }
-            // F1 / combined primary curve
-            Rectangle {
-                x: 0;
-                y: parent.height * comb-y - 1px;
-                width: parent.width;
-                height: Theme.stroke;
-                background: root.c-f1;
-            }
+        // Smooth continuous combined series dual-filter response (shaded fill + primary stroke)
+        FilterCurve {
+            width: 100%; height: 100%;
+            f1-u: root.f1-u; r1: root.values[1];
+            f2-u: root.f2-u; r2: root.values[4];
+            base-y: 0.36; pk1: 0.26; pk2: 0.24;
+            stroke-col: root.c-f1;
+            fill-col: root.c-f1.with-alpha(0.18);
+            stroke-w: Theme.stroke;
         }
 
         // EG Depth sweep arrow from F1 node
