@@ -24,7 +24,7 @@
      "component": "SignalPath",
      "api": 1,
      "parameters": [
-      { "id": 40 }, { "id": 16 }, { "id": 35 }, { "id": 31 }, { "id": 52 }, { "id": 61 }, { "id": 65 },
+      { "id": 40 }, { "id": 16 }, { "id": 35 }, { "id": 29 }, { "id": 52 }, { "id": 61 }, { "id": 65 },
       { "id": 41 }, { "id": 17 }, { "id": 36 }, { "id": 32 },
       { "id": 42 }, { "id": 75 }, { "id": 37 },
       { "id": 63 }, { "id": 64 },
@@ -67,30 +67,6 @@
      "label": "Amp Rel",
      "parameter": { "id": 26 },
      "place": { "x": 9, "y": 5, "w": 3, "h": 1 }
-    },
-    {
-     "element": "slider",
-     "label": "Osc 1 Lvl",
-     "parameter": { "id": 16 },
-     "place": { "x": 0, "y": 6, "w": 3, "h": 1 }
-    },
-    {
-     "element": "slider",
-     "label": "Folder",
-     "parameter": { "id": 101 },
-     "place": { "x": 3, "y": 6, "w": 3, "h": 1 }
-    },
-    {
-     "element": "slider",
-     "label": "Cutoff 2",
-     "parameter": { "id": 28 },
-     "place": { "x": 6, "y": 6, "w": 3, "h": 1 }
-    },
-    {
-     "element": "switch",
-     "label": "Mono/Poly",
-     "parameter": { "id": 50 },
-     "place": { "x": 9, "y": 6, "w": 3, "h": 1 }
     }
    ]
   },
