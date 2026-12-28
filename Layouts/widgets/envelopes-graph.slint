@@ -50,13 +50,15 @@ component EgCard {
             background: Theme.background; border-radius: 3px; border-width: Theme.hair; border-color: Theme.border.with-alpha(0.45); clip: true;
             Rectangle { x: 0; y: y-bot; width: parent.width; height: 1px; background: Theme.border.with-alpha(0.45); }
 
-            for i in 16: Rectangle {
-                property <length> cx: gw * (i + 0.5) / 16.0;
-                property <length> cy: cx < x1 ? (y-bot - (y-bot - y-top) * (cx / max(1px, x1)))
-                    : (cx < x2 ? (y-top + (y-sus - y-top) * ((cx - x1) / max(1px, x2 - x1)))
-                    : (cx < xh ? y-sus : (cx < x3 ? (y-sus + (y-bot - y-sus) * ((cx - xh) / max(1px, x3 - xh))) : y-bot)));
-                x: gw * i / 16.0; y: cy; width: max(2px, gw / 16.0 + 0.6px); height: max(0px, y-bot - cy);
-                background: accent.with-alpha(0.18);
+            Path {
+                width: 100%; height: 100%; fill: accent.with-alpha(0.18);
+                viewbox-width: max(1, gw / 1px); viewbox-height: max(1, gh / 1px);
+                MoveTo { x: 2; y: y-bot / 1px; }
+                LineTo { x: x1 / 1px; y: y-top / 1px; }
+                LineTo { x: x2 / 1px; y: y-sus / 1px; }
+                LineTo { x: xh / 1px; y: y-sus / 1px; }
+                LineTo { x: x3 / 1px; y: y-bot / 1px; }
+                Close {}
             }
 
             Seg { ax: 2px; ay: y-bot; bx: x1; by: y-top; thick: Theme.stroke; ink: accent; }
