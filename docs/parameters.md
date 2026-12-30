@@ -17,16 +17,16 @@ it. New parameters go at the end.
 - Every parameter is automatable (`CLAP_PARAM_IS_AUTOMATABLE`). A stepped parameter also carries
   `CLAP_PARAM_IS_STEPPED` and takes whole numbers (`params_info`, `crates/va-clap/src/ffi.rs`).
 - A parameter with a `dest` also carries `CLAP_PARAM_IS_MODULATABLE` (ids 14-37, 40-43,
-  45-66, 68-78, 90-109): a `CLAP_EVENT_PARAM_MOD` adds raw steps to the destination together with its boxes.
+  45-66, 68-78, 90-109, 126): a `CLAP_EVENT_PARAM_MOD` adds raw steps to the destination together with its boxes.
 - The CLAP `module` string of every parameter is empty (`params_info` leaves it zeroed). The grouping a
   user sees comes from the `oscairn.ui` hints (`ui_hint`), not from the parameter list.
 - A value event is clamped to the range and rounded for a stepped parameter (`sound::clamp`); a value
   outside the range cannot reach the engine. `params_to_text` shows the oscillator waves (Saw, Saw 2, Square, Triangle, Sine), the switches (Off, On),
-  Mono/Poly, the Output Bus (Main, Bus 1 to 8) and the Model (Neutral, plus each loaded model's name) by name, any other stepped or destination parameter as
+  Mono/Poly, the Output Bus (Main, Bus 1 to 8) and the Model (Oscairn, plus each loaded model's name) by name, any other stepped or destination parameter as
   an integer and the others with three decimals; `params_from_text` reads a name (any case), a model id, or a decimal.
 - The shell's values (ids 0-13), the raw patch and the Output Bus are saved (`oscairn-va-state 5`,
-  `oscairn-va-contexts/5`), then the Model's stable id string as one more token only when it is not Neutral (a state with no token is Neutral, as
-  every state saved before models: the same bytes as before; legacy `yamaha-an-x` / `1` states still load, and an unknown or missing model id falls back to Neutral); ids 38-39 and the motion lanes 86-89 are performance controllers and are not saved. A state 4 (no
+  `oscairn-va-contexts/5`), then the Model's stable id string as one more token only when it is not Oscairn (a state with no token is Oscairn, as
+  every state saved before models: the same bytes as before; legacy `yamaha-an-x` / `1` states still load, and an unknown or missing model id falls back to Oscairn); ids 38-39, the motion lanes 86-89 and the envelope followers 110-125 are performance controllers and are not saved. A state 4 (no
   Output Bus) still loads, on Main; older formats are not read (`STATE_4`, `crates/va-clap/src/shell.rs`).
 
 ## The table
@@ -110,8 +110,8 @@ model. See [models.md](models.md).
 | 68 | Osc 1 Wave Shaper | none | 0 | 255 | 0 | no | raw steps of `Osc1OscillatorWaveShaper` | none | No | Controller box destination: oscillator 1's wave shaper (measured on sine and square; acts before the out level). |
 | 69 | Osc 2 Wave Shaper | none | 0 | 255 | 0 | no | raw steps of `Osc2OscillatorWaveShaper` | none | No | Controller box destination: oscillator 2's wave shaper. |
 | 70 | Osc 3 Wave Shaper | none | 0 | 255 | 0 | no | raw steps of `Osc3OscillatorWaveShaper` | none | No | Controller box destination: oscillator 3's wave shaper. |
-| 71 | Filter 1 Saturator Drive | none | 0 | 80 | 0 | no | raw steps of `Filter1FilterSaturatorDrive` | none | No | Controller box destination: filter 1's saturator drive (modeled 0-32; values above 32 clamp to 32 at runtime and are reported by coverage). |
-| 72 | Filter 2 Saturator Drive | none | 0 | 80 | 0 | no | raw steps of `Filter2FilterSaturatorDrive` | none | No | Controller box destination: filter 2's saturator drive (modeled 0-32; acts where filter 2 is not thru). |
+| 71 | Filter 1 Saturator Drive | none | 0 | 80 | 0 | no | raw steps of `Filter1FilterSaturatorDrive` | none | No | Controller box destination: filter 1's saturator drive (modeled 0-80; acts where filter 1 is not thru). |
+| 72 | Filter 2 Saturator Drive | none | 0 | 80 | 0 | no | raw steps of `Filter2FilterSaturatorDrive` | none | No | Controller box destination: filter 2's saturator drive (modeled 0-80; acts where filter 2 is not thru). |
 | 73 | Osc 1 Pulse Width LFO Depth | none | 1 | 255 | 128 | no | raw steps of `Osc1OscillatorPulseWidthLFODepth` | none | No | Controller box destination: oscillator 1's pulse width LFO depth (depth - 128 raw width steps at the oscillator LFO's peak). |
 | 74 | Osc 2 Pulse Width LFO Depth | none | 1 | 255 | 128 | no | raw steps of `Osc2OscillatorPulseWidthLFODepth` | none | No | Controller box destination: oscillator 2's pulse width LFO depth. |
 | 75 | Osc 3 Level | none | 0 | 511 | 511 | no | raw steps of `Osc3OscillatorOutLevel` | none | No | Controller box destination: oscillator 3's out level (matches the raw parameter's default of 511 so saved states from before 0.15.0 open with the new parameter at its default; an oscillator at level 0 with a box on its level enters the plan). |
@@ -185,7 +185,7 @@ parameter's range. They stand for the raw `Part...` parameters named in the tabl
 patch text or a state saved before they were parameters shows them as they are. A value event moves sounding voices at the next
 control step, as the reference's scene recall does; nothing is recompiled. They are not box destinations and take no modulation.
 
-## Controller box destinations (ids 14-37, 40-43, 45-66, 68-78, 90-109)
+## Controller box destinations (ids 14-37, 40-43, 45-66, 68-78, 90-109, 126)
 
 Every destination the core's boxes move is also a parameter, flagged `CLAP_PARAM_IS_MODULATABLE`, so that a converter can map a
 plain source-to-destination box onto the host's control tree with a host-side curve instead of an in-engine box. Its value is
@@ -214,7 +214,7 @@ the sound slot until the host changes it; a modulation for one note (a note id o
 | 34 | Pitch LFO Speed | `PitchLFOSpeed` | 0-415 | 415 |
 | 35-37 | Osc 1-3 Frequency (cents) | none: an offset from 0 in cents, not saved with the patch (a value event holds until the next sound load) | -3600..3600 | 3600 |
 | 40-42 | Osc 1-3 Wave | `Osc1OscillatorWave`, `Osc2...`, `Osc3...` (the box sum's steps rounded half away from zero, not toward it; the table changes at the next control step; a wave moved where a pulse of a width other than 128 is involved is reported) | 0-4 | 4 |
-| 43 | Portamento Time | `PartPortamentoTime` (a glide under way follows it; in time modes 1 and 3, where the glide's rate is set by its interval at its start, a box on it is reported) | 0-127 | 127 |
+| 43 | Portamento Time | `PartPortamentoTime` (a glide under way follows it; in time modes 1 and 3, where the glide's rate is set by its interval at its start, a box on it is reported) | 0-127 | 128 |
 | 45 | Pitch (cents) | none: the part's pitch, an offset from 0 in cents on every oscillator, added to each one's frequency offset; not saved with the patch | -8192..8192 | 8192 |
 | 46 | LFO Speed (all) | none: raw speed steps added to every LFO's speed (the pitch, filter and amplitude LFOs and the oscillators' own), the pitch LFO's after its own destination (id 34), each within 0-415; not saved with the patch | -415..415 | 415 |
 | 47 | Amp LFO Depth | `AmplitudeLevelLFODepth` | 1-255 | 127 |
@@ -228,6 +228,13 @@ the sound slot until the host changes it; a modulation for one note (a note id o
 | 63 | Noise Level | `NoiseGeneratorOutLevel` (a sound with no noise and no box on its level plays without it: the plan is chosen at load) | 0-511 | 511 |
 | 64 | Noise Tone | `NoiseGeneratorTone` | 0-127 | 127 |
 | 65, 66 | Osc 1 / Osc 2 Ring Level | `Osc1OscillatorRingLevel`, `Osc2...` (the output crossfaded with its product with oscillator 3's waveform; a sound with no ring and no box on it plays without it) | 0-255 | 255 |
+| 68-70 | Osc 1-3 Wave Shaper | `Osc1OscillatorWaveShaper`, `Osc2...`, `Osc3...` | 0-255 | 255 |
+| 71, 72 | Filter 1 / Filter 2 Saturator Drive | `Filter1FilterSaturatorDrive`, `Filter2...` | 0-80 | 80 |
+| 73, 74 | Osc 1 / Osc 2 Pulse Width LFO Depth | `Osc1OscillatorPulseWidthLFODepth`, `Osc2...` | 1-255 | 127 |
+| 75 | Osc 3 Level | `Osc3OscillatorOutLevel` | 0-511 | 511 |
+| 76 | Osc 3 Pulse Width | `Osc3OscillatorPulseWidth` | 0-255 | 255 |
+| 77 | Filter 2 LFO Depth | `Filter2FilterCutoffLFODepth` | 64-448 | 192 |
+| 78 | Osc 3 Pulse Width LFO Depth | `Osc3OscillatorPulseWidthLFODepth` | 1-255 | 127 |
 | 90, 91 | Pitch EG Attack / Release | `PitchEGAttackTime`, `PitchEGReleaseTime` | 0-255 | 255 |
 | 92-94 | Osc 1-3 Pulse Width EG Depth | `Osc1OscillatorPulseWidthEGDepth`, `Osc2...`, `Osc3...` (moved in half steps) | 1-255 | 127 |
 | 95-97 | Osc 1-3 Wave Shaper EG Depth | `Osc1OscillatorWaveShaperEGDepth`, `Osc2...`, `Osc3...` (moved in half steps) | 1-255 | 127 |
@@ -239,6 +246,7 @@ the sound slot until the host changes it; a modulation for one note (a note id o
 | 105 | Modifier LFO Speed | `ModifierLFOSpeed` | 0-415 | 415 |
 | 106 | Part LFO Speed | `PartLfoLFOSpeed` | 0-63 | 64 |
 | 107-109 | Part LFO Depth 1-3 | `PartLfoLFODepth1`, `...2`, `...3` (a slot at depth 0 with no box on it stays off: the plan is chosen at load) | 0-127 | 128 |
+| 126 | Modifier EG Release | `ModifierEGReleaseTime` | 0-255 | 255 |
 
 For a linear box (curve Standard 5) both paths give the same result: the ABI test plays the mod wheel at 127 through a box of
 ratio +8 on the cutoff and a modulation of 127.875 steps, bit for bit the same. In-engine boxes stay for what a host curve does
@@ -256,7 +264,7 @@ Parts sharing one instance (`oscairn.sound-snapshots/draft-4`): each part's soun
 each sound renders on its own, split only at the events of its own channel (or of every channel), so another part's
 events never move its control steps: it plays sample for sample as it would alone in an instance of its own. `save_sound`
 writes one sound alone, as the Default of a whole snapshot, on every channel and on Main (Output Bus 0); `sound_values`
-gives ids 0-44 of a sound no channel selects. A loaded state or snapshot selects its sound on every channel (a CLAP state:
+gives ids 0-126 of a sound no channel selects. A loaded state or snapshot selects its sound on every channel (a CLAP state:
 from the next block). While a sound retires (no channel selects it) and the host gives a ring-out buffer, what it plays on
 Main goes into the buffer's channels 0 and 1, or 2 and 3 once `choke_retiring` fades it out over the choke time; a retiring
 sound on another bus stays there. Each sound draws its own random phases and drift, so its notes start the same whatever

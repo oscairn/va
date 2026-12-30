@@ -2,8 +2,8 @@
 //! Feed-forward stereo bucket-brigade (BBD) chorus driven by a model's numeric parameters.
 //! Runs per part after voices sum; zero cost when `mix == 0.0`, no allocation, no `libm`.
 
-/// Ring buffer length (power of two): 1024 frames covers up to 21 ms at 48 kHz and 10.6 ms at 96 kHz.
-const N: usize = 1024;
+/// Ring buffer length (power of two): 4096 frames covers up to 21.3 ms at 192 kHz and 42.6 ms at 96 kHz.
+const N: usize = 4096;
 const MASK: usize = N - 1;
 
 /// Compiled BBD chorus parameters for one sound at one sample rate.
@@ -44,6 +44,10 @@ impl Chorus {
     #[inline(never)]
     pub fn process(&mut self, p: &ChorusParams, left: &mut [f32], right: &mut [f32]) {
         let mix = p.mix;
+        if !(mix.is_finite() && p.rate.is_finite() && p.center.is_finite() && p.depth.is_finite() && p.lp_k.is_finite())
+        {
+            return;
+        }
         let dry_g = 1.0 - 0.35 * mix;
         let max_d = (N - 2) as f32;
         let mut pos = self.pos;

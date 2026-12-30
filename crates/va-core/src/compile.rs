@@ -13,6 +13,8 @@ use crate::tables::{wave_table, TAB_F};
 
 /// Applies a patch's laws. Any thread but the audio thread; the first call in a process builds the tables.
 pub fn compile(s: &mut Sound, q: &Patch, sr: f64, m: &ModelParams) {
+    crate::tables::build();
+    let sr = if sr.is_finite() && sr > 0.0 { sr } else { 48000.0 };
     *s = Sound {
         plan: describe(q),
         ..Sound::default()
@@ -301,6 +303,8 @@ fn amplitude_and_part(s: &mut Sound, q: &Patch, sr: f64, m: &ModelParams, curve:
 
 fn filters(s: &mut Sound, q: &Patch, sr: f64, m: &ModelParams, curve: &[f64; 128]) {
     s.rate_ratio = (44100.0 / sr) as f32;
+    s.filter_cutoff_offset = m.filter_cutoff_offset_semis;
+    s.filter_res_scale = m.filter_res_scale;
     s.cut_offset = part_cutoff_offset(q.get(PartFilterCutoffFrequency));
     s.res_offset = part_res_offset(q.get(PartFilterResonanceWidth));
     s.feg_off_steps = part_feg_offset(q.get(PartFEGDepth)).into();

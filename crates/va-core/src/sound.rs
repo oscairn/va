@@ -540,6 +540,9 @@ pub struct Sound {
     // ---- cold from here
     /// Stereo BBD chorus parameters compiled from the model (mix == 0 disables it).
     pub chorus: ChorusParams,
+    /// Model filter cutoff offset (semitones) and resonance multiplier, kept for live destination updates.
+    pub filter_cutoff_offset: f32,
+    pub filter_res_scale: f32,
     pub uni_mul: [f32; 4],
     pub uni_gain: [[[f32; 4]; 2]; 16],
     pub amp_rel_age: [f32; 16],
@@ -685,6 +688,8 @@ impl Default for Sound {
             part_eg_off: [0; 6],
             part_lfo: PartLfo::default(),
             chorus: ChorusParams::default(),
+            filter_cutoff_offset: 0.0,
+            filter_res_scale: 1.0,
             uni_mul: [0.0; 4],
             uni_gain: [[[0.0; 4]; 2]; 16],
             amp_rel_age: [0.0; 16],
