@@ -8,15 +8,24 @@ export component SignalPath inherits OscairnWidget {
     in property <[string]> texts;
     in property <[int]> steps;
     in property <int> focused: -1;
+    pure function st(px: length, py: length, pw: length, ph: length, l: string, i: int) -> Stop {
+        {
+            x: root.width > 1px ? max(0.0, min(0.999, px / root.width)) : 0.0,
+            y: root.height > 1px ? max(0.0, min(0.999, py / root.height)) : 0.0,
+            w: root.width > 1px ? max(0.001, min(1.0 - max(0.0, min(0.999, px / root.width)), pw / root.width)) : 1.0,
+            h: root.height > 1px ? max(0.001, min(1.0 - max(0.0, min(0.999, py / root.height)), ph / root.height)) : 1.0,
+            label: l, kind: "value", index: i
+        }
+    }
     out property <[Stop]> stops: [
-        { x: 0.01, y: 0.06, w: 0.27, h: 0.22, label: "Osc 1 Level", kind: "value", index: 1 },
-        { x: 0.01, y: 0.29, w: 0.27, h: 0.22, label: "Osc 2 Level", kind: "value", index: 8 },
-        { x: 0.01, y: 0.52, w: 0.27, h: 0.22, label: "Osc 3 Level", kind: "value", index: 12 },
-        { x: 0.01, y: 0.75, w: 0.27, h: 0.20, label: "Noise Level", kind: "value", index: 14 },
-        { x: 0.30, y: 0.06, w: 0.19, h: 0.88, label: "Filter 1 Cutoff", kind: "value", index: 16 },
-        { x: 0.50, y: 0.06, w: 0.19, h: 0.88, label: "Filter 2 Cutoff", kind: "value", index: 19 },
-        { x: 0.71, y: 0.06, w: 0.14, h: 0.88, label: "Wave Folder", kind: "value", index: 22 },
-        { x: 0.86, y: 0.06, w: 0.13, h: 0.88, label: "Amp Level", kind: "value", index: 26 }
+        st(ox, top, ow, sch, "Osc 1 Level", 1),
+        st(ox, top + sch + sgp, ow, sch, "Osc 2 Level", 8),
+        st(ox, top + 2 * (sch + sgp), ow, sch, "Osc 3 Level", 12),
+        st(ox, top + 3 * (sch + sgp), ow, sch, "Noise Level", 14),
+        st(fx + fp, top + fhh + 2px, fcw, fch, "Filter 1 Cutoff", 16),
+        st(fx + 2 * fp + fcw, top + fhh + 2px, fcw, fch, "Filter 2 Cutoff", 19),
+        st(sx, top, sw, bh, "Wave Folder", 22),
+        st(ax, top, aw, bh, "Amp Level", 26)
     ];
     callback select(int); callback begin(int); callback set(int, float); callback end(int);
 
@@ -35,6 +44,12 @@ export component SignalPath inherits OscairnWidget {
     property <length> fw: uw * 0.395; property <length> fx: ox + ow + ag;
     property <length> sw: uw * 0.155; property <length> sx: fx + fw + ag;
     property <length> aw: uw * 0.175; property <length> ax: sx + sw + ag;
+    property <length> sgp: compact ? 4px : 6px;
+    property <length> sch: max(36px, (bh - 3 * sgp) / 4);
+    property <length> fp: compact ? 5px : 7px;
+    property <length> fhh: compact ? 17px : 20px;
+    property <length> fcw: max(40px, (fw - 3 * fp) / 2);
+    property <length> fch: compact ? 48px : 64px;
 
     property <color> co1: Theme.accent;
     property <color> co2: Theme.operators[1];
@@ -64,9 +79,7 @@ export component SignalPath inherits OscairnWidget {
         property <int> li: i == 0 ? 1 : (i == 1 ? 8 : (i == 2 ? 12 : 14));
         property <int> wi: i == 0 ? 0 : (i == 1 ? 7 : (i == 2 ? 11 : 15));
         property <color> c: i == 0 ? root.co1 : (i == 1 ? root.co2 : (i == 2 ? root.co3 : root.cns));
-        property <length> gp: root.compact ? 4px : 6px;
-        property <length> ch: max(36px, (root.bh - 3 * gp) / 4);
-        x: root.ox; y: root.top + i * (ch + gp); width: root.ow; height: ch;
+        x: root.ox; y: root.top + i * (root.sch + root.sgp); width: root.ow; height: root.sch;
         background: Theme.surface; border-radius: 4px; clip: true;
         border-width: root.focused == i ? Theme.stroke : Theme.hair;
         border-color: root.focused == i ? Theme.focus : c.with-alpha(0.65);
@@ -90,21 +103,17 @@ export component SignalPath inherits OscairnWidget {
 
     // Stage 2: Dual Filter (tight F1/F2 cards + full response plot)
     Rectangle {
-        property <length> fp: root.compact ? 5px : 7px;
-        property <length> hh: root.compact ? 17px : 20px;
-        property <length> cw: max(40px, (root.fw - 3 * fp) / 2);
-        property <length> ch: root.compact ? 48px : 64px;
-        property <length> gy: hh + ch + fp;
+        property <length> gy: root.fhh + root.fch + root.fp;
         x: root.fx; y: root.top; width: root.fw; height: root.bh;
         background: Theme.surface; border-radius: 4px; clip: true;
         border-width: (root.focused == 4 || root.focused == 5) ? Theme.stroke : Theme.hair;
         border-color: (root.focused == 4 || root.focused == 5) ? Theme.focus : Theme.border;
-        Text { x: fp; y: 2px; width: root.fw * 0.50; height: hh; text: root.tight ? "FILTERS" : "DUAL FILTER"; color: Theme.ink; font-size: root.f0; font-weight: 700; vertical-alignment: center; }
-        Text { x: root.fw * 0.45; y: 2px; width: root.fw * 0.55 - fp; height: hh; text: root.compact ? "LPF → HPF" : "SERIES · LPF → HPF"; color: Theme.muted; font-size: root.f0; font-weight: 600; horizontal-alignment: right; vertical-alignment: center; }
+        Text { x: root.fp; y: 2px; width: root.fw * 0.50; height: root.fhh; text: root.tight ? "FILTERS" : "DUAL FILTER"; color: Theme.ink; font-size: root.f0; font-weight: 700; vertical-alignment: center; }
+        Text { x: root.fw * 0.45; y: 2px; width: root.fw * 0.55 - root.fp; height: root.fhh; text: root.compact ? "LPF → HPF" : "SERIES · LPF → HPF"; color: Theme.muted; font-size: root.f0; font-weight: 600; horizontal-alignment: right; vertical-alignment: center; }
         for f in 2: Rectangle {
             property <int> ci: f == 0 ? 16 : 19; property <int> ri: f == 0 ? 17 : 20; property <int> ei: f == 0 ? 18 : 3;
             property <color> fc: f == 0 ? root.co1 : root.cf2;
-            x: fp + f * (cw + fp); y: hh + 2px; width: cw; height: ch; background: Theme.raised; border-radius: 3px; clip: true;
+            x: root.fp + f * (root.fcw + root.fp); y: root.fhh + 2px; width: root.fcw; height: root.fch; background: Theme.raised; border-radius: 3px; clip: true;
             border-width: root.focused == (4 + f) ? Theme.stroke : Theme.hair;
             border-color: root.focused == (4 + f) ? Theme.focus : fc.with-alpha(0.75);
             Rectangle { x: 0; y: 0; width: 100%; height: 2px; background: fc; }
@@ -116,7 +125,7 @@ export component SignalPath inherits OscairnWidget {
             Drag { val: root.values[ci]; hit => { root.select(4 + f); root.begin(ci); } moved-to(v) => { root.set(ci, v); } done => { root.end(ci); } }
         }
         MiniFilterPlot {
-            x: fp; y: gy + 2px; width: root.fw - 2 * fp; height: max(28px, root.bh - gy - fp - 2px);
+            x: root.fp; y: gy + 2px; width: root.fw - 2 * root.fp; height: max(28px, root.bh - gy - root.fp - 2px);
             cut1: root.values[16]; res1: root.values[17]; cut2: root.values[19]; res2: root.values[20];
             c1: root.co1; c2: root.cf2; bg: Theme.background; brd: Theme.border.with-alpha(0.5); dot-ink: Theme.ink;
         }
