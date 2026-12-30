@@ -126,13 +126,21 @@ pub extern "C" fn vc_patch_set(raw: &mut Raw, param: u32, x: i32) -> bool {
     ok
 }
 unsafe fn write(text: &str, out: *mut c_char, cap: usize) {
-    if cap > 0 {
-        let text = CString::new(&text[..text.len().min(cap - 1)]).unwrap_or_default();
+    if !out.is_null() && cap > 0 {
+        let mut n = text.len().min(cap - 1);
+        while n > 0 && !text.is_char_boundary(n) {
+            n -= 1;
+        }
+        let text = CString::new(&text[..n]).unwrap_or_default();
         unsafe { out.copy_from_nonoverlapping(text.as_ptr(), text.as_bytes_with_nul().len()) };
     }
 }
 #[no_mangle]
 pub unsafe extern "C" fn vc_patch_read(text: *const c_char, out: &mut Raw, error: *mut c_char, cap: usize) -> bool {
+    if text.is_null() {
+        unsafe { write("null patch text", error, cap) };
+        return false;
+    }
     match unsafe { CStr::from_ptr(text) }.to_str().map(Patch::parse) {
         Ok(Ok(p)) => {
             *out = core::array::from_fn(|i| p.get(i) as i16);
@@ -151,6 +159,9 @@ pub unsafe extern "C" fn vc_patch_write(raw: &Raw, out: *mut c_char, cap: usize)
 }
 #[no_mangle]
 pub unsafe extern "C" fn vc_find_param(id: *const c_char) -> i32 {
+    if id.is_null() {
+        return -1;
+    }
     unsafe { CStr::from_ptr(id) }
         .to_str()
         .ok()
@@ -232,7 +243,9 @@ pub extern "C" fn vc_new() -> *mut Core {
 }
 #[no_mangle]
 pub unsafe extern "C" fn vc_free(core: *mut Core) {
-    drop(unsafe { Box::from_raw(core) });
+    if !core.is_null() {
+        drop(unsafe { Box::from_raw(core) });
+    }
 }
 macro_rules! forward {
     ($($name:ident = $method:ident($($arg:ident: $ty:ty as $to:ty),*) $(-> $out:ty)?;)*) => {$(
@@ -287,6 +300,9 @@ pub extern "C" fn vc_voice(core: &Core, voice: u32, out: &mut Voice) {
 }
 #[no_mangle]
 pub unsafe extern "C" fn vc_render(core: &mut Core, left: *mut f32, right: *mut f32, frames: u32) {
+    if frames == 0 || left.is_null() || right.is_null() {
+        return;
+    }
     let side = |p| unsafe { core::slice::from_raw_parts_mut(p, frames as usize) };
     core.render_mix(side(left), side(right));
 }

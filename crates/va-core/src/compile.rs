@@ -14,7 +14,11 @@ use crate::tables::{wave_table, TAB_F};
 /// Applies a patch's laws. Any thread but the audio thread; the first call in a process builds the tables.
 pub fn compile(s: &mut Sound, q: &Patch, sr: f64, m: &ModelParams) {
     crate::tables::build();
-    let sr = if sr.is_finite() && sr > 0.0 { sr } else { 48000.0 };
+    let sr = if sr.is_finite() && sr > 0.0 {
+        sr.clamp(1.0, 1e7)
+    } else {
+        48000.0
+    };
     *s = Sound {
         plan: describe(q),
         ..Sound::default()
