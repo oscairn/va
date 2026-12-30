@@ -109,9 +109,13 @@ pub fn list(folders: &[PathBuf], refused: &mut Vec<String>) -> Vec<Model> {
         .collect()
 }
 
-/// Reads and checks a model document. The error names the path and what is wrong with it.
+/// Reads and checks a model document. Refuses symlinks. The error names the path and what is wrong with it.
 pub fn read(path: &Path) -> Result<Model, String> {
     let fail = |why: String| format!("{}: {why}", path.display());
+    let meta = std::fs::symlink_metadata(path).map_err(|_| fail("cannot open file".into()))?;
+    if meta.file_type().is_symlink() {
+        return Err(fail("symlinks are not allowed".into()));
+    }
     let mut text = Vec::new();
     std::fs::File::open(path)
         .and_then(|f| f.take(MAX_FILE_BYTES as u64 + 1).read_to_end(&mut text))

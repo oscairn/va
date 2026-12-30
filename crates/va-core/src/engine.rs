@@ -207,7 +207,7 @@ impl Core {
     /// Drops every voice; the sounds must be loaded again.
     pub fn prepare(&mut self, sample_rate: f64) {
         self.sr = if sample_rate.is_finite() && sample_rate > 0.0 {
-            sample_rate
+            sample_rate.clamp(1.0, 1e7)
         } else {
             48000.0
         };
@@ -820,7 +820,12 @@ impl Sound {
             0 => self.amp.la = rate,
             1 => self.amp.ld = rate,
             _ => {
-                self.amp.lr_low = rate * (self.amp.lr_low / self.amp.lr);
+                let ratio = if self.amp.lr != 0.0 {
+                    self.amp.lr_low / self.amp.lr
+                } else {
+                    1.0
+                };
+                self.amp.lr_low = rate * ratio;
                 self.amp.lr = rate;
                 let age = release_age_rates(time as i32, self.ageing, self.inv_sr_ln2);
                 self.amp_age = age.is_some();
@@ -1640,7 +1645,8 @@ impl Ctl {
                 }
             }
             if moved(times[2]) {
-                lg[3] = lg[2] * (e.lr_low / e.lr);
+                let ratio = if e.lr != 0.0 { e.lr_low / e.lr } else { 1.0 };
+                lg[3] = lg[2] * ratio;
                 *age = release_age_rates(eg_index(raw[times[2]], offsets[2]) as i32, s.ageing, s.inv_sr_ln2);
             }
         };
@@ -1668,11 +1674,17 @@ impl Ctl {
         }
         if moved(PEG_RELEASE) {
             self.peg_lg[2] = k * t.inv_tau_feg_release[raw[PEG_RELEASE] as usize];
-            self.peg_lg[3] = self.peg_lg[2] * (s.peg.lr_low / s.peg.lr);
+            let ratio = if s.peg.lr != 0.0 { s.peg.lr_low / s.peg.lr } else { 1.0 };
+            self.peg_lg[3] = self.peg_lg[2] * ratio;
         }
         if moved(MEG_RELEASE) {
             self.meg_lg[2] = k * t.inv_tau_feg_release[raw[MEG_RELEASE] as usize];
-            self.meg_lg[3] = self.meg_lg[2] * (s.folder.eg.lr_low / s.folder.eg.lr);
+            let ratio = if s.folder.eg.lr != 0.0 {
+                s.folder.eg.lr_low / s.folder.eg.lr
+            } else {
+                1.0
+            };
+            self.meg_lg[3] = self.meg_lg[2] * ratio;
         }
     }
 
@@ -1698,7 +1710,7 @@ impl Ctl {
         self.amp = step(self.amp_lg);
         self.feg = step(self.feg_lg);
         let aged = |rates: &[f32; 16], e: &Env| {
-            let low = e.lr_low / e.lr;
+            let low = if e.lr != 0.0 { e.lr_low / e.lr } else { 1.0 };
             [
                 rates.map(|r| step_coef(r * frames)),
                 rates.map(|r| step_coef(r * low * frames)),
@@ -2033,5 +2045,70 @@ mod tests {
             diff < 1e-6,
             "live destination update dropped model filter offsets (max diff {diff})"
         );
+    }
+
+    #[test]
+    fn low_sample_rate_filters_stay_stable_and_bounded() {
+        for sr in [8_000.0, 22_050.0] {
+            for ft in 1..=10 {
+                let text = alloc::format!(
+                    "vcore-patch/1 Osc1OscillatorOutLevel=511 Filter1FilterType={ft} Filter1FilterCutoff=600 Filter1FilterResonance=255 Filter2FilterType={ft} Filter2FilterCutoff=600 Filter2FilterResonance=255 AmplitudeEGSustainLevel=511"
+                );
+                let patch = Patch::parse(&text).unwrap();
+                let mut mem = Box::new(MaybeUninit::<Core>::uninit());
+                let core = Core::new_in(&mut mem);
+                core.prepare(sr);
+                core.load(0, &patch, &ModelParams::default());
+                core.set_gain(0, 1.0, 0.0);
+                core.note_on(0, 0, 0, 60, 1.0);
+                let (mut left, mut right) = ([0.0f32; 128], [0.0f32; 128]);
+                let mut peak = 0.0f32;
+                for b in 0..80 {
+                    let cut = if b & 1 == 0 { 1023 } else { 0 };
+                    let res = if b & 2 == 0 { 255 } else { 0 };
+                    core.set_destination(0, dest::CUTOFF, cut);
+                    core.set_destination(0, dest::RESO, res);
+                    core.set_destination(0, dest::CUTOFF2, cut);
+                    core.set_destination(0, dest::RESO2, res);
+                    left.fill(0.0);
+                    right.fill(0.0);
+                    core.render_mix(&mut left, &mut right);
+                    for &x in left.iter().chain(&right) {
+                        assert!(x.is_finite(), "non-finite sample at sr={sr} ft={ft} block={b}");
+                        peak = peak.max(x.abs());
+                    }
+                }
+                assert!(
+                    peak < 50.0,
+                    "filter unstable at sr={sr} ft={ft}: single-voice peak={peak}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn extreme_sample_rates_are_clamped_and_stay_finite() {
+        let patch = Patch::parse(
+            "vcore-patch/1 Osc1OscillatorOutLevel=400 Filter1FilterType=1 Filter1FilterCutoff=600 Filter1FilterResonance=120",
+        )
+        .unwrap();
+        for (raw_sr, want_sr) in [(1e-6, 1.0), (1e12, 1e7)] {
+            let mut mem = Box::new(MaybeUninit::<Core>::uninit());
+            let core = Core::new_in(&mut mem);
+            core.prepare(raw_sr);
+            assert_eq!(core.sample_rate(), want_sr);
+            core.load(0, &patch, &ModelParams::default());
+            core.set_gain(0, 1.0, 0.0);
+            core.set_destination(0, dest::AMP_RELEASE, 255);
+            core.note_on(0, 0, 0, 60, 0.9);
+            let (mut left, mut right) = ([0.0f32; 128], [0.0f32; 128]);
+            core.render_mix(&mut left, &mut right);
+            core.note_off(0);
+            core.render_mix(&mut left, &mut right);
+            assert!(
+                left.iter().chain(&right).all(|x| x.is_finite()),
+                "non-finite sample at clamped sr={want_sr}"
+            );
+        }
     }
 }

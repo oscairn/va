@@ -571,7 +571,7 @@ unsafe extern "C" fn destroy(p: *const clap_plugin) {
     drop(unsafe { Box::from_raw(p.cast_mut().cast::<Instance>()) });
 }
 unsafe extern "C" fn activate(p: *const clap_plugin, rate: f64, _: u32, max_frames: u32) -> bool {
-    if !rate.is_finite() || rate <= 0.0 {
+    if !rate.is_finite() || !(1.0..=1e7).contains(&rate) {
         return false;
     }
     unsafe { this(p) }.activate(rate, max_frames);
@@ -752,7 +752,7 @@ unsafe extern "C" fn params_value(p: *const clap_plugin, id: clap_id, value: *mu
 }
 unsafe extern "C" fn params_to_text(p: *const clap_plugin, id: clap_id, value: f64, out: *mut c_char, n: u32) -> bool {
     let id = id as usize;
-    if id >= COUNT {
+    if id >= COUNT || out.is_null() || n == 0 || !value.is_finite() {
         return false;
     }
     let models = unsafe { this(p) }.models();

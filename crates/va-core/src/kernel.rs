@@ -259,7 +259,7 @@ fn env_step_time_vel(l: &mut Lane, s: &Sound, c: &Ctl, which: Eg) {
         Eg::Pitch => (&s.peg, PENV, VPEGT, c.raw_peg, feg),
     };
     let k = -s.inv_sr_ln2 * c.n as f32;
-    let low_ratio = e.lr_low / e.lr;
+    let low_ratio = if e.lr != 0.0 { e.lr_low / e.lr } else { 1.0 };
     let lg = |table: &[f32; 256], raw: u8, i: usize| {
         k * table[(i32::from(raw) + l.at(vel, i) as i32).clamp(0, 255) as usize]
     };
@@ -887,15 +887,22 @@ fn filter_coefs(l: &Lane, s: &Sound, c: &Ctl, n: usize, semi: V) -> [V; 6] {
     let (mut fb, mut qb) = (ft * (one - ft * splat(0.25)), one); // the second section: its own F at its q of 1 (F1: LPF24 at 600-1023)
     let a = s.rate_ratio;
     if a != 1.0 {
+        // When downsampling (`a > 1`), keep every SVF section strictly inside its stability region
+        // `f^2 + 2*q*f <= 3.85 < 4` by capping `f` to `sqrt(q^2 + 3.85) - q` without lowering `q`.
+        let hold_down = |f: V, q: V| vmin(f, vsqrt(fma(q, q, splat(3.85))) - q);
         if is_section(ka) {
             (f, q) = match_poles(f, q, a);
-            if ka == BAND {
+            if a > 1.0 {
+                f = hold_down(f, q);
+            } else if ka == BAND {
                 (f, q) = hold_band(f, q);
             }
         }
         if is_section(kb) {
             (fb, qb) = match_poles(fb, qb, a);
-            if kb == BAND {
+            if a > 1.0 {
+                fb = hold_down(fb, qb);
+            } else if kb == BAND {
                 (fb, qb) = hold_band(fb, qb);
             }
         }
