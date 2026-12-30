@@ -267,6 +267,9 @@ impl Core {
 
     /// The caller's level (linear) and pan (-1..1).
     pub fn set_gain(&mut self, sound: usize, gain: f32, pan: f32) {
+        if !gain.is_finite() || !pan.is_finite() {
+            return;
+        }
         // equal power without libm: a quarter sine by its odd polynomial on [0, pi/2]
         let sine = |x: f32| {
             let x2 = x * x;
@@ -283,7 +286,7 @@ impl Core {
 
     /// The transport's tempo, for the tempo-synced key-on delay.
     pub fn set_tempo(&mut self, bpm: f64) {
-        self.tempo = if bpm > 1.0 { bpm } else { 120.0 };
+        self.tempo = if bpm.is_finite() && bpm > 1.0 { bpm } else { 120.0 };
     }
 
     // ---- notes ----------------------------------------------------------------------------------
@@ -475,6 +478,9 @@ impl Core {
 
     /// The note's volume expression, linear.
     pub fn set_volume(&mut self, voice: usize, gain: f32) {
+        if !gain.is_finite() {
+            return;
+        }
         if let Some((p, at)) = self.voices_of(voice) {
             at.for_each(|i| p.pool.f[VOL][i] = gain);
             p.requiet = true;
@@ -483,6 +489,9 @@ impl Core {
 
     /// A note's own pressure (0..1; a CLAP note expression), as its polyphonic aftertouch.
     pub fn set_voice_pressure(&mut self, voice: usize, value: f32) {
+        if !value.is_finite() {
+            return;
+        }
         if let Some((p, at)) = self.voices_of(voice) {
             if p.sound.nkboxes != 0 {
                 at.for_each(|i| p.pool.kpres[i] = seven_bit(value));
@@ -495,7 +504,7 @@ impl Core {
 
     /// -1..1 of each patch's bend range (also the boxes' source 0).
     pub fn set_pitch_bend(&mut self, channel: usize, value: f32) {
-        if channel < 16 {
+        if channel < 16 && value.is_finite() {
             self.bend[channel] = value.clamp(-1.0, 1.0);
             self.src[channel][0] = bend_source(self.bend[channel]);
             self.requiet();
@@ -509,13 +518,16 @@ impl Core {
     /// controller is value / 127); other sources are ignored: they are the sound's own ([`Core::set_panel`], [`Core::set_knob`]). A
     /// sound's boxes read the channel of its latest note.
     pub fn set_controller(&mut self, channel: usize, source: usize, value: f32) {
-        if channel < 16 && matches!(source, 1..=3 | 7) {
+        if channel < 16 && matches!(source, 1..=3 | 7) && value.is_finite() {
             self.src[channel][source] = seven_bit(value);
             self.requiet();
         }
     }
     /// Per-key polyphonic aftertouch, 0..1 (0 at a note-on): drives the key controller sets.
     pub fn set_key_pressure(&mut self, channel: i32, key: i32, value: f32) {
+        if !value.is_finite() {
+            return;
+        }
         for p in self.parts.iter_mut().filter(|p| p.sound.nkboxes != 0) {
             for i in 0..p.pool.n {
                 if i32::from(p.pool.channel[i]) == channel && i32::from(p.pool.midi_key[i]) == key {
@@ -541,6 +553,9 @@ impl Core {
     /// A sound's knob `k` (0..7) now, 0..1: the boxes it drives follow at the next render. [`Core::install`] starts a sound at its
     /// patch's own knob values.
     pub fn set_knob(&mut self, sound: usize, k: usize, value: f32) {
+        if !value.is_finite() {
+            return;
+        }
         if let Some(p) = self.parts.get_mut(sound).filter(|_| k < 8) {
             p.knob[k] = value.clamp(0.0, 1.0);
             p.requiet = true;
@@ -549,6 +564,9 @@ impl Core {
     /// A sound's ribbon (source 6), switch 1-2 (16-17), foot controller 2 (4) or foot switch (5) now, 0..1 (as a 7-bit controller), or
     /// a motion sequence lane (18-21) or an envelope follower (22-37), 0..1 (as a knob); other sources are ignored. They rest at 0 (foot controller 2 at the top); [`Core::install`] keeps them.
     pub fn set_panel(&mut self, sound: usize, source: usize, value: f32) {
+        if !value.is_finite() {
+            return;
+        }
         if let (Some(p), 4..=6 | 16..SOURCES) = (self.parts.get_mut(sound), source) {
             p.panel[source] = match source {
                 18.. => (value.clamp(0.0, 1.0) * 1023.0 + 0.5) as i32 as f32,
@@ -695,10 +713,11 @@ impl Core {
 
     // ---- rendering ------------------------------------------------------------------------------
 
-    /// Adds every voice into `left` and `right` (the same length). Any frame count; a note starts on the frame its note-on falls
+    /// Adds every voice into `left` and `right` (up to the shorter length). Any frame count; a note starts on the frame its note-on falls
     /// between two render calls.
     pub fn render_mix(&mut self, left: &mut [f32], right: &mut [f32]) {
-        self.render(left.len(), u32::MAX, |_, at, l, r| {
+        let frames = left.len().min(right.len());
+        self.render(frames, u32::MAX, |_, at, l, r| {
             for (out, x) in [(&mut *left, l), (&mut *right, r)] {
                 out[at..].iter_mut().zip(x).for_each(|(out, x)| *out += x);
             }
@@ -1519,11 +1538,16 @@ impl Ctl {
             self.fold = fold_ctl(s.folder.kind, raw);
         }
         for f in 0..2 {
-            self.cut[f] = t.cut_semi[raw[dest::CUTOFFS[f]] as usize];
+            self.cut[f] = t.cut_semi[raw[dest::CUTOFFS[f]] as usize] + s.filter_cutoff_offset;
             // the part's offset (filter 1), then the depth's stop (+-192)
             let steps = f32::from(raw[dest::FEG_DEPTHS[f]]) + if f == 0 { s.feg_off_steps } else { 0.0 };
             self.feg_semis[f] = FEG_SEMIS_PER_STEP as f32 * steps.clamp(-192.0, 192.0);
-            self.res[f] = f32::from(raw[dest::RESOS[f]]);
+            let raw_res = f32::from(raw[dest::RESOS[f]]);
+            self.res[f] = if s.filter_res_scale != 1.0 {
+                (raw_res * s.filter_res_scale).clamp(0.0, 255.0)
+            } else {
+                raw_res
+            };
             if moved(dest::LFO_CUT_DEPTHS[f]) {
                 self.lfo_cut[f] = f32::from(raw[dest::LFO_CUT_DEPTHS[f]] - 256) * s.lfo_cut_per_step;
             }
@@ -1743,9 +1767,16 @@ impl Ctl {
                     self.fold.tex = fold_texture(at(self.raw_texture, d * 2.0, 255));
                 }
                 87 => filters.for_each(|(f, r)| {
-                    self.cut[f] = t.cut_semi[at(self.raw_cut[f], d * 8.0 * r, 1023)];
+                    self.cut[f] = t.cut_semi[at(self.raw_cut[f], d * 8.0 * r, 1023)] + s.filter_cutoff_offset;
                 }),
-                88 => filters.for_each(|(f, r)| self.res[f] = at(self.raw_res[f], d * 2.0 * r, 255) as f32),
+                88 => filters.for_each(|(f, r)| {
+                    let res = at(self.raw_res[f], d * 2.0 * r, 255) as f32;
+                    self.res[f] = if s.filter_res_scale != 1.0 {
+                        (res * s.filter_res_scale).clamp(0.0, 255.0)
+                    } else {
+                        res
+                    };
+                }),
                 _ => {}
             }
         }
@@ -1837,7 +1868,11 @@ fn part_lfo_pan_steps(depth: u8) -> f32 {
 mod tests {
     extern crate alloc;
     use super::Core;
+    use crate::compile::compile;
+    use crate::patch::Patch;
+    use crate::sound::{dest, ModelParams, Sound};
     use alloc::boxed::Box;
+    use alloc::vec;
     use core::mem::MaybeUninit;
 
     #[test]
@@ -1850,5 +1885,153 @@ mod tests {
         }
         core.prepare(44_100.0);
         assert_eq!(core.sample_rate(), 44_100.0);
+    }
+
+    #[test]
+    fn compile_sanitizes_invalid_sample_rates() {
+        let patch = Patch::parse(
+            "vcore-patch/1 Osc1OscillatorOutLevel=400 Filter1FilterType=1 Filter1FilterCutoff=600 Filter1FilterResonance=100",
+        )
+        .unwrap();
+        for bad in [0.0, -48_000.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut s = Sound::default();
+            compile(&mut s, &patch, bad, &ModelParams::default());
+            assert!(s.loaded);
+            assert!(s.pitch.iter().all(|x| x.is_finite()), "bad rate={bad}");
+            assert!(s.rate_ratio.is_finite() && s.inv_sr_ln2.is_finite(), "bad rate={bad}");
+            assert!(s.amp.la.is_finite() && s.amp.ld.is_finite() && s.amp.lr.is_finite());
+        }
+    }
+
+    #[test]
+    fn non_finite_setters_do_not_poison_audio() {
+        let mut mem = Box::new(MaybeUninit::<Core>::uninit());
+        let core = Core::new_in(&mut mem);
+        core.prepare(48_000.0);
+        let patch = Patch::parse(
+            "vcore-patch/1 Osc1OscillatorOutLevel=400 Filter1FilterType=1 Filter1FilterCutoff=600 Filter1FilterResonance=80",
+        )
+        .unwrap();
+        core.load(0, &patch, &ModelParams::default());
+        core.set_gain(0, 1.0, 0.0);
+        core.note_on(0, 0, 0, 60, 0.8);
+
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            core.set_gain(0, bad, 0.0);
+            core.set_gain(0, 1.0, bad);
+            core.set_volume(0, bad);
+            core.set_voice_pressure(0, bad);
+            core.set_pitch_bend(0, bad);
+            core.set_controller(0, 1, bad);
+            core.set_key_pressure(0, 60, bad);
+            core.set_knob(0, 0, bad);
+            core.set_panel(0, 6, bad);
+            core.set_tempo(f64::from(bad));
+            assert_eq!(core.tempo, 120.0);
+        }
+        core.set_tempo(f64::INFINITY);
+        assert_eq!(core.tempo, 120.0);
+
+        let mut left = [0.0f32; 256];
+        let mut right = [0.0f32; 256];
+        core.render_mix(&mut left, &mut right);
+        let peak = left.iter().chain(&right).fold(0.0f32, |m, &x| {
+            assert!(x.is_finite(), "non-finite sample after bad setters");
+            m.max(x.abs())
+        });
+        assert!(peak > 1e-3, "expected audible output, got peak {peak}");
+    }
+
+    #[test]
+    fn render_mix_handles_mismatched_zero_and_large_buffers() {
+        let mut mem = Box::new(MaybeUninit::<Core>::uninit());
+        let core = Core::new_in(&mut mem);
+        core.prepare(48_000.0);
+        let patch = Patch::parse("vcore-patch/1 Osc1OscillatorOutLevel=400").unwrap();
+        core.load(0, &patch, &ModelParams::default());
+        core.set_gain(0, 1.0, 0.0);
+        core.note_on(0, 0, 0, 60, 0.8);
+
+        // Zero frames
+        core.render_mix(&mut [], &mut []);
+        // Single frame
+        let (mut l1, mut r1) = ([0.0f32; 1], [0.0f32; 1]);
+        core.render_mix(&mut l1, &mut r1);
+        assert!(l1[0].is_finite() && r1[0].is_finite());
+        // Mismatched lengths (right shorter than left) must not panic
+        let (mut l_long, mut r_short) = ([0.0f32; 128], [0.0f32; 32]);
+        core.render_mix(&mut l_long, &mut r_short);
+        assert!(l_long[32..].iter().all(|&x| x == 0.0));
+        // Large block (4096 frames)
+        let (mut l_big, mut r_big) = (vec![0.0f32; 4096], vec![0.0f32; 4096]);
+        core.render_mix(&mut l_big, &mut r_big);
+        assert!(l_big.iter().chain(&r_big).all(|x| x.is_finite()));
+    }
+
+    #[test]
+    fn extreme_sample_rates_and_chorus_stay_finite() {
+        let patch = Patch::parse(
+            "vcore-patch/1 Osc1OscillatorOutLevel=380 Filter1FilterType=1 Filter1FilterCutoff=680 Filter1FilterResonance=140 AmplitudeEGSustainLevel=400",
+        )
+        .unwrap();
+        let model = ModelParams {
+            chorus_mix: 0.5,
+            chorus_rate_hz: 0.62,
+            chorus_depth_ms: 8.0,
+            chorus_tone_hz: 5200.0,
+            ..ModelParams::default()
+        };
+        for sr in [44_100.0, 48_000.0, 88_200.0, 96_000.0, 192_000.0] {
+            let mut mem = Box::new(MaybeUninit::<Core>::uninit());
+            let core = Core::new_in(&mut mem);
+            core.prepare(sr);
+            core.load(0, &patch, &model);
+            core.set_gain(0, 1.0, 0.0);
+            core.note_on(0, 0, 0, 48, 0.9);
+            let mut left = vec![0.0f32; 1024];
+            let mut right = vec![0.0f32; 1024];
+            core.render_mix(&mut left, &mut right);
+            let peak = left.iter().chain(&right).fold(0.0f32, |m, &x| {
+                assert!(x.is_finite(), "non-finite sample at {sr} Hz");
+                m.max(x.abs())
+            });
+            assert!(peak > 1e-3, "silent at {sr} Hz");
+        }
+    }
+
+    #[test]
+    fn model_filter_offsets_survive_live_destination_updates() {
+        let patch = Patch::parse(
+            "vcore-patch/1 Osc1OscillatorOutLevel=400 Filter1FilterType=1 Filter1FilterCutoff=600 Filter1FilterResonance=100 AmplitudeEGSustainLevel=511",
+        )
+        .unwrap();
+        let model = ModelParams {
+            filter_cutoff_offset_semis: -6.0,
+            filter_res_scale: 1.5,
+            ..ModelParams::default()
+        };
+        let render = |touch_live: bool| {
+            let mut mem = Box::new(MaybeUninit::<Core>::uninit());
+            let core = Core::new_in(&mut mem);
+            core.prepare(48_000.0);
+            core.load(0, &patch, &model);
+            core.set_gain(0, 1.0, 0.0);
+            if touch_live {
+                // Setting cutoff to the exact same stored value activates the live destination path.
+                core.set_destination(0, dest::CUTOFF, 600);
+            }
+            core.note_on(0, 0, 0, 48, 0.9);
+            let mut left = vec![0.0f32; 512];
+            let mut right = vec![0.0f32; 512];
+            core.render_mix(&mut left, &mut right);
+            left
+        };
+        let a = render(false);
+        let b = render(true);
+        let diff = a.iter().zip(&b).fold(0.0f32, |m, (&x, &y)| m.max((x - y).abs()));
+        assert!(
+            diff < 1e-6,
+            "live destination update dropped model filter offsets (max diff {diff})"
+        );
     }
 }

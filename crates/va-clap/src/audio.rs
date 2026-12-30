@@ -245,11 +245,16 @@ impl Audio {
     }
 
     fn note_on(&mut self, s: &Shared, n: &NoteEvent) {
+        let velocity = if n.velocity.is_finite() {
+            n.velocity.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         let channel = usize::try_from(n.channel).ok().filter(|&c| c < 16);
         let slot = channel
             .filter(|_| n.port == 0 && (0..=127).contains(&n.key))
             .map(|c| self.selected[c]);
-        let slot = slot.filter(|&slot| s.slots[slot].traits().key_sounds(n.key, n.velocity));
+        let slot = slot.filter(|&slot| s.slots[slot].traits().key_sounds(n.key, velocity));
         // a note that starts no voice still ends (the host holds a slot for it until then), with the fields it came with
         let Some(slot) = slot else {
             return self.end_note(n.id, n.port, n.channel, n.key);
@@ -279,7 +284,7 @@ impl Audio {
         self.make_room(s, slot, i);
         self.sync(s);
         self.core()
-            .note_on(i, slot, n.channel.into(), n.key.into(), n.velocity as f32);
+            .note_on(i, slot, n.channel.into(), n.key.into(), velocity as f32);
     }
     /// The pool is full: a note is cut and its place free. One already fading out goes first (the furthest gone), then the order's for a
     /// new note without the host's limits, then the oldest.
@@ -394,11 +399,11 @@ impl Audio {
         };
         match (status & 0xf0, a) {
             (0x90 | 0x80, 128..) => {}
-            (0x90, _) if b != 0 => self.note_on(
+            (0x90, _) if b & 127 != 0 => self.note_on(
                 s,
                 &NoteEvent {
                     key: a.into(),
-                    velocity: f64::from(b) / 127.0,
+                    velocity: f64::from(b & 127) / 127.0,
                     ..all
                 },
             ),
