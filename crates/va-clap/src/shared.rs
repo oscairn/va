@@ -11,9 +11,9 @@ use va_core::params::id as raw;
 use va_core::patch::{estimate_cost, Patch};
 use va_core::sound::ModelParams;
 
-/// Sound slots (0 is the default sound), and stereo output ports: main, then a sound bus for each.
+/// Sound slots (0 is the default sound), and stereo output destinations: 0 is Main, 1..=SLOTS are draft-5 context output buses.
 pub const SLOTS: usize = MAX_SOUNDS;
-pub const PORTS: usize = SLOTS + 1;
+pub const BUSES: usize = SLOTS + 1;
 const SELECTIONS: u32 = 32;
 /// The queue's entry for `choke_retiring`.
 const CHOKE: u32 = u32::MAX;
@@ -257,8 +257,6 @@ pub struct Shared {
     /// What `get_value` shows: the values of the sound on channel 0, whose slot is `shown`.
     pub values: Values,
     pub shown: AtomicU32,
-    /// The output ports the host activated.
-    pub ports: [AtomicBool; PORTS],
     queue: [AtomicU32; SELECTIONS as usize],
     head: AtomicU32,
     tail: AtomicU32,
@@ -274,7 +272,6 @@ impl Shared {
             slots,
             values: Values::new(),
             shown: AtomicU32::new(0),
-            ports: core::array::from_fn(|_| AtomicBool::new(false)),
             queue: core::array::from_fn(|_| AtomicU32::new(0)),
             head: AtomicU32::new(0),
             tail: AtomicU32::new(0),

@@ -5,12 +5,19 @@
 //! `goldens/*.f32` hold every 31st frame (left, right; float32, little endian) of that version's macOS arm64 build. After an intended change
 //! of the sound, `VA_WRITE_GOLDENS=1 cargo test --release -p va-clap --test plugin` writes this build's in their place.
 use oscairn_clap_sys::clap_sys::{
-    audio_buffer::clap_audio_buffer, events::*, factory::plugin_factory::*, host::clap_host, plugin::clap_plugin,
-    process::*, stream::clap_istream, version::CLAP_VERSION,
+    audio_buffer::clap_audio_buffer,
+    events::*,
+    ext::audio_ports::{clap_audio_port_info, clap_plugin_audio_ports, CLAP_AUDIO_PORT_IS_MAIN, CLAP_EXT_AUDIO_PORTS},
+    factory::plugin_factory::*,
+    host::clap_host,
+    plugin::clap_plugin,
+    process::*,
+    stream::clap_istream,
+    version::CLAP_VERSION,
 };
 use oscairn_clap_sys::{
-    ids, oscairn_memory, oscairn_plugin_memory, oscairn_plugin_sound_contexts, oscairn_plugin_voice_budget,
-    oscairn_voice_budget_context,
+    ids, oscairn_memory, oscairn_plugin_memory, oscairn_plugin_sound_contexts, oscairn_plugin_sound_snapshots,
+    oscairn_plugin_voice_budget, oscairn_voice_budget_context,
 };
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -493,5 +500,78 @@ fn roland_models_render_distinct_audio() {
                 renders[j].0
             );
         }
+    }
+}
+
+#[test]
+fn draft_5_context_outputs_route_outside_clap_ports_and_fall_back_to_main() {
+    let mut host = Host::new();
+
+    // CLAP audio_ports exposes ONLY Main (port 0).
+    let ports: &clap_plugin_audio_ports = host.extension(CLAP_EXT_AUDIO_PORTS);
+    assert_eq!(unsafe { ports.count.unwrap()(host.plugin, true) }, 0);
+    assert_eq!(unsafe { ports.count.unwrap()(host.plugin, false) }, 1);
+    let mut info: clap_audio_port_info = unsafe { std::mem::zeroed() };
+    assert!(unsafe { ports.get.unwrap()(host.plugin, 0, false, &mut info) });
+    assert_eq!(info.id, 0);
+    assert_eq!(info.channel_count, 2);
+    assert_ne!(info.flags & CLAP_AUDIO_PORT_IS_MAIN, 0);
+    assert_eq!(unsafe { CStr::from_ptr(info.name.as_ptr()) }, c"Main");
+    assert!(!unsafe { ports.get.unwrap()(host.plugin, 1, false, &mut info) });
+
+    // Both draft-5 and draft-4 IDs resolve to the same table; context_bus_count is 8.
+    let snap: &oscairn_plugin_sound_snapshots = host.extension(ids::OSCAIRN_EXT_SOUND_SNAPSHOTS);
+    let snap4: &oscairn_plugin_sound_snapshots = host.extension(ids::OSCAIRN_EXT_SOUND_SNAPSHOTS_DRAFT_4);
+    assert!(std::ptr::eq(snap, snap4));
+    assert_eq!(unsafe { snap.context_bus_count.unwrap()(host.plugin) }, 8);
+    let set_ctx = snap.context_outputs.unwrap();
+
+    // Set Output Bus (param 44) = 4 and start a note.
+    let peak = |buf: &[f32]| buf.iter().fold(0.0f32, |m, &x| m.max(x.abs()));
+    host.block(&[value(0, 44, 4.0), on(0, 60, 0.9)]);
+
+    // 1. Explicit (null, 0) falls back to Main.
+    unsafe { set_ctx(host.plugin, std::ptr::null(), 0) };
+    let allocs = host.block(&[]);
+    assert_eq!(allocs, 0);
+    assert!(peak(&host.left) > 1e-3 && peak(&host.right) > 1e-3);
+
+    // 2. Providing 4 context output buffers routes bus 4 to buffers[3] and leaves Main & buffers[0..3] silent.
+    let mut ctx_l = [[0.0f32; BLOCK]; 4];
+    let mut ctx_r = [[0.0f32; BLOCK]; 4];
+    let mut ptrs: [[*mut f32; 2]; 4] = std::array::from_fn(|k| [ctx_l[k].as_mut_ptr(), ctx_r[k].as_mut_ptr()]);
+    let bufs: [clap_audio_buffer; 4] = std::array::from_fn(|k| clap_audio_buffer {
+        data32: ptrs[k].as_mut_ptr(),
+        data64: std::ptr::null_mut(),
+        channel_count: 2,
+        latency: 0,
+        constant_mask: 0,
+    });
+    unsafe { set_ctx(host.plugin, bufs.as_ptr(), bufs.len() as u32) };
+    let allocs = host.block(&[]);
+    assert_eq!(allocs, 0);
+    assert_eq!(peak(&host.left), 0.0);
+    assert_eq!(peak(&host.right), 0.0);
+    for k in 0..3 {
+        assert_eq!(peak(&ctx_l[k]), 0.0, "bus {} should be silent", k + 1);
+        assert_eq!(peak(&ctx_r[k]), 0.0, "bus {} should be silent", k + 1);
+    }
+    assert!(peak(&ctx_l[3]) > 1e-3 && peak(&ctx_r[3]) > 1e-3);
+
+    // 3. Subsequent block without context_outputs() reverts to Main (cleared after process()).
+    let allocs = host.block(&[]);
+    assert_eq!(allocs, 0);
+    assert!(peak(&host.left) > 1e-3 && peak(&host.right) > 1e-3);
+
+    // 4. Bus n > count (only 2 buffers provided for bus 4) falls back to Main.
+    ctx_l.iter_mut().for_each(|b| b.fill(0.0));
+    ctx_r.iter_mut().for_each(|b| b.fill(0.0));
+    unsafe { set_ctx(host.plugin, bufs.as_ptr(), 2) };
+    let allocs = host.block(&[]);
+    assert_eq!(allocs, 0);
+    assert!(peak(&host.left) > 1e-3 && peak(&host.right) > 1e-3);
+    for k in 0..2 {
+        assert_eq!(peak(&ctx_l[k]), 0.0);
+        assert_eq!(peak(&ctx_r[k]), 0.0);
     }
 }

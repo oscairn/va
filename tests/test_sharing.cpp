@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Parts sharing one instance: each sound on its own channel and output bus plays as it would alone in an instance of
-// its own; a sound saved alone (oscairn.sound-snapshots draft 4) prepares beside and saves the same; a retiring sound
-// rings out and choke_retiring fades it.
+// Parts sharing one instance: each sound on its own channel and draft-5 context output bus plays as it would alone in
+// an instance of its own; a sound saved alone (oscairn.sound-snapshots draft 4/5) prepares beside and saves the same; a
+// retiring sound rings out and choke_retiring fades it.
 #include "host.h"
 
 namespace {
@@ -34,13 +34,14 @@ double worstDiff(const std::vector<float>& x, const std::vector<float>& y) {
 }
 }  // namespace
 
-// n sounds in one instance, sound k on channel k and output bus k + 1 (sound 0 the Default), play sample for sample what
-// each plays alone in an instance of its own on its main port, port by port; the main port and the unused buses stay
-// silent; nothing allocates in process().
+// n sounds in one instance, sound k on channel k and context output bus k + 1 (sound 0 the Default), play sample for
+// sample what each plays alone in an instance of its own on its main port, bus by bus; the main port and the unused
+// buses stay silent; nothing allocates in process().
 TEST(shared_sounds_play_as_they_do_alone) {
     for (int n : {2, 5, 8}) {
         Inst a;
-        a.outputs = 9;
+        a.contextBuses = 8;
+        CHECK(a.snapshots && a.snapshots->context_bus_count && a.snapshots->context_bus_count(a.p) == 8);
         for (int k = 1; k < n; ++k) {
             const uint32_t id = prepare(a, soundOf(k));
             CHECK(id != CLAP_INVALID_ID);
@@ -73,13 +74,14 @@ TEST(shared_sounds_play_as_they_do_alone) {
 
 // save_sound writes the sound alone, on the main port; prepared beside in another instance it selects one sound on
 // every channel, saves byte for byte the same, and sounds the same. sound_values: every writable value of a sound no
-// channel selects, none for a selected one. A state or a snapshot loaded selects its sound on every channel. A port
-// never activated plays into main.
+// channel selects, none for a selected one. A state or a snapshot loaded selects its sound on every channel. Without
+// context_outputs (or for a bus past count), a sound plays into main.
 TEST(a_sound_saved_alone_prepares_beside_the_same) {
     Inst a;
-    a.outputs = 9;
+    a.contextBuses = 8;
     const uint32_t id = prepare(a, soundOf(3) + " bus=4 knob1=0.25");
-    CHECK(a.snapshots && a.snapshots->save_sound && a.snapshots->sound_values && a.snapshots->ring_out && a.snapshots->choke_retiring);
+    CHECK(a.snapshots && a.snapshots->save_sound && a.snapshots->sound_values && a.snapshots->ring_out && a.snapshots->choke_retiring &&
+          a.snapshots->context_bus_count && a.snapshots->context_outputs);
     if (!a.snapshots) return;
     Stream one;
     CHECK(a.snapshots->save_sound(a.p, id, &one.out));
@@ -123,13 +125,30 @@ TEST(a_sound_saved_alone_prepares_beside_the_same) {
     CHECK(d.load(d.save()));
     d.block(128);
     CHECK(d.contexts->get(d.p, 0, &info) && info.selected_channels == 0xffff);
+    // Without context_outputs, or with (null, 0), or with bus > count, the sound falls back to Main.
     Inst e;
-    e.outputs = 9;
-    e.activatePorts = false;
     e.contexts->select(e.p, prepare(e, "level=1 bus=6"), -1);
+    e.snapshots->context_outputs(e.p, nullptr, 0);
     e.block(128, {on(0, 1, 0, 60)});
     e.run(1024);
     CHECK(peak(e.L, e.L.size() - 512) > 0.01f);
+    // With only 3 context buses provided, bus 6 (> count) still falls back to Main and leaves buses 1-3 silent.
+    e.contextBuses = 3;
+    const size_t beforePartial = e.L.size();
+    e.run(512);
+    CHECK(peak(e.L, beforePartial) > 0.01f);
+    for (int k = 0; k < 3; ++k) CHECK(peak(e.PL[k]) == 0.f && peak(e.PR[k]) == 0.f);
+    // With all 8 context buses provided, bus 6 routes to context_outputs[5] and Main stays silent.
+    e.contextBuses = 8;
+    const size_t beforeFull = e.L.size();
+    e.run(512);
+    CHECK(peak(e.L, beforeFull) < 1e-6f);
+    CHECK(peak(e.PL[5]) > 0.01f && peak(e.PR[5]) > 0.01f);
+    // On a subsequent block without context_outputs(), routing reverts to Main (valid for one process() call only).
+    e.contextBuses = 0;
+    const size_t beforeRevert = e.L.size();
+    e.run(512);
+    CHECK(peak(e.L, beforeRevert) > 0.01f);
 }
 
 // A retiring sound's main output rings out into ring-out channels 0 and 1 until its notes finish; at a second change

@@ -4,10 +4,11 @@
 use crate::budget::{victim, Candidate, Importance, Limits};
 use crate::ffi::{self, Event, NoteEvent, Out, Outputs};
 use crate::params::*;
-use crate::shared::{Request, Shared, Slot, Staged, Traits, PORTS, SLOTS};
+use crate::shared::{Request, Shared, Slot, Staged, Traits, SLOTS};
 use crate::sound;
 use core::mem::MaybeUninit;
 use core::sync::atomic::Ordering::*;
+use oscairn_clap_sys::clap_sys::audio_buffer::clap_audio_buffer;
 use oscairn_clap_sys::clap_sys::events::*;
 use oscairn_clap_sys::clap_sys::process::*;
 use oscairn_clap_sys::{oscairn_voice_budget_importance, oscairn_voice_budget_note};
@@ -74,9 +75,10 @@ pub struct Audio {
     /// 3 ms.
     choke_frames: u32,
     rate: f64,
-    /// During a block: its output events, the ring-out buffer, the slots whose outputs are set.
+    /// During a block: its output events, the ring-out buffer, draft-5 context output buffers, the slots whose outputs are set.
     out: Option<Out>,
     pub ring: Option<[*mut f32; 4]>,
+    pub context_outputs: (*const clap_audio_buffer, usize),
     outputs: Outputs,
     placed: u32,
     /// Each placed slot's two channels.
@@ -149,6 +151,7 @@ impl Audio {
             rate: 48000.0,
             out: None,
             ring: None,
+            context_outputs: (core::ptr::null(), 0),
             outputs: Outputs::default(),
             placed: 0,
             buses: [[core::ptr::null_mut(); 2]; SLOTS],
@@ -767,8 +770,9 @@ impl Audio {
 
     pub fn process(&mut self, s: &Shared, pr: &clap_process) -> clap_process_status {
         let frames = pr.frames_count;
-        let active: [bool; PORTS] = core::array::from_fn(|k| k == 0 || s.ports[k].load(Relaxed));
-        let Some(outputs) = Outputs::new(pr, &active) else {
+        let context_outputs = core::mem::replace(&mut self.context_outputs, (core::ptr::null(), 0));
+        let Some(outputs) = Outputs::new(pr, context_outputs) else {
+            self.ring = None;
             return CLAP_PROCESS_ERROR;
         };
         self.outputs = outputs;

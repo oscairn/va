@@ -19,11 +19,12 @@ TEST(descriptor_and_ports) {
     Inst a(false);
     auto* ap = static_cast<const clap_plugin_audio_ports_t*>(a.p->get_extension(a.p, CLAP_EXT_AUDIO_PORTS));
     auto* np = static_cast<const clap_plugin_note_ports_t*>(a.p->get_extension(a.p, CLAP_EXT_NOTE_PORTS));
-    CHECK(ap && ap->count(a.p, false) == 9 && ap->count(a.p, true) == 0);
-    for (uint32_t k = 0; k < 9; ++k) {  // main, sound buses 1-8: stable ids 0-8
-        clap_audio_port_info_t ai{};
-        CHECK(ap && ap->get(a.p, k, false, &ai) && ai.channel_count == 2 && ai.id == k && bool(ai.flags & CLAP_AUDIO_PORT_IS_MAIN) == (k == 0));
-    }
+    CHECK(ap && ap->count(a.p, false) == 1 && ap->count(a.p, true) == 0);
+    clap_audio_port_info_t ai{};
+    CHECK(ap && ap->get(a.p, 0, false, &ai) && ai.channel_count == 2 && ai.id == 0 && (ai.flags & CLAP_AUDIO_PORT_IS_MAIN) && !std::strcmp(ai.name, "Main"));
+    CHECK(ap && !ap->get(a.p, 1, false, &ai));
+    CHECK(a.snapshots && a.snapshots->context_bus_count && a.snapshots->context_bus_count(a.p) == 8 && a.snapshots->context_outputs);
+    CHECK(a.p->get_extension(a.p, OSCAIRN_EXT_SOUND_SNAPSHOTS_DRAFT_4) == a.snapshots);
     clap_note_port_info_t ni{};
     CHECK(np && np->count(a.p, true) == 1 && np->get(a.p, 0, true, &ni));
     CHECK((ni.supported_dialects & CLAP_NOTE_DIALECT_CLAP) && (ni.supported_dialects & CLAP_NOTE_DIALECT_MIDI));
@@ -197,7 +198,7 @@ static void randomRun(unsigned seed, const char* instanceCap, int blocks) {
     // notes share voices: every note still ends once)
     uint32_t ids[3] = {0, CLAP_INVALID_ID, CLAP_INVALID_ID};
     char msg[128];
-    a.outputs = 9;
+    a.contextBuses = 8;
     a.ring = seed % 2;  // a ring-out buffer, with choke_retiring now and then
     std::vector<uint32_t> made;  // sounds that come on a random bus and channel, and go once idle
     ids[1] = a.contexts->prepare(a.p, "b", nullptr, 0, "level=0.4 pan=-0.5 PartKeyAssignMode=0", nullptr, msg, sizeof msg);
