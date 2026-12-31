@@ -4,7 +4,7 @@
 //! pre-generated bindings (`oscairn-clap-sys`, built on the same clap-sys types: no casts between them).
 use crate::model::{self, Model};
 use crate::params::{text as text_of, value as value_of, *};
-use crate::shared::{PORTS, SLOTS};
+use crate::shared::{BUSES, SLOTS};
 use crate::shell::{Plugin, MAX_STATE_BYTES};
 use crate::sound;
 use core::ffi::{c_char, c_void, CStr};
@@ -14,7 +14,7 @@ use oscairn_clap_sys::clap_sys::{
     audio_buffer::clap_audio_buffer,
     entry::clap_plugin_entry,
     events::*,
-    ext::{audio_ports::*, audio_ports_activation::*, note_ports::*, params::*, state::*},
+    ext::{audio_ports::*, note_ports::*, params::*, state::*},
     factory::plugin_factory::*,
     host::clap_host,
     id::{clap_id, CLAP_INVALID_ID},
@@ -270,34 +270,44 @@ impl Out {
     }
 }
 
-/// The block's output ports' two channels each: a bus where the host gave and activated it, else main.
-pub struct Outputs([[*mut f32; 2]; PORTS]);
+/// The block's stereo outputs: 0 is Main, 1..=SLOTS are `oscairn.sound-snapshots/draft-5` context output buses (falling back to Main when
+/// not provided).
+pub struct Outputs([[*mut f32; 2]; BUSES]);
 impl Default for Outputs {
     fn default() -> Outputs {
-        Outputs([[core::ptr::null_mut(); 2]; PORTS])
+        Outputs([[core::ptr::null_mut(); 2]; BUSES])
     }
 }
 impl Outputs {
-    /// Every port zeroed; none without a stereo main output.
-    pub fn new(pr: &clap_process, active: &[bool; PORTS]) -> Option<Outputs> {
+    /// Main zeroed and valid context output buses mapped (already zeroed by the host per draft 5); none without a stereo Main output.
+    pub fn new(pr: &clap_process, context_outputs: (*const clap_audio_buffer, usize)) -> Option<Outputs> {
+        let stereo = |b: &clap_audio_buffer| -> Option<[*mut f32; 2]> {
+            if b.channel_count < 2 || b.data32.is_null() {
+                return None;
+            }
+            // SAFETY: at least two channels
+            let [l, r] = unsafe { [*b.data32, *b.data32.add(1)] };
+            (!l.is_null() && !r.is_null() && l != r).then_some([l, r])
+        };
         // SAFETY: the host's buffers, as many as it says
         let buffers: &[clap_audio_buffer] = unsafe { array(pr.audio_outputs, pr.audio_outputs_count as usize) };
-        let stereo = |k: usize| {
-            let b = buffers
-                .get(k)
-                .filter(|b| active[k] && b.channel_count >= 2 && !b.data32.is_null())?;
-            // SAFETY: at least two channels
-            let channels = unsafe { [*b.data32, *b.data32.add(1)] };
-            channels.iter().all(|c| !c.is_null()).then_some(channels)
+        let main = buffers.first().and_then(stereo)?;
+        for channel in main {
+            // SAFETY: a channel holds the block's frames
+            unsafe { array(channel, pr.frames_count as usize) }.fill(0.0);
+        }
+        let ctx = if !context_outputs.0.is_null() && context_outputs.1 != 0 {
+            // SAFETY: `snapshots_context_outputs` stored a host buffer array of at least `count` entries valid for this process call
+            unsafe { core::slice::from_raw_parts(context_outputs.0, context_outputs.1.min(SLOTS)) }
+        } else {
+            &[]
         };
-        let main = stereo(0)?;
         Some(Outputs(core::array::from_fn(|k| {
-            let Some(own) = stereo(k) else { return main };
-            for channel in own {
-                // SAFETY: a channel holds the block's frames
-                unsafe { array(channel, pr.frames_count as usize) }.fill(0.0);
+            if k == 0 {
+                main
+            } else {
+                ctx.get(k - 1).and_then(stereo).unwrap_or(main)
             }
-            own
         })))
     }
     pub fn port(&self, k: usize) -> [*mut f32; 2] {
@@ -603,17 +613,20 @@ unsafe extern "C" fn get_extension(_: *const clap_plugin, id: *const c_char) -> 
         return core::ptr::null();
     }
     let id = unsafe { CStr::from_ptr(id) };
-    let tables: [(&[&CStr], *const c_void); 11] = [
+    let tables: [(&[&CStr], *const c_void); 10] = [
         (&[CLAP_EXT_AUDIO_PORTS], table(&AUDIO_PORTS)),
-        (
-            &[CLAP_EXT_AUDIO_PORTS_ACTIVATION, CLAP_EXT_AUDIO_PORTS_ACTIVATION_COMPAT],
-            table(&PORTS_ACTIVATION),
-        ),
         (&[CLAP_EXT_NOTE_PORTS], table(&NOTE_PORTS)),
         (&[CLAP_EXT_PARAMS], table(&PARAMS_EXT)),
         (&[CLAP_EXT_STATE], table(&STATE)),
         (&[ids::OSCAIRN_EXT_SOUND_CONTEXTS], table(&CONTEXTS.0)),
-        (&[ids::OSCAIRN_EXT_SOUND_SNAPSHOTS], table(&SNAPSHOTS)),
+        // (one table for both: draft 5 appends context_bus_count and context_outputs after draft 4's last member)
+        (
+            &[
+                ids::OSCAIRN_EXT_SOUND_SNAPSHOTS,
+                ids::OSCAIRN_EXT_SOUND_SNAPSHOTS_DRAFT_4,
+            ],
+            table(&SNAPSHOTS),
+        ),
         // (one table for both: draft 2's is draft 1's with importance after its last member)
         (
             &[ids::OSCAIRN_EXT_VOICE_BUDGET_DRAFT_2, ids::OSCAIRN_EXT_VOICE_BUDGET],
@@ -637,13 +650,13 @@ unsafe extern "C" fn get_extension(_: *const clap_plugin, id: *const c_char) -> 
 }
 
 // ---- ports --------------------------------------------------------------------------------------
-// Nine stereo outputs with stable ids: 0 main, n sound bus n (a sound with its output bus at n plays there).
+// One stereo main output port; shared context output buses 1-8 use oscairn.sound-snapshots/draft-5.
 
 unsafe extern "C" fn audio_ports_count(_: *const clap_plugin, is_input: bool) -> u32 {
     if is_input {
         0
     } else {
-        PORTS as u32
+        1
     }
 }
 unsafe extern "C" fn audio_ports_get(
@@ -652,37 +665,23 @@ unsafe extern "C" fn audio_ports_get(
     is_input: bool,
     info: *mut clap_audio_port_info,
 ) -> bool {
-    let Some(info) = unsafe { info.as_mut() }.filter(|_| !is_input && i < PORTS as u32) else {
+    let Some(info) = unsafe { info.as_mut() }.filter(|_| !is_input && i == 0) else {
         return false;
     };
     *info = clap_audio_port_info {
-        id: i,
+        id: 0,
         name: [0; _],
-        flags: if i == 0 { CLAP_AUDIO_PORT_IS_MAIN } else { 0 },
+        flags: CLAP_AUDIO_PORT_IS_MAIN,
         channel_count: 2,
         port_type: CLAP_PORT_STEREO.as_ptr(),
         in_place_pair: CLAP_INVALID_ID,
     };
-    copy(choices(BUS)[i as usize].as_bytes(), &mut info.name);
+    copy(b"Main", &mut info.name);
     true
 }
 static AUDIO_PORTS: clap_plugin_audio_ports = clap_plugin_audio_ports {
     count: Some(audio_ports_count),
     get: Some(audio_ports_get),
-};
-
-// A port takes its sound only once the host has activated it; until then, or deactivated, it plays on the main port, and the port costs
-// nothing.
-unsafe extern "C" fn ports_activation_while_processing(_: *const clap_plugin) -> bool {
-    true
-}
-unsafe extern "C" fn ports_activate(p: *const clap_plugin, is_input: bool, i: u32, on: bool, _: u32) -> bool {
-    let port = unsafe { this(p) }.shared.ports.get(i as usize).filter(|_| !is_input);
-    port.inspect(|port| port.store(on, Relaxed)).is_some()
-}
-static PORTS_ACTIVATION: clap_plugin_audio_ports_activation = clap_plugin_audio_ports_activation {
-    can_activate_while_processing: Some(ports_activation_while_processing),
-    set_active: Some(ports_activate),
 };
 
 unsafe extern "C" fn note_ports_count(_: *const clap_plugin, is_input: bool) -> u32 {
@@ -1001,12 +1000,25 @@ unsafe extern "C" fn snapshots_values(
     }
     COUNT as u32
 }
+unsafe extern "C" fn snapshots_context_bus_count(_: *const clap_plugin) -> u32 {
+    SLOTS as u32
+}
+unsafe extern "C" fn snapshots_context_outputs(p: *const clap_plugin, buffers: *const clap_audio_buffer, count: u32) {
+    let n = if buffers.is_null() {
+        0
+    } else {
+        (count as usize).min(SLOTS)
+    };
+    unsafe { this(p).audio() }.context_outputs = if n == 0 { (core::ptr::null(), 0) } else { (buffers, n) };
+}
 static SNAPSHOTS: oscairn_plugin_sound_snapshots = oscairn_plugin_sound_snapshots {
     prepare: Some(snapshots_prepare),
     ring_out: Some(snapshots_ring_out),
     choke_retiring: Some(snapshots_choke_retiring),
     save_sound: Some(snapshots_save_sound),
     sound_values: Some(snapshots_values),
+    context_bus_count: Some(snapshots_context_bus_count),
+    context_outputs: Some(snapshots_context_outputs),
 };
 
 // ---- voice budget and memory --------------------------------------------------------------------

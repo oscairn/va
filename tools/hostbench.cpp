@@ -4,13 +4,12 @@
 // per measured block (tools/cost/cg.sh).
 //   hostbench PLUGIN.clap CASE WARM MEAS      CASE: rest | held N | pattern (as tools/vcbench.cpp's); with HOSTBENCH_WHOLE set,
 //                                             one dump for the whole measured window; with HOSTBENCH_SOUNDS=N, N sounds of probe A
-//                                             share the instance, sound k on channel k and output bus k (nine ports, activated),
+//                                             share the instance, sound k on channel k and draft-5 context output bus k,
 //                                             the notes taken in turn; with HOSTBENCH_PORTS=1 as well, the main port only
 #include <clap/clap.h>
 #include <dlfcn.h>
 #include <oscairn-clap/sound-contexts.h>
 #include <oscairn-clap/voice-budget.h>
-#include <clap/ext/audio-ports-activation.h>
 #if __has_include(<valgrind/callgrind.h>)
 #include <valgrind/callgrind.h>
 #else
@@ -82,10 +81,8 @@ int main(int argc, char** argv) {
     }
     const char* ports_ = std::getenv("HOSTBENCH_PORTS");
     const bool mainOnly = ports_ && std::atoi(ports_) == 1;
-    if (sounds > 1 && !mainOnly) {
-        auto* act = static_cast<const clap_plugin_audio_ports_activation_t*>(p->get_extension(p, CLAP_EXT_AUDIO_PORTS_ACTIVATION));
-        for (uint32_t k = 1; k < 9; ++k) act->set_active(p, false, k, true, 32);
-    }
+    auto* snapExt = static_cast<const oscairn_plugin_sound_snapshots_t*>(p->get_extension(p, OSCAIRN_EXT_SOUND_SNAPSHOTS));
+    const bool useContextBuses = sounds > 1 && !mainOnly && snapExt && snapExt->context_outputs;
 
     const int B = 128;
     const long first = long(std::atof(argv[a0]) * 48000 / B), total = first + long(std::atof(argv[a0 + 1]) * 48000 / B);
@@ -120,7 +117,11 @@ int main(int argc, char** argv) {
         }
         clap_process_t pr{};
         pr.steady_time = b * B; pr.frames_count = B; pr.in_events = &in.api; pr.out_events = &kOut;
-        pr.audio_outputs = out; pr.audio_outputs_count = sounds > 1 && !mainOnly ? 9 : 1;
+        pr.audio_outputs = out; pr.audio_outputs_count = 1;
+        if (useContextBuses) {
+            std::memset(ports, 0, sizeof ports);
+            snapExt->context_outputs(p, &out[1], 8);
+        }
         const bool m = b >= first;
         if (m && (!whole || b == first)) CALLGRIND_ZERO_STATS;
         p->process(p, &pr);

@@ -83,7 +83,7 @@ model. See [models.md](models.md).
 | 41 | Osc 2 Wave | none | 0 | 4 | 0 | yes | `Osc2OscillatorWave`: 0 saw, 1 saw 2, 2 square or pulse, 3 triangle, 4 sine (`wave_table`, `crates/va-core/src/tables.rs`) | none | No | Controller box destination: oscillator 2's wave. |
 | 42 | Osc 3 Wave | none | 0 | 4 | 0 | yes | `Osc3OscillatorWave`: 0 saw, 1 saw 2, 2 square or pulse, 3 triangle, 4 sine (`wave_table`, `crates/va-core/src/tables.rs`) | none | No | Controller box destination: oscillator 3's wave. |
 | 43 | Portamento Time | none | 0 | 127 | 64 | no | raw steps of `PartPortamentoTime` | none | No | Controller box destination: the portamento time (a glide under way follows it; in time modes 1 and 3 a box on it is reported). |
-| 44 | Output Bus | `bus` | 0 | 8 | 0 | yes | 0 main, n sound bus n | none | No | The output port the sound plays on (see [Output ports](#output-ports)); the output bus role. |
+| 44 | Output Bus | `bus` | 0 | 8 | 0 | yes | 0 main, n sound bus n | none | No | The output bus the sound plays on (see [Output ports](#output-ports)); the output bus role. |
 | 45 | Pitch (cents) | none | -8192 | 8192 | 0 | no | cents, an offset from 0 | none | No | Controller box destination: the part's pitch, an offset from 0 in cents on every oscillator (no raw patch parameter; not saved with the patch). |
 | 46 | LFO Speed (all) | none | -415 | 415 | 0 | no | raw speed steps, an offset from 0 | none | No | Controller box destination: raw speed steps added to every LFO's speed, the pitch LFO's after its own destination (id 34), each within 0-415 (not saved with the patch). |
 | 47 | Amp LFO Depth | none | 1 | 255 | 128 | no | raw steps of `AmplitudeLevelLFODepth` | none | No | Controller box destination: the amplitude LFO's depth. |
@@ -256,11 +256,14 @@ what was measured, as a knob can.
 
 ## Output ports
 
-Nine stereo output ports with stable ids: 0 Main and 1-8 sound bus 1-8 (port n has id n). A sound whose Output Bus is n plays
-all of its voices on port n, from the next block after a change. With `clap.audio-ports-activation` a port plays only once
-the host has activated it: a port never activated costs nothing and its sound plays on Main.
+One stereo CLAP audio output port (`Main`, id 0). Shared context output buses 1-8 are passed outside CLAP audio ports via
+`oscairn.sound-snapshots/draft-5` (`context_bus_count` returns 8; `context_outputs` provides up to 8 zeroed stereo buffers
+for the immediately following `process()` call). A sound whose Output Bus is `n` (`1..=count`) plays all of its voices into
+`context_outputs[n - 1]`, from the next block after a change; when `context_outputs` is not provided (`null`, 0) or
+`n > count`, it falls back to `Main`. The extension table is also advertised under `oscairn.sound-snapshots/draft-4` for
+backward compatibility.
 
-Parts sharing one instance (`oscairn.sound-snapshots/draft-4`): each part's sound has its own channel and Output Bus, and
+Parts sharing one instance (`oscairn.sound-snapshots/draft-5`): each part's sound has its own channel and Output Bus, and
 each sound renders on its own, split only at the events of its own channel (or of every channel), so another part's
 events never move its control steps: it plays sample for sample as it would alone in an instance of its own. `save_sound`
 writes one sound alone, as the Default of a whole snapshot, on every channel and on Main (Output Bus 0); `sound_values`
