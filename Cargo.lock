@@ -23,7 +23,7 @@ dependencies = [
 
 [[package]]
 name = "va-clap"
-version = "0.21.0"
+version = "0.21.1"
 dependencies = [
  "oscairn-clap-sys",
  "va-core",
