@@ -102,17 +102,17 @@
   },
   {
    "id": "osc3",
-   "title": "Osc 3",
+   "title": "Osc 3 & Noise",
    "elements": [
     { "element": "list", "label": "Wave", "parameter": { "id": 42 }, "place": { "x": 0, "y": 0, "w": 12, "h": 1 } },
-    { "element": "knob", "label": "Tune", "parameter": { "id": 37 }, "place": { "x": 0, "y": 1, "w": 3, "h": 1 } },
-    { "element": "knob", "label": "Level", "parameter": { "id": 75 }, "place": { "x": 3, "y": 1, "w": 3, "h": 1 } },
-    { "element": "knob", "label": "PW", "parameter": { "id": 76 }, "place": { "x": 6, "y": 1, "w": 3, "h": 1 } },
-    { "element": "knob", "label": "Sync", "parameter": { "id": 54 }, "place": { "x": 9, "y": 1, "w": 3, "h": 1 } },
-    { "element": "knob", "label": "Noise", "parameter": { "id": 63 }, "place": { "x": 0, "y": 2, "w": 3, "h": 1 } },
-    { "element": "knob", "label": "Tone", "parameter": { "id": 64 }, "place": { "x": 3, "y": 2, "w": 3, "h": 1 } },
-    { "element": "slider", "label": "Sync EG", "parameter": { "id": 57 }, "place": { "x": 6, "y": 2, "w": 3, "h": 1 } },
-    { "element": "slider", "label": "Shaper", "parameter": { "id": 70 }, "place": { "x": 9, "y": 2, "w": 3, "h": 1 } }
+    { "element": "knob", "label": "Tune", "parameter": { "id": 37 }, "place": { "x": 0, "y": 1, "w": 4, "h": 1 } },
+    { "element": "knob", "label": "Level", "parameter": { "id": 75 }, "place": { "x": 4, "y": 1, "w": 4, "h": 1 } },
+    { "element": "knob", "label": "PW", "parameter": { "id": 76 }, "place": { "x": 8, "y": 1, "w": 4, "h": 1 } },
+    { "element": "knob", "label": "Sync", "parameter": { "id": 54 }, "place": { "x": 0, "y": 2, "w": 4, "h": 1 } },
+    { "element": "knob", "label": "Noise", "parameter": { "id": 63 }, "place": { "x": 4, "y": 2, "w": 4, "h": 1 } },
+    { "element": "knob", "label": "Tone", "parameter": { "id": 64 }, "place": { "x": 8, "y": 2, "w": 4, "h": 1 } },
+    { "element": "slider", "label": "Sync EG", "parameter": { "id": 57 }, "place": { "x": 0, "y": 3, "w": 6, "h": 1 } },
+    { "element": "slider", "label": "Shaper", "parameter": { "id": 70 }, "place": { "x": 6, "y": 3, "w": 6, "h": 1 } }
    ]
   },
   {
@@ -130,9 +130,11 @@
      ],
      "fallback": [
       { "element": "knob", "label": "Cutoff 1", "parameter": { "id": 18 }, "place": { "x": 0, "y": 0, "w": 3, "h": 2 } },
-      { "element": "knob", "label": "Reso 1", "parameter": { "id": 20 }, "place": { "x": 3, "y": 0, "w": 3, "h": 2 } }
+      { "element": "knob", "label": "Reso 1", "parameter": { "id": 20 }, "place": { "x": 3, "y": 0, "w": 3, "h": 2 } },
+      { "element": "knob", "label": "Cutoff 2", "parameter": { "id": 28 }, "place": { "x": 0, "y": 2, "w": 3, "h": 2 } },
+      { "element": "knob", "label": "Reso 2", "parameter": { "id": 30 }, "place": { "x": 3, "y": 2, "w": 3, "h": 2 } }
      ],
-     "place": { "x": 0, "y": 0, "w": 6, "h": 3 }
+     "place": { "x": 0, "y": 0, "w": 6, "h": 4 }
     },
     { "element": "slider", "label": "F1 Cut", "parameter": { "id": 18 }, "place": { "x": 6, "y": 0, "w": 3, "h": 1 } },
     { "element": "slider", "label": "F1 Res", "parameter": { "id": 20 }, "place": { "x": 9, "y": 0, "w": 3, "h": 1 } },
@@ -140,6 +142,8 @@
     { "element": "slider", "label": "F1 LFO", "parameter": { "id": 33 }, "place": { "x": 9, "y": 1, "w": 3, "h": 1 } },
     { "element": "slider", "label": "F2 Cut", "parameter": { "id": 28 }, "place": { "x": 6, "y": 2, "w": 3, "h": 1 } },
     { "element": "slider", "label": "F2 Res", "parameter": { "id": 30 }, "place": { "x": 9, "y": 2, "w": 3, "h": 1 } },
+    { "element": "slider", "label": "F2 EG Depth", "parameter": { "id": 29 }, "place": { "x": 6, "y": 3, "w": 3, "h": 1 } },
+    { "element": "slider", "label": "F2 LFO", "parameter": { "id": 77 }, "place": { "x": 9, "y": 3, "w": 3, "h": 1 } },
     {
      "element": "widget",
      "label": "Envelopes",
@@ -152,14 +156,14 @@
       { "id": 24 }, { "id": 25 }, { "id": 84 }, { "id": 26 }
      ],
      "fallback": [
-      { "element": "knob", "label": "Filter Atk", "parameter": { "id": 21 }, "place": { "x": 0, "y": 3, "w": 4, "h": 2 } },
-      { "element": "knob", "label": "Filter Dec", "parameter": { "id": 22 }, "place": { "x": 4, "y": 3, "w": 4, "h": 2 } },
-      { "element": "knob", "label": "Filter Rel", "parameter": { "id": 23 }, "place": { "x": 8, "y": 3, "w": 4, "h": 2 } },
+      { "element": "knob", "label": "Filter Atk", "parameter": { "id": 21 }, "place": { "x": 0, "y": 4, "w": 4, "h": 1 } },
+      { "element": "knob", "label": "Filter Dec", "parameter": { "id": 22 }, "place": { "x": 4, "y": 4, "w": 4, "h": 1 } },
+      { "element": "knob", "label": "Filter Rel", "parameter": { "id": 23 }, "place": { "x": 8, "y": 4, "w": 4, "h": 1 } },
       { "element": "knob", "label": "Amp Atk", "parameter": { "id": 24 }, "place": { "x": 0, "y": 5, "w": 4, "h": 2 } },
       { "element": "knob", "label": "Amp Dec", "parameter": { "id": 25 }, "place": { "x": 4, "y": 5, "w": 4, "h": 2 } },
       { "element": "knob", "label": "Amp Rel", "parameter": { "id": 26 }, "place": { "x": 8, "y": 5, "w": 4, "h": 2 } }
      ],
-     "place": { "x": 0, "y": 3, "w": 12, "h": 4 }
+     "place": { "x": 0, "y": 4, "w": 12, "h": 3 }
     }
    ]
   },
@@ -197,21 +201,23 @@
   },
   {
    "id": "controllers",
-   "title": "Ctrl",
+   "title": "Perf Ctrl",
    "elements": [
-    { "element": "slider", "label": "Knob 1", "parameter": { "id": 3 }, "place": { "x": 0, "y": 0, "w": 6, "h": 1 } },
-    { "element": "slider", "label": "Knob 2", "parameter": { "id": 4 }, "place": { "x": 6, "y": 0, "w": 6, "h": 1 } },
-    { "element": "slider", "label": "Knob 3", "parameter": { "id": 5 }, "place": { "x": 0, "y": 1, "w": 6, "h": 1 } },
-    { "element": "slider", "label": "Knob 4", "parameter": { "id": 6 }, "place": { "x": 6, "y": 1, "w": 6, "h": 1 } },
-    { "element": "slider", "label": "Knob 5", "parameter": { "id": 7 }, "place": { "x": 0, "y": 2, "w": 6, "h": 1 } },
-    { "element": "slider", "label": "Knob 6", "parameter": { "id": 8 }, "place": { "x": 6, "y": 2, "w": 6, "h": 1 } },
-    { "element": "slider", "label": "Knob 7", "parameter": { "id": 9 }, "place": { "x": 0, "y": 3, "w": 6, "h": 1 } },
-    { "element": "slider", "label": "Knob 8", "parameter": { "id": 10 }, "place": { "x": 6, "y": 3, "w": 6, "h": 1 } },
+    { "element": "label", "text": "Assignable Knobs (Mod Matrix Sources)", "place": { "x": 0, "y": 0, "w": 12, "h": 1 } },
+    { "element": "slider", "label": "Knob 1", "parameter": { "id": 3 }, "place": { "x": 0, "y": 1, "w": 3, "h": 1 } },
+    { "element": "slider", "label": "Knob 2", "parameter": { "id": 4 }, "place": { "x": 3, "y": 1, "w": 3, "h": 1 } },
+    { "element": "slider", "label": "Knob 3", "parameter": { "id": 5 }, "place": { "x": 6, "y": 1, "w": 3, "h": 1 } },
+    { "element": "slider", "label": "Knob 4", "parameter": { "id": 6 }, "place": { "x": 9, "y": 1, "w": 3, "h": 1 } },
+    { "element": "slider", "label": "Knob 5", "parameter": { "id": 7 }, "place": { "x": 0, "y": 2, "w": 3, "h": 1 } },
+    { "element": "slider", "label": "Knob 6", "parameter": { "id": 8 }, "place": { "x": 3, "y": 2, "w": 3, "h": 1 } },
+    { "element": "slider", "label": "Knob 7", "parameter": { "id": 9 }, "place": { "x": 6, "y": 2, "w": 3, "h": 1 } },
+    { "element": "slider", "label": "Knob 8", "parameter": { "id": 10 }, "place": { "x": 9, "y": 2, "w": 3, "h": 1 } },
+    { "element": "label", "text": "Expression & Switches", "place": { "x": 0, "y": 3, "w": 12, "h": 1 } },
     { "element": "slider", "label": "Ribbon", "parameter": { "id": 11 }, "place": { "x": 0, "y": 4, "w": 6, "h": 1 } },
     { "element": "slider", "label": "Foot 2", "parameter": { "id": 38 }, "place": { "x": 6, "y": 4, "w": 6, "h": 1 } },
-    { "element": "switch", "label": "Switch 1", "parameter": { "id": 12 }, "place": { "x": 0, "y": 5, "w": 6, "h": 1 } },
-    { "element": "switch", "label": "Switch 2", "parameter": { "id": 13 }, "place": { "x": 6, "y": 5, "w": 6, "h": 1 } },
-    { "element": "switch", "label": "Foot Sw", "parameter": { "id": 39 }, "place": { "x": 0, "y": 6, "w": 6, "h": 1 } }
+    { "element": "switch", "label": "Switch 1", "parameter": { "id": 12 }, "place": { "x": 0, "y": 5, "w": 4, "h": 1 } },
+    { "element": "switch", "label": "Switch 2", "parameter": { "id": 13 }, "place": { "x": 4, "y": 5, "w": 4, "h": 1 } },
+    { "element": "switch", "label": "Foot Sw", "parameter": { "id": 39 }, "place": { "x": 8, "y": 5, "w": 4, "h": 1 } }
    ]
   }
  ]

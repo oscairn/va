@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Interactive Pitch EG, Filter EG, and Amp EG Graphs (widget API 1).
-// Desktop (>=720x210): 3 side-by-side cards. FANTOM-07 compact: >=36px tab strip + single full-width interactive card.
+// Desktop (>=720x210): 3 side-by-side cards. Compact: tab strip + single full-width interactive card.
 import { OscairnWidget, Theme, Stop } from "@oscairn/widget-1.slint";
-import { Seg } from "seg.slint";
 
 component EgCard {
     in property <string> title;
@@ -16,21 +15,32 @@ component EgCard {
     callback activate-card(); callback begin-p(int); callback set-p(int, float); callback end-p(int);
 
     property <length> hdr-h: compact ? 0px : 24px;
-    property <length> foot-h: compact ? 32px : 38px;
-    property <length> pad: compact ? 6px : 8px;
+    property <length> foot-h: compact ? 30px : 38px;
+    property <length> pad: compact ? 5px : 8px;
     property <length> gw: max(80px, root.width - 2 * pad);
-    property <length> gh: max(42px, root.height - hdr-h - foot-h - 2 * pad);
-    property <length> seg: gw * 0.26;
-    property <length> hold: gw * 0.22;
-    property <length> x1: 6px + atk * (seg - 6px);
-    property <length> x2: has-decay ? (x1 + 6px + dec * (seg - 6px)) : (x1 + seg * 0.6);
+    property <length> gh: max(36px, root.height - hdr-h - foot-h - 2 * pad);
+    property <length> seg: gw * 0.25;
+    property <length> span: max(8px, seg - 6px);
+    property <length> hold: gw * 0.20;
+    property <length> x0: 8px;
+    property <length> x1: x0 + 6px + atk * span;
+    property <length> x2: has-decay ? (x1 + 6px + dec * span) : (x1 + seg * 0.6);
     property <length> xh: x2 + hold;
-    property <length> x3: min(gw - 6px, xh + 6px + rel * (seg - 6px));
-    property <length> y-top: 8px;
-    property <length> y-bot: gh - 8px;
-    property <length> y-sus: y-top + (1.0 - max(0.05, min(1.0, sus))) * (y-bot - y-top);
+    property <length> x3: min(gw - 8px, xh + 6px + rel * span);
+    property <length> y-top: 10px;
+    property <length> y-bot: gh - 10px;
+    property <length> y-sus: y-top + (1.0 - max(0.0, min(1.0, sus))) * max(4px, y-bot - y-top);
     property <length> fs-sm: compact ? max(10px, Theme.small * 0.82) : Theme.small * 0.9;
     property <length> fs-xs: compact ? max(9px, Theme.small * 0.74) : Theme.small * 0.8;
+
+    property <int> active-handle: 0;
+    property <length> off-x: 0px;
+    property <length> off-y: 0px;
+
+    pure function dist(mx: length, my: length, hx: length, hy: length) -> length {
+        return abs(mx - hx) + abs(my - hy);
+    }
+    pure function c01(v: float) -> float { return max(0.0, min(1.0, v)); }
 
     Rectangle {
         width: parent.width; height: parent.height;
@@ -42,7 +52,7 @@ component EgCard {
             visible: !compact; x: 0; y: 0; width: parent.width; height: hdr-h;
             background: active ? accent : Theme.raised;
             Text { x: 8px; y: 0; width: parent.width - 16px; height: parent.height; text: active ? (title + " · Active") : title; color: active ? Theme.on-accent : accent; font-size: fs-sm; font-weight: 700; vertical-alignment: center; }
-            TouchArea { pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.activate-card(); } } }
+            TouchArea { pointer-event(e) => { if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { root.activate-card(); } } }
         }
 
         Rectangle {
@@ -52,65 +62,81 @@ component EgCard {
 
             Path {
                 width: 100%; height: 100%; fill: accent.with-alpha(0.18);
+                fit: preserve; viewbox-x: 0; viewbox-y: 0;
                 viewbox-width: max(1, gw / 1px); viewbox-height: max(1, gh / 1px);
-                MoveTo { x: 2; y: y-bot / 1px; }
+                MoveTo { x: x0 / 1px; y: y-bot / 1px; }
                 LineTo { x: x1 / 1px; y: y-top / 1px; }
                 LineTo { x: x2 / 1px; y: y-sus / 1px; }
                 LineTo { x: xh / 1px; y: y-sus / 1px; }
                 LineTo { x: x3 / 1px; y: y-bot / 1px; }
                 Close {}
             }
-
-            Seg { ax: 2px; ay: y-bot; bx: x1; by: y-top; thick: Theme.stroke; ink: accent; }
-            Seg { ax: x1; ay: y-top; bx: x2; by: y-sus; thick: Theme.stroke; ink: accent; }
-            Seg { ax: x2; ay: y-sus; bx: xh; by: y-sus; thick: Theme.stroke; ink: accent; }
-            Seg { ax: xh; ay: y-sus; bx: x3; by: y-bot; thick: Theme.stroke; ink: accent; }
-
-            // Attack handle
-            Rectangle {
-                property <float> v0;
-                x: x1 - 18px; y: y-top - 18px; width: 36px; height: 36px;
-                Rectangle { x: 12px; y: 12px; width: 12px; height: 12px; border-radius: 6px; background: accent; border-width: 2px; border-color: Theme.ink; }
-                TouchArea {
-                    pointer-event(e) => {
-                        if (e.kind == PointerEventKind.down) { v0 = atk; root.activate-card(); root.begin-p(0); }
-                        else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) { root.end-p(0); }
-                    }
-                    moved => { root.set-p(0, max(0, min(1, v0 + (self.mouse-x - self.pressed-x) / max(24px, seg)))); }
-                }
+            Path {
+                width: 100%; height: 100%; stroke: accent; stroke-width: Theme.stroke;
+                stroke-line-join: round; stroke-line-cap: round;
+                fit: preserve; viewbox-x: 0; viewbox-y: 0;
+                viewbox-width: max(1, gw / 1px); viewbox-height: max(1, gh / 1px);
+                MoveTo { x: x0 / 1px; y: y-bot / 1px; }
+                LineTo { x: x1 / 1px; y: y-top / 1px; }
+                LineTo { x: x2 / 1px; y: y-sus / 1px; }
+                LineTo { x: xh / 1px; y: y-sus / 1px; }
+                LineTo { x: x3 / 1px; y: y-bot / 1px; }
             }
-            // Decay / Sustain handle
-            Rectangle {
-                visible: has-decay; property <float> d0; property <float> s0;
-                x: x2 - 18px; y: y-sus - 18px; width: 36px; height: 36px;
-                Rectangle { x: 12px; y: 12px; width: 12px; height: 12px; border-radius: 6px; background: accent; border-width: 2px; border-color: Theme.ink; }
-                TouchArea {
-                    pointer-event(e) => {
-                        if (e.kind == PointerEventKind.down) { d0 = dec; s0 = sus; root.activate-card(); root.begin-p(1); if (has-sustain) { root.begin-p(2); } }
-                        else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) { root.end-p(1); if (has-sustain) { root.end-p(2); } }
-                    }
-                    moved => {
-                        root.set-p(1, max(0, min(1, d0 + (self.mouse-x - self.pressed-x) / max(24px, seg))));
-                        if (has-sustain) { root.set-p(2, max(0, min(1, s0 - (self.mouse-y - self.pressed-y) / max(24px, y-bot - y-top)))); }
+
+            Rectangle { x: x1 - 6px; y: y-top - 6px; width: 12px; height: 12px; border-radius: 6px; background: accent; border-width: root.active-handle == 1 ? 3px : 2px; border-color: Theme.ink; }
+            Rectangle { visible: has-decay; x: x2 - 6px; y: y-sus - 6px; width: 12px; height: 12px; border-radius: 6px; background: accent; border-width: root.active-handle == 2 ? 3px : 2px; border-color: Theme.ink; }
+            Rectangle { x: x3 - 6px; y: y-bot - 6px; width: 12px; height: 12px; border-radius: 6px; background: accent; border-width: root.active-handle == 3 ? 3px : 2px; border-color: Theme.ink; }
+
+            TouchArea {
+                width: 100%; height: 100%;
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                        root.activate-card();
+                        if (root.dist(self.mouse-x, self.mouse-y, root.x1, root.y-top)
+                                <= (root.has-decay ? root.dist(self.mouse-x, self.mouse-y, root.x2, root.y-sus) : 99999px)
+                            && root.dist(self.mouse-x, self.mouse-y, root.x1, root.y-top)
+                                <= root.dist(self.mouse-x, self.mouse-y, root.x3, root.y-bot)) {
+                            root.active-handle = 1;
+                            root.off-x = abs(self.mouse-x - root.x1) <= 22px ? (self.mouse-x - root.x1) : 0px;
+                            root.off-y = 0px;
+                            root.begin-p(0);
+                            root.set-p(0, root.c01((self.mouse-x - root.off-x - root.x0 - 6px) / root.span));
+                        } else if (root.has-decay
+                            && root.dist(self.mouse-x, self.mouse-y, root.x2, root.y-sus)
+                                <= root.dist(self.mouse-x, self.mouse-y, root.x3, root.y-bot)) {
+                            root.active-handle = 2;
+                            root.off-x = (abs(self.mouse-x - root.x2) <= 22px && abs(self.mouse-y - root.y-sus) <= 22px) ? (self.mouse-x - root.x2) : 0px;
+                            root.off-y = (abs(self.mouse-x - root.x2) <= 22px && abs(self.mouse-y - root.y-sus) <= 22px) ? (self.mouse-y - root.y-sus) : 0px;
+                            root.begin-p(1);
+                            if (root.has-sustain) { root.begin-p(2); }
+                            root.set-p(1, root.c01((self.mouse-x - root.off-x - root.x1 - 6px) / root.span));
+                            if (root.has-sustain) { root.set-p(2, root.c01(1.0 - (self.mouse-y - root.off-y - root.y-top) / max(4px, root.y-bot - root.y-top))); }
+                        } else {
+                            root.active-handle = 3;
+                            root.off-x = abs(self.mouse-x - root.x3) <= 22px ? (self.mouse-x - root.x3) : 0px;
+                            root.off-y = 0px;
+                            root.begin-p(3);
+                            root.set-p(3, root.c01((self.mouse-x - root.off-x - root.xh - 6px) / root.span));
+                        }
+                    } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                        if (root.active-handle == 1) { root.active-handle = 0; root.end-p(0); }
+                        else if (root.active-handle == 2) { root.active-handle = 0; root.end-p(1); if (root.has-sustain) { root.end-p(2); } }
+                        else if (root.active-handle == 3) { root.active-handle = 0; root.end-p(3); }
                     }
                 }
-            }
-            // Release handle
-            Rectangle {
-                property <float> r0;
-                x: x3 - 18px; y: y-bot - 18px; width: 36px; height: 36px;
-                Rectangle { x: 12px; y: 12px; width: 12px; height: 12px; border-radius: 6px; background: accent; border-width: 2px; border-color: Theme.ink; }
-                TouchArea {
-                    pointer-event(e) => {
-                        if (e.kind == PointerEventKind.down) { r0 = rel; root.activate-card(); root.begin-p(3); }
-                        else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) { root.end-p(3); }
+                moved => {
+                    if (self.pressed && root.active-handle == 1) {
+                        root.set-p(0, root.c01((self.mouse-x - root.off-x - root.x0 - 6px) / root.span));
+                    } else if (self.pressed && root.active-handle == 2) {
+                        root.set-p(1, root.c01((self.mouse-x - root.off-x - root.x1 - 6px) / root.span));
+                        if (root.has-sustain) { root.set-p(2, root.c01(1.0 - (self.mouse-y - root.off-y - root.y-top) / max(4px, root.y-bot - root.y-top))); }
+                    } else if (self.pressed && root.active-handle == 3) {
+                        root.set-p(3, root.c01((self.mouse-x - root.off-x - root.xh - 6px) / root.span));
                     }
-                    moved => { root.set-p(3, max(0, min(1, r0 + (self.mouse-x - self.pressed-x) / max(24px, seg)))); }
                 }
             }
         }
 
-        // Bottom parameter strip
         Rectangle {
             property <int> cols: has-sustain ? 4 : (has-decay ? 3 : 2);
             property <length> cw: (parent.width - 2 * pad) / cols;
@@ -137,24 +163,39 @@ export component EnvelopesGraph inherits OscairnWidget {
     in property <[string]> texts;
     in property <[int]> steps;
     in property <int> focused: -1;
-    out property <[Stop]> stops: [
-        { x: 0.01, y: 0.04, w: 0.15, h: 0.92, label: "Pitch EG Attack", kind: "value", index: 0 },
-        { x: 0.17, y: 0.04, w: 0.15, h: 0.92, label: "Pitch EG Release", kind: "value", index: 1 },
-        { x: 0.34, y: 0.04, w: 0.10, h: 0.92, label: "Filter EG Attack", kind: "value", index: 2 },
-        { x: 0.45, y: 0.04, w: 0.10, h: 0.92, label: "Filter EG Decay", kind: "value", index: 3 },
-        { x: 0.56, y: 0.04, w: 0.10, h: 0.92, label: "Filter EG Release", kind: "value", index: 4 },
-        { x: 0.68, y: 0.04, w: 0.07, h: 0.92, label: "Amp EG Attack", kind: "value", index: 5 },
-        { x: 0.76, y: 0.04, w: 0.07, h: 0.92, label: "Amp EG Decay", kind: "value", index: 6 },
-        { x: 0.84, y: 0.04, w: 0.07, h: 0.92, label: "Amp EG Sustain", kind: "value", index: 7 },
-        { x: 0.92, y: 0.04, w: 0.07, h: 0.92, label: "Amp EG Release", kind: "value", index: 8 }
-    ];
-    callback select(int); callback begin(int); callback set(int, float); callback end(int);
 
     property <bool> compact: root.width < 720px || root.height < 210px;
     property <int> active-eg: 1;
     property <length> gap: 8px;
-    property <length> tab-h: 36px;
+    property <length> tab-h: min(30px, max(22px, root.height * 0.20));
     property <length> col-w: (root.width - 2 * gap) / 3;
+    property <length> foot-h: compact ? 30px : 38px;
+    property <length> card-pad: compact ? 5px : 8px;
+    property <length> tab-w: (root.width - 8px) / 3;
+
+    pure function cell-stop(c: int, s: int, n: int, lbl: string, idx: int) -> Stop {
+        {
+            x: root.width > 1px ? max(0.0, min(0.999, (!root.compact ? (c * (root.col-w + root.gap) + root.card-pad + s * ((root.col-w - 2 * root.card-pad) / n)) : (root.active-eg == c ? (root.card-pad + s * ((root.width - 2 * root.card-pad) / n)) : (c * (root.tab-w + 4px)))) / root.width)) : 0.0,
+            y: root.height > 1px ? max(0.0, min(0.999, ((!root.compact || root.active-eg == c) ? (root.height - root.foot-h) : 0px) / root.height)) : 0.0,
+            w: root.width > 1px ? max(0.01, min(1.0, (!root.compact ? ((root.col-w - 2 * root.card-pad) / n) : (root.active-eg == c ? ((root.width - 2 * root.card-pad) / n) : root.tab-w)) / root.width)) : 0.1,
+            h: root.height > 1px ? max(0.02, min(1.0, ((!root.compact || root.active-eg == c) ? root.foot-h : root.tab-h) / root.height)) : 0.2,
+            label: lbl, kind: "value", index: idx
+        }
+    }
+
+    out property <[Stop]> stops: [
+        cell-stop(0, 0, 2, "Pitch EG Attack", 0),
+        cell-stop(0, 1, 2, "Pitch EG Release", 1),
+        cell-stop(1, 0, 3, "Filter EG Attack", 2),
+        cell-stop(1, 1, 3, "Filter EG Decay", 3),
+        cell-stop(1, 2, 3, "Filter EG Release", 4),
+        cell-stop(2, 0, 4, "Amp EG Attack", 5),
+        cell-stop(2, 1, 4, "Amp EG Decay", 6),
+        cell-stop(2, 2, 4, "Amp EG Sustain", 7),
+        cell-stop(2, 3, 4, "Amp EG Release", 8)
+    ];
+    callback select(int); callback begin(int); callback set(int, float); callback end(int);
+
     property <color> c-pitch: Theme.operators[1];
     property <color> c-filt: Theme.accent;
     property <color> c-amp: Theme.positive;
@@ -162,12 +203,11 @@ export component EnvelopesGraph inherits OscairnWidget {
     for t in 3: Rectangle {
         visible: root.compact;
         property <color> tcol: t == 0 ? root.c-pitch : (t == 1 ? root.c-filt : root.c-amp);
-        property <length> tw: (root.width - 8px) / 3;
-        x: t * (tw + 4px); y: 0; width: tw; height: root.tab-h;
+        x: t * (root.tab-w + 4px); y: 0; width: root.tab-w; height: root.tab-h;
         background: root.active-eg == t ? tcol : Theme.raised; border-radius: 4px;
         border-width: Theme.hair; border-color: root.active-eg == t ? tcol : Theme.border;
         Text { width: parent.width; height: parent.height; text: t == 0 ? "Pitch EG" : (t == 1 ? "Filter EG" : "Amp EG"); color: root.active-eg == t ? Theme.on-accent : tcol; font-size: Theme.small; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-        TouchArea { pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.active-eg = t; } } }
+        TouchArea { pointer-event(e) => { if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { root.active-eg = t; } } }
     }
 
     EgCard {
@@ -177,7 +217,7 @@ export component EnvelopesGraph inherits OscairnWidget {
         has-decay: false; has-sustain: false;
         atk: root.values[0]; sus: 0.5; rel: root.values[1]; atk-txt: root.texts[0]; rel-txt: root.texts[1];
         activate-card => { root.active-eg = 0; }
-        begin-p(k) => { root.select(k == 0 ? 0 : 1); root.begin(k == 0 ? 0 : 1); }
+        begin-p(k) => { root.begin(k == 0 ? 0 : 1); }
         set-p(k, v) => { root.set(k == 0 ? 0 : 1, v); }
         end-p(k) => { root.end(k == 0 ? 0 : 1); }
     }
@@ -188,7 +228,7 @@ export component EnvelopesGraph inherits OscairnWidget {
         has-decay: true; has-sustain: false;
         atk: root.values[2]; dec: root.values[3]; sus: 0.55; rel: root.values[4]; atk-txt: root.texts[2]; dec-txt: root.texts[3]; rel-txt: root.texts[4];
         activate-card => { root.active-eg = 1; }
-        begin-p(k) => { root.select(k == 0 ? 2 : (k == 1 ? 3 : 4)); root.begin(k == 0 ? 2 : (k == 1 ? 3 : 4)); }
+        begin-p(k) => { root.begin(k == 0 ? 2 : (k == 1 ? 3 : 4)); }
         set-p(k, v) => { root.set(k == 0 ? 2 : (k == 1 ? 3 : 4), v); }
         end-p(k) => { root.end(k == 0 ? 2 : (k == 1 ? 3 : 4)); }
     }
@@ -199,7 +239,7 @@ export component EnvelopesGraph inherits OscairnWidget {
         has-decay: true; has-sustain: true;
         atk: root.values[5]; dec: root.values[6]; sus: root.values[7]; rel: root.values[8]; atk-txt: root.texts[5]; dec-txt: root.texts[6]; sus-txt: root.texts[7]; rel-txt: root.texts[8];
         activate-card => { root.active-eg = 2; }
-        begin-p(k) => { root.select(k == 0 ? 5 : (k == 1 ? 6 : (k == 2 ? 7 : 8))); root.begin(k == 0 ? 5 : (k == 1 ? 6 : (k == 2 ? 7 : 8))); }
+        begin-p(k) => { root.begin(k == 0 ? 5 : (k == 1 ? 6 : (k == 2 ? 7 : 8))); }
         set-p(k, v) => { root.set(k == 0 ? 5 : (k == 1 ? 6 : (k == 2 ? 7 : 8)), v); }
         end-p(k) => { root.end(k == 0 ? 5 : (k == 1 ? 6 : (k == 2 ? 7 : 8))); }
     }

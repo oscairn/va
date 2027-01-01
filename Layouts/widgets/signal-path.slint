@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Interactive VA Signal Path Overview (widget API 1): Sources -> Dual Filter -> Shaper -> Amp & Out.
 import { OscairnWidget, Theme, Stop } from "@oscairn/widget-1.slint";
-import { Seg, Arrow, Drag, MiniFilterPlot, Bar, Kv } from "seg.slint";
+import { Arrow, Drag, MiniFilterPlot, Bar, Kv } from "seg.slint";
+import { ShaperCurve, MiniAdsrCurve } from "curves.slint";
 
 export component SignalPath inherits OscairnWidget {
     in property <[float]> values;
@@ -81,8 +82,8 @@ export component SignalPath inherits OscairnWidget {
         property <color> c: i == 0 ? root.co1 : (i == 1 ? root.co2 : (i == 2 ? root.co3 : root.cns));
         x: root.ox; y: root.top + i * (root.sch + root.sgp); width: root.ow; height: root.sch;
         background: Theme.surface; border-radius: 4px; clip: true;
-        border-width: root.focused == i ? Theme.stroke : Theme.hair;
-        border-color: root.focused == i ? Theme.focus : c.with-alpha(0.65);
+        border-width: Theme.hair;
+        border-color: c.with-alpha(0.65);
         Rectangle { x: 0; y: 0; width: 3px; height: 100%; background: c; }
         Text { x: 8px; y: root.compact ? 3px : 5px; width: parent.width * 0.44; height: root.f1 + 4px; text: i == 0 ? "OSC 1" : (i == 1 ? "OSC 2" : (i == 2 ? "OSC 3" : "NOISE")); color: Theme.ink; font-size: root.f1; font-weight: 700; vertical-alignment: center; }
         Text { x: parent.width * 0.44; y: root.compact ? 3px : 5px; width: parent.width * 0.52; height: root.f1 + 4px; text: i < 3 ? root.texts[wi] : "Tone " + root.texts[15]; color: c; font-size: root.f0; font-weight: 600; horizontal-alignment: right; vertical-alignment: center; }
@@ -94,40 +95,46 @@ export component SignalPath inherits OscairnWidget {
         }
         Text { x: 8px; y: parent.height - (root.compact ? 15px : 18px); width: 36px; height: 13px; text: root.texts[li]; color: Theme.muted; font-size: root.f0; vertical-alignment: center; }
         Bar { x: 44px; y: parent.height - (root.compact ? 11px : 14px); width: max(12px, parent.width - 52px); height: root.compact ? 5px : 6px; val: root.values[li]; fill: c; track: Theme.raised; }
-        Drag { val: root.values[li]; hit => { root.select(i); root.begin(li); } moved-to(v) => { root.set(li, v); } done => { root.end(li); } }
+        Drag { val: root.values[li]; hit => { root.begin(li); } moved-to(v) => { root.set(li, v); } done => { root.end(li); } }
     }
 
     Arrow { lx: root.ox + root.ow + 2px; ly: root.top + root.bh * 0.5; lw: root.ag - 4px; ink: Theme.muted; }
     Arrow { lx: root.fx + root.fw + 2px; ly: root.top + root.bh * 0.5; lw: root.ag - 4px; ink: Theme.muted; }
     Arrow { lx: root.sx + root.sw + 2px; ly: root.top + root.bh * 0.5; lw: root.ag - 4px; ink: Theme.muted; }
 
-    // Stage 2: Dual Filter (tight F1/F2 cards + full response plot)
+    // Stage 2: Dual Filter (tight F1/F2 cards + interactive response plot)
     Rectangle {
         property <length> gy: root.fhh + root.fch + root.fp;
         x: root.fx; y: root.top; width: root.fw; height: root.bh;
         background: Theme.surface; border-radius: 4px; clip: true;
-        border-width: (root.focused == 4 || root.focused == 5) ? Theme.stroke : Theme.hair;
-        border-color: (root.focused == 4 || root.focused == 5) ? Theme.focus : Theme.border;
+        border-width: Theme.hair;
+        border-color: Theme.border;
         Text { x: root.fp; y: 2px; width: root.fw * 0.50; height: root.fhh; text: root.tight ? "FILTERS" : "DUAL FILTER"; color: Theme.ink; font-size: root.f0; font-weight: 700; vertical-alignment: center; }
         Text { x: root.fw * 0.45; y: 2px; width: root.fw * 0.55 - root.fp; height: root.fhh; text: root.compact ? "LPF → HPF" : "SERIES · LPF → HPF"; color: Theme.muted; font-size: root.f0; font-weight: 600; horizontal-alignment: right; vertical-alignment: center; }
         for f in 2: Rectangle {
             property <int> ci: f == 0 ? 16 : 19; property <int> ri: f == 0 ? 17 : 20; property <int> ei: f == 0 ? 18 : 3;
             property <color> fc: f == 0 ? root.co1 : root.cf2;
             x: root.fp + f * (root.fcw + root.fp); y: root.fhh + 2px; width: root.fcw; height: root.fch; background: Theme.raised; border-radius: 3px; clip: true;
-            border-width: root.focused == (4 + f) ? Theme.stroke : Theme.hair;
-            border-color: root.focused == (4 + f) ? Theme.focus : fc.with-alpha(0.75);
+            border-width: Theme.hair;
+            border-color: fc.with-alpha(0.75);
             Rectangle { x: 0; y: 0; width: 100%; height: 2px; background: fc; }
             Text { x: 5px; y: 4px; width: parent.width * 0.56; height: root.f0 + 4px; text: f == 0 ? (root.compact ? "F1 LP" : "F1 · LPF") : (root.compact ? "F2 HP" : "F2 · HPF"); color: fc; font-size: root.f0; font-weight: 700; vertical-alignment: center; }
             Text { x: parent.width * 0.48; y: 4px; width: parent.width * 0.52 - 5px; height: root.f1 + 3px; text: root.texts[ci]; color: Theme.ink; font-size: root.f1; font-weight: 700; horizontal-alignment: right; vertical-alignment: center; }
             Bar { x: 5px; y: root.compact ? 22px : 26px; width: max(12px, parent.width - 10px); height: root.compact ? 4px : 5px; val: root.values[ci]; fill: fc; track: Theme.background; }
             Text { x: 5px; y: parent.height - (root.compact ? 16px : 20px); width: parent.width * 0.54; height: root.f0 + 3px; text: "Res " + root.texts[ri]; color: Theme.muted; font-size: root.f0; vertical-alignment: center; }
             Text { visible: !root.compact; x: parent.width * 0.48; y: parent.height - 20px; width: parent.width * 0.52 - 5px; height: root.f0 + 3px; text: "EG " + root.texts[ei]; color: Theme.muted; font-size: root.f0; horizontal-alignment: right; vertical-alignment: center; }
-            Drag { val: root.values[ci]; hit => { root.select(4 + f); root.begin(ci); } moved-to(v) => { root.set(ci, v); } done => { root.end(ci); } }
+            Drag { val: root.values[ci]; hit => { root.begin(ci); } moved-to(v) => { root.set(ci, v); } done => { root.end(ci); } }
         }
         MiniFilterPlot {
             x: root.fp; y: gy + 2px; width: root.fw - 2 * root.fp; height: max(28px, root.bh - gy - root.fp - 2px);
             cut1: root.values[16]; res1: root.values[17]; cut2: root.values[19]; res2: root.values[20];
             c1: root.co1; c2: root.cf2; bg: Theme.background; brd: Theme.border.with-alpha(0.5); dot-ink: Theme.ink;
+            begin-f1 => { root.begin(16); root.begin(17); }
+            set-f1(c, r) => { root.set(16, c); root.set(17, r); }
+            end-f1 => { root.end(16); root.end(17); }
+            begin-f2 => { root.begin(19); root.begin(20); }
+            set-f2(c, r) => { root.set(19, c); root.set(20, r); }
+            end-f2 => { root.end(19); root.end(20); }
         }
     }
 
@@ -138,25 +145,20 @@ export component SignalPath inherits OscairnWidget {
         property <length> ft: root.compact ? 56px : 74px;
         x: root.sx; y: root.top; width: root.sw; height: root.bh;
         background: Theme.surface; border-radius: 4px; clip: true;
-        border-width: root.focused == 6 ? Theme.stroke : Theme.hair;
-        border-color: root.focused == 6 ? Theme.focus : (act ? root.csh.with-alpha(0.7) : Theme.border);
+        border-width: Theme.hair;
+        border-color: act ? root.csh.with-alpha(0.7) : Theme.border;
         Text { x: 4px; y: 3px; width: root.sw - 8px; height: root.f0 + 5px; text: root.tight ? "SHAPE" : "SHAPER"; color: Theme.ink; font-size: root.f0; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
         Rectangle {
             property <length> gw: max(20px, root.sw - 2 * sp); property <length> gh: max(28px, root.bh - ft - 22px);
             x: sp; y: 21px; width: gw; height: gh; background: Theme.background; border-radius: 3px; border-width: Theme.hair; border-color: Theme.border.with-alpha(0.5); clip: true;
             Rectangle { x: 0; y: gh * 0.5; width: gw; height: 1px; background: Theme.border.with-alpha(0.4); }
-            for k in 10: Seg {
-                property <float> g: min(2.4, 0.7 + (1.0 + root.values[21] * 3.0 + root.values[22] * 4.0) * 0.25);
-                ax: gw * k / 10.0; ay: gh * (0.5 - Math.sin((((k / 10.0) * 2.0 - 1.0) * 1.57 * g) * 1rad) * 0.42);
-                bx: gw * (k + 1) / 10.0; by: gh * (0.5 - Math.sin(((((k + 1) / 10.0) * 2.0 - 1.0) * 1.57 * g) * 1rad) * 0.42);
-                thick: Theme.stroke; ink: root.csh;
-            }
+            ShaperCurve { width: 100%; height: 100%; drive: root.values[21]; fold: root.values[22]; stroke-col: root.csh; stroke-w: Theme.stroke; }
         }
         Kv { x: sp; y: root.bh - ft + 4px; width: root.sw - 2 * sp; height: root.f0 + 3px; k: "Fold"; v: root.texts[22]; kc: Theme.muted; vc: Theme.ink; fs: root.f0; }
         Bar { x: sp; y: root.bh - ft + (root.compact ? 19px : 23px); width: root.sw - 2 * sp; height: 4px; val: root.values[22]; fill: root.csh; track: Theme.raised; }
         Kv { x: sp; y: root.bh - (root.compact ? 25px : 32px); width: root.sw - 2 * sp; height: root.f0 + 3px; k: "Drive"; v: root.texts[21]; kc: Theme.muted; vc: Theme.ink; fs: root.f0; }
         Bar { x: sp; y: root.bh - (root.compact ? 10px : 13px); width: root.sw - 2 * sp; height: 4px; val: root.values[21]; fill: root.co1; track: Theme.raised; }
-        Drag { val: root.values[22]; hit => { root.select(6); root.begin(22); } moved-to(v) => { root.set(22, v); } done => { root.end(22); } }
+        Drag { val: root.values[22]; hit => { root.begin(22); } moved-to(v) => { root.set(22, v); } done => { root.end(22); } }
     }
 
     // Stage 4: Amp & Out
@@ -165,18 +167,13 @@ export component SignalPath inherits OscairnWidget {
         property <length> ft: root.compact ? 64px : 92px;
         x: root.ax; y: root.top; width: root.aw; height: root.bh;
         background: Theme.surface; border-radius: 4px; clip: true;
-        border-width: root.focused == 7 ? Theme.stroke : Theme.hair;
-        border-color: root.focused == 7 ? Theme.focus : Theme.positive.with-alpha(0.75);
+        border-width: Theme.hair;
+        border-color: Theme.positive.with-alpha(0.75);
         Text { x: 4px; y: 3px; width: root.aw - 8px; height: root.f0 + 5px; text: root.tight ? "AMP" : "AMP & OUT"; color: Theme.positive; font-size: root.f0; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
         Rectangle {
             property <length> ew: max(20px, root.aw - 2 * ap); property <length> eh: max(28px, root.bh - ft - 22px);
-            property <length> a1: 4px + root.values[23] * (ew * 0.28); property <length> d1: a1 + 4px + root.values[24] * (ew * 0.28);
-            property <length> h1: d1 + ew * 0.16; property <length> r1: min(ew - 2px, h1 + 4px + root.values[25] * (ew * 0.24));
             x: ap; y: 21px; width: ew; height: eh; background: Theme.background; border-radius: 3px; border-width: Theme.hair; border-color: Theme.border.with-alpha(0.5); clip: true;
-            Seg { ax: 2px; ay: eh - 2px; bx: a1; by: 4px; thick: Theme.stroke; ink: Theme.positive; }
-            Seg { ax: a1; ay: 4px; bx: d1; by: eh * 0.38; thick: Theme.stroke; ink: Theme.positive; }
-            Seg { ax: d1; ay: eh * 0.38; bx: h1; by: eh * 0.38; thick: Theme.stroke; ink: Theme.positive; }
-            Seg { ax: h1; ay: eh * 0.38; bx: r1; by: eh - 2px; thick: Theme.stroke; ink: Theme.positive; }
+            MiniAdsrCurve { width: 100%; height: 100%; atk: root.values[23]; dec: root.values[24]; rel: root.values[25]; stroke-col: Theme.positive; stroke-w: Theme.stroke; }
         }
         Kv { x: ap; y: root.bh - ft + 4px; width: root.aw - 2 * ap; height: root.f1 + 3px; k: "Lvl"; v: root.texts[26]; kc: Theme.muted; vc: Theme.ink; fs: root.f1; }
         Bar { x: ap; y: root.bh - ft + (root.compact ? 21px : 26px); width: root.aw - 2 * ap; height: 5px; val: root.values[26]; fill: Theme.positive; track: Theme.raised; }
@@ -187,6 +184,6 @@ export component SignalPath inherits OscairnWidget {
             Rectangle { x: max(0px, min(parent.width - 6px, parent.width * root.values[27] - 3px)); y: -1px; width: 6px; height: 6px; border-radius: 3px; background: Theme.positive; }
         }
         Kv { visible: !root.tight; x: ap; y: root.bh - (root.compact ? 15px : 20px); width: root.aw - 2 * ap; height: root.f0 + 3px; k: "Bus"; v: root.texts[31]; kc: Theme.muted; vc: Theme.ink; fs: root.f0; vw: 600; }
-        Drag { val: root.values[26]; hit => { root.select(7); root.begin(26); } moved-to(v) => { root.set(26, v); } done => { root.end(26); } }
+        Drag { val: root.values[26]; hit => { root.begin(26); } moved-to(v) => { root.set(26, v); } done => { root.end(26); } }
     }
 }
