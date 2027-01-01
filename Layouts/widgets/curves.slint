@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Smooth continuous curve components for VA Overview (Shaper transfer curve and Amp ADSR).
+
+export component ShaperCurve {
+    in property <float> drive;
+    in property <float> fold;
+    in property <color> stroke-col;
+    in property <length> stroke-w: 2px;
+    property <float> w: max(1, root.width / 1px);
+    property <float> h: max(1, root.height / 1px);
+    property <float> g: min(2.4, 0.7 + (1.0 + drive * 3.0 + fold * 4.0) * 0.25);
+    pure function px(i: int) -> float { return w * i / 48.0; }
+    pure function py(i: int) -> float { return h * (0.5 - Math.sin((((i / 48.0) * 2.0 - 1.0) * 1.57 * g) * 1rad) * 0.42); }
+    Path {
+        width: 100%; height: 100%; stroke: stroke-col; stroke-width: stroke-w;
+        stroke-line-join: round; stroke-line-cap: round;
+        fit: preserve; viewbox-x: 0; viewbox-y: 0; viewbox-width: w; viewbox-height: h;
+        MoveTo { x: px(0); y: py(0); } LineTo { x: px(1); y: py(1); } LineTo { x: px(2); y: py(2); } LineTo { x: px(3); y: py(3); }
+        LineTo { x: px(4); y: py(4); } LineTo { x: px(5); y: py(5); } LineTo { x: px(6); y: py(6); } LineTo { x: px(7); y: py(7); }
+        LineTo { x: px(8); y: py(8); } LineTo { x: px(9); y: py(9); } LineTo { x: px(10); y: py(10); } LineTo { x: px(11); y: py(11); }
+        LineTo { x: px(12); y: py(12); } LineTo { x: px(13); y: py(13); } LineTo { x: px(14); y: py(14); } LineTo { x: px(15); y: py(15); }
+        LineTo { x: px(16); y: py(16); } LineTo { x: px(17); y: py(17); } LineTo { x: px(18); y: py(18); } LineTo { x: px(19); y: py(19); }
+        LineTo { x: px(20); y: py(20); } LineTo { x: px(21); y: py(21); } LineTo { x: px(22); y: py(22); } LineTo { x: px(23); y: py(23); }
+        LineTo { x: px(24); y: py(24); } LineTo { x: px(25); y: py(25); } LineTo { x: px(26); y: py(26); } LineTo { x: px(27); y: py(27); }
+        LineTo { x: px(28); y: py(28); } LineTo { x: px(29); y: py(29); } LineTo { x: px(30); y: py(30); } LineTo { x: px(31); y: py(31); }
+        LineTo { x: px(32); y: py(32); } LineTo { x: px(33); y: py(33); } LineTo { x: px(34); y: py(34); } LineTo { x: px(35); y: py(35); }
+        LineTo { x: px(36); y: py(36); } LineTo { x: px(37); y: py(37); } LineTo { x: px(38); y: py(38); } LineTo { x: px(39); y: py(39); }
+        LineTo { x: px(40); y: py(40); } LineTo { x: px(41); y: py(41); } LineTo { x: px(42); y: py(42); } LineTo { x: px(43); y: py(43); }
+        LineTo { x: px(44); y: py(44); } LineTo { x: px(45); y: py(45); } LineTo { x: px(46); y: py(46); } LineTo { x: px(47); y: py(47); }
+        LineTo { x: px(48); y: py(48); }
+    }
+}
+
+export component MiniAdsrCurve {
+    in property <float> atk; in property <float> dec; in property <float> rel;
+    in property <color> stroke-col;
+    in property <length> stroke-w: 2px;
+    property <float> w: max(1, root.width / 1px);
+    property <float> h: max(1, root.height / 1px);
+    property <float> a1: 4.0 + atk * (w * 0.28);
+    property <float> d1: a1 + 4.0 + dec * (w * 0.28);
+    property <float> h1: d1 + w * 0.16;
+    property <float> r1: min(w - 2.0, h1 + 4.0 + rel * (w * 0.24));
+    Path {
+        width: 100%; height: 100%; stroke: stroke-col; stroke-width: stroke-w;
+        stroke-line-join: round; stroke-line-cap: round;
+        fit: preserve; viewbox-x: 0; viewbox-y: 0; viewbox-width: w; viewbox-height: h;
+        MoveTo { x: 2; y: h - 2; }
+        LineTo { x: a1; y: 4; }
+        LineTo { x: d1; y: h * 0.38; }
+        LineTo { x: h1; y: h * 0.38; }
+        LineTo { x: r1; y: h - 2; }
+    }
+}

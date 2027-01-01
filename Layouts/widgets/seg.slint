@@ -1,22 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Shared primitives for VA widgets: tight-bbox line segment, signal-flow arrow, and horizontal drag surface.
-export component Seg {
-    in property <length> ax; in property <length> ay;
-    in property <length> bx; in property <length> by;
-    in property <length> thick; in property <color> ink;
-    property <length> pad: ceil(thick / 2px) * 1px;
-    property <length> miny: min(ay, by) - pad;
-    property <length> w: max(1px, bx - ax + 2 * pad);
-    property <length> h: max(1px, abs(by - ay) + 2 * pad);
-    property <bool> flat: abs(by - ay) < 0.5px;
-    x: ax - pad; y: miny; width: w; height: h;
-    Rectangle { visible: flat; x: pad; y: (ay + by) / 2 - miny - thick / 2; width: max(1px, bx - ax); height: thick; background: ink; }
-    Path {
-        visible: !flat; width: w; height: h; stroke: ink; stroke-width: thick; fit: preserve;
-        MoveTo { x: pad / 1px; y: (ay - miny) / 1px; }
-        LineTo { x: (bx - ax + pad) / 1px; y: (by - miny) / 1px; }
-    }
-}
+// Shared primitives for VA widgets: signal-flow arrow, 2-axis drag surface, dense smooth curves, and mini filter plot.
 
 export component Arrow {
     in property <length> lx; in property <length> ly; in property <length> lw; in property <color> ink;
@@ -24,7 +7,7 @@ export component Arrow {
     Rectangle { x: 0; y: 3px; width: max(1px, parent.width - 4px); height: 2px; background: ink; }
     Path {
         x: max(0px, parent.width - 6px); y: 0; width: 6px; height: 8px; fill: ink;
-        viewbox-width: 6; viewbox-height: 8;
+        fit: preserve; viewbox-x: 0; viewbox-y: 0; viewbox-width: 6; viewbox-height: 8;
         MoveTo { x: 0; y: 1; } LineTo { x: 6; y: 4; } LineTo { x: 0; y: 7; } Close {}
     }
 }
@@ -35,14 +18,30 @@ export component Drag {
     callback moved-to(float);
     callback done();
     property <float> v0;
+    property <bool> dragging: false;
     width: 100%; height: 100%;
+    pure function drag-norm(dx: length, dy: length, w: length, h: length) -> float {
+        return abs(dx) >= abs(dy) ? dx / max(48px, w) : -dy / max(48px, h);
+    }
     TouchArea {
         width: 100%; height: 100%;
         pointer-event(e) => {
-            if (e.kind == PointerEventKind.down) { v0 = root.val; root.hit(); }
-            else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) { root.done(); }
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                root.v0 = root.val;
+                root.dragging = true;
+                root.hit();
+            } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                if (root.dragging) {
+                    root.dragging = false;
+                    root.done();
+                }
+            }
         }
-        moved => { root.moved-to(max(0, min(1, v0 + (self.mouse-x - self.pressed-x) / max(36px, parent.width)))); }
+        moved => {
+            if (self.pressed && root.dragging) {
+                root.moved-to(max(0.0, min(1.0, root.v0 + root.drag-norm(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y, parent.width, parent.height))));
+            }
+        }
     }
 }
 
@@ -67,47 +66,72 @@ export component FilterCurve {
             - (hp-only ? 0.0 : r1 * pk1 / (1.0 + (u - f1-u) * (u - f1-u) * 330.0))
             - r2 * pk2 / (1.0 + (u - f2-u) * (u - f2-u) * 280.0)));
     }
+    pure function sx(i: int) -> float { return w * i / 96.0; }
+    pure function sy(i: int) -> float { return cy(i / 96.0); }
 
     Path {
         visible: show-fill;
         width: 100%; height: 100%; fill: fill-col;
-        viewbox-width: w; viewbox-height: h;
+        fit: preserve; viewbox-x: 0; viewbox-y: 0; viewbox-width: w; viewbox-height: h;
         MoveTo { x: 0; y: h; }
-        LineTo { x: 0; y: cy(0.0); }
-        LineTo { x: w * 0.04; y: cy(0.04); } LineTo { x: w * 0.08; y: cy(0.08); }
-        LineTo { x: w * 0.12; y: cy(0.12); } LineTo { x: w * 0.16; y: cy(0.16); }
-        LineTo { x: w * 0.20; y: cy(0.20); } LineTo { x: w * 0.24; y: cy(0.24); }
-        LineTo { x: w * 0.28; y: cy(0.28); } LineTo { x: w * 0.32; y: cy(0.32); }
-        LineTo { x: w * 0.36; y: cy(0.36); } LineTo { x: w * 0.40; y: cy(0.40); }
-        LineTo { x: w * 0.44; y: cy(0.44); } LineTo { x: w * 0.48; y: cy(0.48); }
-        LineTo { x: w * 0.52; y: cy(0.52); } LineTo { x: w * 0.56; y: cy(0.56); }
-        LineTo { x: w * 0.60; y: cy(0.60); } LineTo { x: w * 0.64; y: cy(0.64); }
-        LineTo { x: w * 0.68; y: cy(0.68); } LineTo { x: w * 0.72; y: cy(0.72); }
-        LineTo { x: w * 0.76; y: cy(0.76); } LineTo { x: w * 0.80; y: cy(0.80); }
-        LineTo { x: w * 0.84; y: cy(0.84); } LineTo { x: w * 0.88; y: cy(0.88); }
-        LineTo { x: w * 0.92; y: cy(0.92); } LineTo { x: w * 0.96; y: cy(0.96); }
-        LineTo { x: w; y: cy(1.0); }
+        LineTo { x: sx(0); y: sy(0); } LineTo { x: sx(1); y: sy(1); } LineTo { x: sx(2); y: sy(2); } LineTo { x: sx(3); y: sy(3); }
+        LineTo { x: sx(4); y: sy(4); } LineTo { x: sx(5); y: sy(5); } LineTo { x: sx(6); y: sy(6); } LineTo { x: sx(7); y: sy(7); }
+        LineTo { x: sx(8); y: sy(8); } LineTo { x: sx(9); y: sy(9); } LineTo { x: sx(10); y: sy(10); } LineTo { x: sx(11); y: sy(11); }
+        LineTo { x: sx(12); y: sy(12); } LineTo { x: sx(13); y: sy(13); } LineTo { x: sx(14); y: sy(14); } LineTo { x: sx(15); y: sy(15); }
+        LineTo { x: sx(16); y: sy(16); } LineTo { x: sx(17); y: sy(17); } LineTo { x: sx(18); y: sy(18); } LineTo { x: sx(19); y: sy(19); }
+        LineTo { x: sx(20); y: sy(20); } LineTo { x: sx(21); y: sy(21); } LineTo { x: sx(22); y: sy(22); } LineTo { x: sx(23); y: sy(23); }
+        LineTo { x: sx(24); y: sy(24); } LineTo { x: sx(25); y: sy(25); } LineTo { x: sx(26); y: sy(26); } LineTo { x: sx(27); y: sy(27); }
+        LineTo { x: sx(28); y: sy(28); } LineTo { x: sx(29); y: sy(29); } LineTo { x: sx(30); y: sy(30); } LineTo { x: sx(31); y: sy(31); }
+        LineTo { x: sx(32); y: sy(32); } LineTo { x: sx(33); y: sy(33); } LineTo { x: sx(34); y: sy(34); } LineTo { x: sx(35); y: sy(35); }
+        LineTo { x: sx(36); y: sy(36); } LineTo { x: sx(37); y: sy(37); } LineTo { x: sx(38); y: sy(38); } LineTo { x: sx(39); y: sy(39); }
+        LineTo { x: sx(40); y: sy(40); } LineTo { x: sx(41); y: sy(41); } LineTo { x: sx(42); y: sy(42); } LineTo { x: sx(43); y: sy(43); }
+        LineTo { x: sx(44); y: sy(44); } LineTo { x: sx(45); y: sy(45); } LineTo { x: sx(46); y: sy(46); } LineTo { x: sx(47); y: sy(47); }
+        LineTo { x: sx(48); y: sy(48); } LineTo { x: sx(49); y: sy(49); } LineTo { x: sx(50); y: sy(50); } LineTo { x: sx(51); y: sy(51); }
+        LineTo { x: sx(52); y: sy(52); } LineTo { x: sx(53); y: sy(53); } LineTo { x: sx(54); y: sy(54); } LineTo { x: sx(55); y: sy(55); }
+        LineTo { x: sx(56); y: sy(56); } LineTo { x: sx(57); y: sy(57); } LineTo { x: sx(58); y: sy(58); } LineTo { x: sx(59); y: sy(59); }
+        LineTo { x: sx(60); y: sy(60); } LineTo { x: sx(61); y: sy(61); } LineTo { x: sx(62); y: sy(62); } LineTo { x: sx(63); y: sy(63); }
+        LineTo { x: sx(64); y: sy(64); } LineTo { x: sx(65); y: sy(65); } LineTo { x: sx(66); y: sy(66); } LineTo { x: sx(67); y: sy(67); }
+        LineTo { x: sx(68); y: sy(68); } LineTo { x: sx(69); y: sy(69); } LineTo { x: sx(70); y: sy(70); } LineTo { x: sx(71); y: sy(71); }
+        LineTo { x: sx(72); y: sy(72); } LineTo { x: sx(73); y: sy(73); } LineTo { x: sx(74); y: sy(74); } LineTo { x: sx(75); y: sy(75); }
+        LineTo { x: sx(76); y: sy(76); } LineTo { x: sx(77); y: sy(77); } LineTo { x: sx(78); y: sy(78); } LineTo { x: sx(79); y: sy(79); }
+        LineTo { x: sx(80); y: sy(80); } LineTo { x: sx(81); y: sy(81); } LineTo { x: sx(82); y: sy(82); } LineTo { x: sx(83); y: sy(83); }
+        LineTo { x: sx(84); y: sy(84); } LineTo { x: sx(85); y: sy(85); } LineTo { x: sx(86); y: sy(86); } LineTo { x: sx(87); y: sy(87); }
+        LineTo { x: sx(88); y: sy(88); } LineTo { x: sx(89); y: sy(89); } LineTo { x: sx(90); y: sy(90); } LineTo { x: sx(91); y: sy(91); }
+        LineTo { x: sx(92); y: sy(92); } LineTo { x: sx(93); y: sy(93); } LineTo { x: sx(94); y: sy(94); } LineTo { x: sx(95); y: sy(95); }
+        LineTo { x: sx(96); y: sy(96); }
         LineTo { x: w; y: h; }
         Close {}
     }
 
     Path {
         width: 100%; height: 100%; stroke: stroke-col; stroke-width: stroke-w;
-        viewbox-width: w; viewbox-height: h;
-        MoveTo { x: 0; y: cy(0.0); }
-        LineTo { x: w * 0.04; y: cy(0.04); } LineTo { x: w * 0.08; y: cy(0.08); }
-        LineTo { x: w * 0.12; y: cy(0.12); } LineTo { x: w * 0.16; y: cy(0.16); }
-        LineTo { x: w * 0.20; y: cy(0.20); } LineTo { x: w * 0.24; y: cy(0.24); }
-        LineTo { x: w * 0.28; y: cy(0.28); } LineTo { x: w * 0.32; y: cy(0.32); }
-        LineTo { x: w * 0.36; y: cy(0.36); } LineTo { x: w * 0.40; y: cy(0.40); }
-        LineTo { x: w * 0.44; y: cy(0.44); } LineTo { x: w * 0.48; y: cy(0.48); }
-        LineTo { x: w * 0.52; y: cy(0.52); } LineTo { x: w * 0.56; y: cy(0.56); }
-        LineTo { x: w * 0.60; y: cy(0.60); } LineTo { x: w * 0.64; y: cy(0.64); }
-        LineTo { x: w * 0.68; y: cy(0.68); } LineTo { x: w * 0.72; y: cy(0.72); }
-        LineTo { x: w * 0.76; y: cy(0.76); } LineTo { x: w * 0.80; y: cy(0.80); }
-        LineTo { x: w * 0.84; y: cy(0.84); } LineTo { x: w * 0.88; y: cy(0.88); }
-        LineTo { x: w * 0.92; y: cy(0.92); } LineTo { x: w * 0.96; y: cy(0.96); }
-        LineTo { x: w; y: cy(1.0); }
+        stroke-line-join: round; stroke-line-cap: round;
+        fit: preserve; viewbox-x: 0; viewbox-y: 0; viewbox-width: w; viewbox-height: h;
+        MoveTo { x: sx(0); y: sy(0); } LineTo { x: sx(1); y: sy(1); } LineTo { x: sx(2); y: sy(2); } LineTo { x: sx(3); y: sy(3); }
+        LineTo { x: sx(4); y: sy(4); } LineTo { x: sx(5); y: sy(5); } LineTo { x: sx(6); y: sy(6); } LineTo { x: sx(7); y: sy(7); }
+        LineTo { x: sx(8); y: sy(8); } LineTo { x: sx(9); y: sy(9); } LineTo { x: sx(10); y: sy(10); } LineTo { x: sx(11); y: sy(11); }
+        LineTo { x: sx(12); y: sy(12); } LineTo { x: sx(13); y: sy(13); } LineTo { x: sx(14); y: sy(14); } LineTo { x: sx(15); y: sy(15); }
+        LineTo { x: sx(16); y: sy(16); } LineTo { x: sx(17); y: sy(17); } LineTo { x: sx(18); y: sy(18); } LineTo { x: sx(19); y: sy(19); }
+        LineTo { x: sx(20); y: sy(20); } LineTo { x: sx(21); y: sy(21); } LineTo { x: sx(22); y: sy(22); } LineTo { x: sx(23); y: sy(23); }
+        LineTo { x: sx(24); y: sy(24); } LineTo { x: sx(25); y: sy(25); } LineTo { x: sx(26); y: sy(26); } LineTo { x: sx(27); y: sy(27); }
+        LineTo { x: sx(28); y: sy(28); } LineTo { x: sx(29); y: sy(29); } LineTo { x: sx(30); y: sy(30); } LineTo { x: sx(31); y: sy(31); }
+        LineTo { x: sx(32); y: sy(32); } LineTo { x: sx(33); y: sy(33); } LineTo { x: sx(34); y: sy(34); } LineTo { x: sx(35); y: sy(35); }
+        LineTo { x: sx(36); y: sy(36); } LineTo { x: sx(37); y: sy(37); } LineTo { x: sx(38); y: sy(38); } LineTo { x: sx(39); y: sy(39); }
+        LineTo { x: sx(40); y: sy(40); } LineTo { x: sx(41); y: sy(41); } LineTo { x: sx(42); y: sy(42); } LineTo { x: sx(43); y: sy(43); }
+        LineTo { x: sx(44); y: sy(44); } LineTo { x: sx(45); y: sy(45); } LineTo { x: sx(46); y: sy(46); } LineTo { x: sx(47); y: sy(47); }
+        LineTo { x: sx(48); y: sy(48); } LineTo { x: sx(49); y: sy(49); } LineTo { x: sx(50); y: sy(50); } LineTo { x: sx(51); y: sy(51); }
+        LineTo { x: sx(52); y: sy(52); } LineTo { x: sx(53); y: sy(53); } LineTo { x: sx(54); y: sy(54); } LineTo { x: sx(55); y: sy(55); }
+        LineTo { x: sx(56); y: sy(56); } LineTo { x: sx(57); y: sy(57); } LineTo { x: sx(58); y: sy(58); } LineTo { x: sx(59); y: sy(59); }
+        LineTo { x: sx(60); y: sy(60); } LineTo { x: sx(61); y: sy(61); } LineTo { x: sx(62); y: sy(62); } LineTo { x: sx(63); y: sy(63); }
+        LineTo { x: sx(64); y: sy(64); } LineTo { x: sx(65); y: sy(65); } LineTo { x: sx(66); y: sy(66); } LineTo { x: sx(67); y: sy(67); }
+        LineTo { x: sx(68); y: sy(68); } LineTo { x: sx(69); y: sy(69); } LineTo { x: sx(70); y: sy(70); } LineTo { x: sx(71); y: sy(71); }
+        LineTo { x: sx(72); y: sy(72); } LineTo { x: sx(73); y: sy(73); } LineTo { x: sx(74); y: sy(74); } LineTo { x: sx(75); y: sy(75); }
+        LineTo { x: sx(76); y: sy(76); } LineTo { x: sx(77); y: sy(77); } LineTo { x: sx(78); y: sy(78); } LineTo { x: sx(79); y: sy(79); }
+        LineTo { x: sx(80); y: sy(80); } LineTo { x: sx(81); y: sy(81); } LineTo { x: sx(82); y: sy(82); } LineTo { x: sx(83); y: sy(83); }
+        LineTo { x: sx(84); y: sy(84); } LineTo { x: sx(85); y: sy(85); } LineTo { x: sx(86); y: sy(86); } LineTo { x: sx(87); y: sy(87); }
+        LineTo { x: sx(88); y: sy(88); } LineTo { x: sx(89); y: sy(89); } LineTo { x: sx(90); y: sy(90); } LineTo { x: sx(91); y: sy(91); }
+        LineTo { x: sx(92); y: sy(92); } LineTo { x: sx(93); y: sy(93); } LineTo { x: sx(94); y: sy(94); } LineTo { x: sx(95); y: sy(95); }
+        LineTo { x: sx(96); y: sy(96); }
     }
 }
 
@@ -116,10 +140,13 @@ export component MiniFilterPlot {
     in property <float> cut2; in property <float> res2;
     in property <color> c1; in property <color> c2;
     in property <color> bg; in property <color> brd; in property <color> dot-ink;
+    callback begin-f1(); callback set-f1(float, float); callback end-f1();
+    callback begin-f2(); callback set-f2(float, float); callback end-f2();
     property <float> p1: 0.12 + cut1 * 0.80;
     property <float> p2: 0.05 + cut2 * 0.72;
-    property <float> y1: max(0.08, min(0.92, 0.45 + 0.040 - res1 * 0.30));
-    property <float> y2: max(0.08, min(0.92, 0.45 + 0.037 - res2 * 0.24));
+    property <float> y1: max(0.08, min(0.92, 0.49 - res1 * 0.30));
+    property <float> y2: max(0.08, min(0.92, 0.487 - res2 * 0.24));
+    property <int> active-f: 0;
     Rectangle {
         width: parent.width; height: parent.height;
         background: bg; border-radius: 3px; border-width: 1px; border-color: brd; clip: true;
@@ -132,6 +159,45 @@ export component MiniFilterPlot {
         }
         Rectangle { x: parent.width * root.p1 - 4px; y: parent.height * root.y1 - 4px; width: 8px; height: 8px; border-radius: 4px; background: c1; border-width: 1px; border-color: dot-ink; }
         Rectangle { x: parent.width * root.p2 - 4px; y: parent.height * root.y2 - 4px; width: 8px; height: 8px; border-radius: 4px; background: c2; border-width: 1px; border-color: dot-ink; }
+        TouchArea {
+            width: 100%; height: 100%;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                    if (abs(self.mouse-x - parent.width * root.p1) + abs(self.mouse-y - parent.height * root.y1)
+                        <= abs(self.mouse-x - parent.width * root.p2) + abs(self.mouse-y - parent.height * root.y2)) {
+                        root.active-f = 1;
+                        root.begin-f1();
+                        root.set-f1(
+                            max(0.0, min(1.0, (self.mouse-x / max(1px, parent.width) - 0.12) / 0.80)),
+                            max(0.0, min(1.0, (0.49 - self.mouse-y / max(1px, parent.height)) / 0.30))
+                        );
+                    } else {
+                        root.active-f = 2;
+                        root.begin-f2();
+                        root.set-f2(
+                            max(0.0, min(1.0, (self.mouse-x / max(1px, parent.width) - 0.05) / 0.72)),
+                            max(0.0, min(1.0, (0.487 - self.mouse-y / max(1px, parent.height)) / 0.24))
+                        );
+                    }
+                } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                    if (root.active-f == 1) { root.active-f = 0; root.end-f1(); }
+                    else if (root.active-f == 2) { root.active-f = 0; root.end-f2(); }
+                }
+            }
+            moved => {
+                if (self.pressed && root.active-f == 1) {
+                    root.set-f1(
+                        max(0.0, min(1.0, (self.mouse-x / max(1px, parent.width) - 0.12) / 0.80)),
+                        max(0.0, min(1.0, (0.49 - self.mouse-y / max(1px, parent.height)) / 0.30))
+                    );
+                } else if (self.pressed && root.active-f == 2) {
+                    root.set-f2(
+                        max(0.0, min(1.0, (self.mouse-x / max(1px, parent.width) - 0.05) / 0.72)),
+                        max(0.0, min(1.0, (0.487 - self.mouse-y / max(1px, parent.height)) / 0.24))
+                    );
+                }
+            }
+        }
     }
 }
 
